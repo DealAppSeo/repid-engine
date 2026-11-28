@@ -1,4 +1,8 @@
--- DRAFT. The owner applies this; nothing runs it automatically.
+-- APPLIED to production by the owner on 2026-11-28 ~18:15Z through the SQL editor, after a dry run
+-- of this same file (ended in a deliberate error instead of COMMIT) passed. Nothing runs it
+-- automatically; the name keeps _DRAFT because that is this folder's word for "owner-applied".
+-- "Measured" below means before it was applied. After: 0 public views writable by anon or
+-- authenticated, and the REST API refuses a publishable key on the closed objects.
 -- Rollback: migrations/rollback/DOWN_2026-11-28_anon_surface_lockdown_DRAFT.sql.
 --
 -- WHAT THIS CLOSES. The publishable key ships in every frontend, so the `anon` role is the
