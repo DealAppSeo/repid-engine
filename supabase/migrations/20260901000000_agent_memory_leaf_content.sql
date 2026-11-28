@@ -41,3 +41,17 @@ create index if not exists idx_agent_memory_leaf_content_agent_value
 
 comment on table public.agent_memory_leaf_content is
   'Off-index MemoryEntry content, content-addressed by its own leaf commitment (value). Additive, unread by any src/ code as of 2026-09-01 -- schema half of backlog item 3''s content-storage blocker. A reader must verify value == poseidon2LeafHash(encodeEntry(row)) before trusting content (see memory-content-store.ts); this table alone does not make retrieval sound.';
+
+-- Born closed (added 2026-11-28, review finding on PR 1604): same reason as
+-- 20260828000000_agent_memory_leaves_and_roots.sql. This table holds the memory text itself.
+alter table public.agent_memory_leaf_content enable row level security;
+do $$
+declare r text;
+begin
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke all on public.agent_memory_leaf_content from %I', r);
+    end if;
+  end loop;
+end
+$$;

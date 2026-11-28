@@ -68,3 +68,22 @@ comment on table public.agent_memory_leaves is
 
 comment on table public.agent_memory_roots is
   'One LeanIMT+ root per (agent, epoch), ANCHORED_EPOCH_EMIT-keyed per BEAT57_TRUSTED_ROOT_POLICY.md. eas_uid populated by backlog item 10, not yet built.';
+
+-- Born closed (added 2026-11-28, review finding on PR 1604). On Supabase a new public table gets
+-- every privilege for anon and authenticated by default, and the publishable key is the internet,
+-- so without this anyone could read memory rows and rewrite agent_memory_roots.root, which the
+-- scorer hands to HAL as the committed root. Row security on with no policy leaves the table to
+-- its owner and to roles that bypass row security (service_role), which is who the engine is.
+-- The roles are looked up first so the file still applies to a plain Postgres that has neither.
+alter table public.agent_memory_leaves enable row level security;
+alter table public.agent_memory_roots enable row level security;
+do $$
+declare r text;
+begin
+  foreach r in array array['anon', 'authenticated'] loop
+    if exists (select 1 from pg_roles where rolname = r) then
+      execute format('revoke all on public.agent_memory_leaves, public.agent_memory_roots from %I', r);
+    end if;
+  end loop;
+end
+$$;

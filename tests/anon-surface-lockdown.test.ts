@@ -191,4 +191,34 @@ describePg('applied to a database with the hole in it', () => {
       await expect(db.query(DOWN)).resolves.toBeDefined();
     });
   });
+
+  // Review finding, PR 1604. The lockdown names what exists; a table created afterwards is open again
+  // unless its own migration closes it. These three are not in production yet, so the only place to
+  // close them is where they are created.
+  describe('the agent memory tables are born closed', () => {
+    const MEMORY = ['agent_memory_leaves', 'agent_memory_roots', 'agent_memory_leaf_content'];
+    beforeAll(async () => {
+      await db.query('CREATE TABLE repid_agents (id uuid PRIMARY KEY)');
+      // What Supabase does for every new public table, and what made the unpatched files open.
+      await db.query('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role');
+      for (const f of ['20260828000000_agent_memory_leaves_and_roots.sql', '20260901000000_agent_memory_leaf_content.sql']) {
+        await db.query(readFileSync(join(ROOT, 'supabase/migrations', f), 'utf8'));
+      }
+    });
+    it.each(MEMORY)('%s: anon and authenticated can neither read nor write', async (t) => {
+      for (const role of ['anon', 'authenticated']) {
+        expect([role, await as(role, `SELECT * FROM ${t}`)]).toEqual([role, DENIED]);
+        expect([role, await as(role, `DELETE FROM ${t}`)]).toEqual([role, DENIED]);
+      }
+    });
+    it.each(MEMORY)('%s: row security is on, and service_role still reads it', async (t) => {
+      expect((await db.query(`SELECT relrowsecurity FROM pg_class WHERE oid = '${t}'::regclass`)).rows[0].relrowsecurity).toBe(true);
+      expect(await as('service_role', `SELECT * FROM ${t}`)).toBe(0);
+    });
+    it('both files apply a second time', async () => {
+      for (const f of ['20260828000000_agent_memory_leaves_and_roots.sql', '20260901000000_agent_memory_leaf_content.sql']) {
+        await expect(db.query(readFileSync(join(ROOT, 'supabase/migrations', f), 'utf8'))).resolves.toBeDefined();
+      }
+    });
+  });
 });
