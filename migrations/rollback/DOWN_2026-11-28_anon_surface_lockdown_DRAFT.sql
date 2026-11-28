@@ -38,7 +38,8 @@ DECLARE
     'v_sean_action_required', 'v_shofet_pending_rulings', 'v_team_feed',
     'agent_capabilities', 'zkp_routing_config', 'trinity_agent_config', 'routing_weights',
     'trinity_anfis_rules', 'trinity_governance_config', 'trinity_system_config',
-    'healing_rules', 'circuit_breakers', 'config_change_proposals', 'hal_test_cases'
+    'healing_rules', 'circuit_breakers', 'config_change_proposals', 'hal_test_cases',
+    'trinity_heartbeat', 'agent_heartbeat', 'trinity_artifacts'
   ];
   n text;
 BEGIN

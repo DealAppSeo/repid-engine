@@ -30,9 +30,14 @@ const CLOSE_TABLES = list(FORWARD, 'close_read_tables');
 const RLS_TABLES = list(FORWARD, 'rls_on_tables');
 
 describe('the lists in the file', () => {
-  it('match what was counted on production: 15 kept, 44 closed views, 11 tables, 2 quorum tables', () => {
-    expect([KEEP.length, CLOSE_VIEWS.length, CLOSE_TABLES.length, RLS_TABLES.length]).toEqual([15, 44, 11, 2]);
-    expect(new Set([...KEEP, ...CLOSE_VIEWS, ...CLOSE_TABLES, ...RLS_TABLES]).size).toBe(72);
+  it('match what was counted on production: 15 kept, 44 closed views, 14 tables, 2 quorum tables', () => {
+    expect([KEEP.length, CLOSE_VIEWS.length, CLOSE_TABLES.length, RLS_TABLES.length]).toEqual([15, 44, 14, 2]);
+    expect(new Set([...KEEP, ...CLOSE_VIEWS, ...CLOSE_TABLES, ...RLS_TABLES]).size).toBe(75);
+  });
+  // Review finding, PR 1604: trinity_swarm_health was closed while the tables it reads stayed open.
+  it('closes the tables under the fleet-health view, not only the view', () => {
+    expect(CLOSE_VIEWS).toContain('trinity_swarm_health');
+    expect(CLOSE_TABLES).toEqual(expect.arrayContaining(['trinity_heartbeat', 'agent_heartbeat', 'trinity_artifacts']));
   });
   it('the rollback reopens exactly what the forward file closed for reading', () => {
     expect(list(DOWN, 'reopen_read').sort()).toEqual([...CLOSE_VIEWS, ...CLOSE_TABLES].sort());

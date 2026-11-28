@@ -3,6 +3,8 @@
 -- automatically; the name keeps _DRAFT because that is this folder's word for "owner-applied".
 -- "Measured" below means before it was applied. After: 0 public views writable by anon or
 -- authenticated, and the REST API refuses a publishable key on the closed objects.
+-- The file is safe to run again. Three tables were added after review and applied in a second
+-- run the same day.
 -- Rollback: migrations/rollback/DOWN_2026-11-28_anon_surface_lockdown_DRAFT.sql.
 --
 -- WHAT THIS CLOSES. The publishable key ships in every frontend, so the `anon` role is the
@@ -36,6 +38,11 @@
 -- Every statement here is a grant or a row-security switch; the rollback restores each one.
 --
 -- WHAT THIS IS NOT.
+--   - IT IS NOT A SWEEP OF BASE TABLES, and its check does not claim one. It closes every view
+--     for writing, and for reading only the objects named below. Other tables keep whatever
+--     their own policies allow. Some of that is intended (waitlist inserts, per-user rows for
+--     signed-in users), so closing "everything not named" here, blind, would break signups and
+--     logins. Sorting the remaining tables is separate work with its own evidence.
 --   - It does not rotate enterprise_api_key (queue item 136). That is the owner's.
 --   - It does not change any view to security_invoker, any policy, or any data.
 --   - It does not set default privileges, so a view created later is open again until someone
@@ -78,7 +85,11 @@ DECLARE
   close_read_tables text[] := ARRAY[
     'agent_capabilities', 'zkp_routing_config', 'trinity_agent_config', 'routing_weights',
     'trinity_anfis_rules', 'trinity_governance_config', 'trinity_system_config',
-    'healing_rules', 'circuit_breakers', 'config_change_proposals', 'hal_test_cases'
+    'healing_rules', 'circuit_breakers', 'config_change_proposals', 'hal_test_cases',
+    -- Added after review (Strix, PR 1604): closing a view does not close the tables under it.
+    -- trinity_swarm_health was closed while its base tables stayed readable through a
+    -- USING (true) policy. Only an sb_secret key read or wrote these in both log windows.
+    'trinity_heartbeat', 'agent_heartbeat', 'trinity_artifacts'
   ];
   rls_on_tables text[] := ARRAY['hal_quorum_receipts', 'hal_quorum_validator_votes'];
   r record;
