@@ -105,6 +105,11 @@ describe('the spec files are the ones the test thinks they are', () => {
   });
 });
 
+it('the extension the market exercise reads is the one this builder writes', () => {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  expect(require('../scripts/a2a/market-exercise').CARD_EXTENSION_URI).toBe(EXTENSION_URI);
+});
+
 describe('buildAgentCard', () => {
   const card = buildAgentCard(AGENT, LISTINGS, BASE) as any;
 

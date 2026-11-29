@@ -103,6 +103,16 @@ describe('planTrades', () => {
     expect(p.trades.every((t) => t.buyer.id === 'agent-5')).toBe(true);
   });
 
+  it('assumeReady plans with agents whose readiness is unknown, which is all a card-built roster can do', () => {
+    const r = roster();
+    r.agents[0] = agent(1, { wallet_address: undefined, conservator_address: undefined });
+    expect(planTrades(r, { trades: 12, badShare: 0, seed: 1 }).trades.some((t) => t.seller.id === 'agent-1' || t.buyer.id === 'agent-1')).toBe(false);
+    const p = planTrades(r, { trades: 12, badShare: 0, seed: 1, assumeReady: true });
+    expect(p.trades.some((t) => t.seller.id === 'agent-1')).toBe(true);
+    expect(p.trades.every((t) => t.buyer.id !== t.seller.id)).toBe(true);
+    expect(p.totalRaw).toBeLessThanOrEqual(HARD.maxTotalRaw);
+  });
+
   it('plans nothing, and says why, when there is nobody to trade with', () => {
     const p = planTrades({ agents: [agent(1)], listings: [listing(1, 1, 'verification')] }, { trades: 4, badShare: 0, seed: 1 });
     expect(p.trades).toEqual([]);
@@ -178,6 +188,14 @@ describe('parseArgs and main', () => {
     expect(() => parseArgs(['--mode', 'production'])).toThrow(/production mode is off/);
     expect(parseArgs(['--confirm-testnet']).mode).toBe('dry-run');
     expect(parseArgs(['--mode', 'production', '--confirm-testnet']).mode).toBe('production');
+  });
+
+  it('finds sellers through the engine catalog unless told to read agent cards', () => {
+    expect(parseArgs([]).discovery).toBe('contracts');
+    expect(parseArgs(['--discovery', 'cards']).discovery).toBe('cards');
+    expect(parseArgs(['--mode', 'local', '--discovery', 'both']).discovery).toBe('both');
+    expect(() => parseArgs(['--discovery', 'registry'])).toThrow(/--discovery must be/);
+    expect(() => parseArgs(['--mode', 'production', '--confirm-testnet', '--discovery', 'both'])).toThrow(/run each arm on its own/);
   });
 
   it('exits 2 without doing anything when refused', async () => {

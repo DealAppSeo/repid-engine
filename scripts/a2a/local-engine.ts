@@ -40,7 +40,7 @@ export interface LocalEngine {
   stop(): Promise<void>;
 }
 
-const ENV_KEYS = ['X402_ENFORCEMENT_ENABLED', 'X402_SETTLE_ON_DELIVERY', 'X402_REAL_RPC', 'X402_GATE_SHADOW', 'ALLOW_DIRECT_FULFILL'] as const;
+const ENV_KEYS = ['X402_ENFORCEMENT_ENABLED', 'X402_SETTLE_ON_DELIVERY', 'X402_REAL_RPC', 'X402_GATE_SHADOW', 'ALLOW_DIRECT_FULFILL', 'A2A_AGENT_CARD_ENABLED'] as const;
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
 const isLoopback = (url: string) => {
@@ -68,6 +68,9 @@ export async function startLocalEngine(opts: { db: MemoryDb; payments?: LocalPay
   for (const k of ENV_KEYS) saved[k] = process.env[k];
   for (const k of ENV_KEYS) delete process.env[k];
   process.env.X402_GATE_SHADOW = 'false';
+  // Agent cards are served here so the exercise can compare discovery by card with discovery by
+  // the engine's own catalog. In production they are off unless the flag is set.
+  process.env.A2A_AGENT_CARD_ENABLED = 'true';
   if (payments !== 'none') process.env.X402_ENFORCEMENT_ENABLED = 'true';
   if (payments === 'simulated-held') process.env.X402_SETTLE_ON_DELIVERY = 'true';
 
@@ -77,6 +80,7 @@ export async function startLocalEngine(opts: { db: MemoryDb; payments?: LocalPay
   }
   const express = require('express');
   const contractsRouter = require('../../src/routes/v1/contracts').default;
+  const agentCardRouter = require('../../src/routes/a2a-agent-card').default;
   /* eslint-enable @typescript-eslint/no-var-requires */
 
   const BREAKER_READ = Symbol.for('repid-engine.circuit-breaker.read');
@@ -96,6 +100,7 @@ export async function startLocalEngine(opts: { db: MemoryDb; payments?: LocalPay
 
   const app = express();
   app.use(express.json());
+  app.use('/api/v1/a2a', agentCardRouter); // public, as in the engine: mounted before the key check
   app.use(async (req: any, res: any, next: any) => {
     const key = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
     const { data } = await opts.db.from('agent_api_keys').select('*').eq('key_hash', sha256(key));
@@ -133,8 +138,12 @@ export const LOCAL_SERVICE_TYPES = ['fact_check', 'summarization', 'translation'
  * Synthetic agents and listings. Every agent has the two things escrow asks for: a custodian that
  * answers for it and a payout wallet. Names and ids are made up here and match nothing in
  * production.
+ *
+ * Plus, by default, ONE seller that is not ready to trade: it has a listing and nobody who answers
+ * for it, so escrow refuses it. Production has the same thing (2 of 14 sellers on 2026-11-28). The
+ * engine's catalog lets a buyer see that before planning; an agent card does not carry it.
  */
-export function seedLocalMarket(db: MemoryDb, opts: { agents?: number; sellers?: number; repid?: number } = {}): void {
+export function seedLocalMarket(db: MemoryDb, opts: { agents?: number; sellers?: number; repid?: number; unreadySellers?: number } = {}): void {
   const n = opts.agents ?? 6;
   const sellers = Math.min(opts.sellers ?? 4, n);
   const hex = (i: number, fill: string) => '0x' + fill.repeat(39) + (i + 1).toString(16);
@@ -174,5 +183,17 @@ export function seedLocalMarket(db: MemoryDb, opts: { agents?: number; sellers?:
         });
       }
     }
+  }
+  for (let j = 0; j < (opts.unreadySellers ?? 1); j++) {
+    const id = uuid(3, j);
+    db.tables.repid_agents!.push({
+      id, agent_id: id, agent_name: `sim-unready-${j + 1}`, current_repid: opts.repid ?? 1000, tier: 'ESTABLISHED', activity_30d: 0,
+      vesting_cliff_ends_at: null, wisdom_score: 1000, character_score: 1000, last_active_at: null,
+      wallet_address: hex(n + j, 'a'), conservator_address: null,
+    });
+    db.tables.agent_services!.push({
+      id: uuid(4, j), provider_agent_id: id, service_type: LOCAL_SERVICE_TYPES[0], service_name: `sim ${LOCAL_SERVICE_TYPES[0]} by sim-unready-${j + 1}`,
+      base_price_usdc_raw: 50_000, min_repid_to_purchase: 0, active: true, total_fulfilled: 0,
+    });
   }
 }
