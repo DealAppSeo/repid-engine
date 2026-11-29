@@ -450,7 +450,8 @@ export function testnetSigner(privateKey: string): Signer {
       if (refusal) throw new Error(`will not sign: ${refusal}`);
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const { ethers } = require('ethers');
-      const wallet = new ethers.Wallet(privateKey);
+      // The key is stored with or without its 0x prefix; ethers wants it.
+      const wallet = new ethers.Wallet(/^0x/i.test(privateKey) ? privateKey : `0x${privateKey}`);
       const message = {
         from: await wallet.getAddress(), to: challenge.payTo, value: String(priceRaw), validAfter: 0,
         validBefore: Math.floor(Date.now() / 1000) + 3600, nonce: '0x' + crypto.randomBytes(32).toString('hex'),

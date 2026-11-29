@@ -2,6 +2,8 @@
  * The market exercise's own rules: what it plans, what it refuses, and what a dry run touches.
  * Running a plan through the contract routes is tested in tests/e2e/a2a-buy-sell-dispute.test.ts.
  */
+import { randomBytes } from 'crypto';
+import { ethers } from 'ethers';
 import {
   HARD,
   TESTNET,
@@ -10,6 +12,7 @@ import {
   main,
   parseArgs,
   planTrades,
+  testnetSigner,
   type AgentRow,
   type Listing,
   type Roster,
@@ -134,6 +137,35 @@ describe('challengeRefusal: what the production signer will and will not sign', 
     ['no challenge at all', undefined, 100_000, 'not Base Sepolia'],
   ])('refuses %s', (_name, challenge, price, why) => {
     expect(challengeRefusal(challenge as any, price as number)).toContain(why);
+  });
+});
+
+describe('testnetSigner', () => {
+  // A key made here, for this test only. It holds nothing and is never sent anywhere.
+  const bare = randomBytes(32).toString('hex');
+  const ok = { network: TESTNET.network, asset: TESTNET.usdc, maxAmountRequired: '100000', payTo: addr('a', 2) };
+
+  it.each([['without', bare], ['with', `0x${bare}`]])('signs for the listed price %s a 0x prefix on the key, and the signature recovers to that wallet', async (_n, key) => {
+    const header = await testnetSigner(key).sign(ok, 100_000);
+    const auth = JSON.parse(Buffer.from(header, 'base64').toString('utf8'));
+    expect(auth).toMatchObject({ to: ok.payTo, value: '100000', validAfter: 0 });
+    expect(auth.validBefore).toBeGreaterThan(Math.floor(Date.now() / 1000));
+    const { signature, ...message } = auth;
+    const signer = ethers.verifyTypedData(
+      { name: 'USDC', version: '2', chainId: TESTNET.chainId, verifyingContract: TESTNET.usdc },
+      { TransferWithAuthorization: [
+        { name: 'from', type: 'address' }, { name: 'to', type: 'address' }, { name: 'value', type: 'uint256' },
+        { name: 'validAfter', type: 'uint256' }, { name: 'validBefore', type: 'uint256' }, { name: 'nonce', type: 'bytes32' },
+      ] },
+      message,
+      signature,
+    );
+    expect(signer).toBe(new ethers.Wallet(`0x${bare}`).address);
+    expect(signer).toBe(auth.from);
+  });
+
+  it('signs nothing for a challenge on another network', async () => {
+    await expect(testnetSigner(bare).sign({ ...ok, network: 'base' }, 100_000)).rejects.toThrow(/will not sign: network 'base' is not Base Sepolia/);
   });
 });
 
