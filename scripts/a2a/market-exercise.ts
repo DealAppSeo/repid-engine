@@ -400,6 +400,20 @@ export async function runTrades(plan: Plan, opts: RunOptions): Promise<RunReport
         res.note = e?.message ?? String(e);
       }
     }
+
+    // A seller's delivery call takes whichever of its escrowed contracts comes first, so a later
+    // trade with the same seller can deliver a contract this run meant to leave alone. Read those
+    // again at the end, so the report says what is true now and not what was true mid-run.
+    for (const res of report.results) {
+      if (res.outcome !== 'not_delivered' || !res.contract_id || !res.as_planned) continue;
+      const buyer = plan.trades.find((t) => t.n === res.n)!.buyer;
+      const now = (await api('GET', `/api/v1/contracts/${res.contract_id}`, keys.raw.get(buyer.id)!)).json;
+      if (now?.status !== 'escrowed') {
+        res.final_status = now?.status ?? null;
+        res.as_planned = false;
+        res.note = `was left escrowed, but by the end of the run it was '${res.final_status}': something delivered it`;
+      }
+    }
   } finally {
     if (keyRows.length) {
       const { error } = await opts.db.from('agent_api_keys').update({ revoked_at: new Date().toISOString() }).in('id', keyRows);
