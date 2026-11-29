@@ -76,6 +76,7 @@ import { adminFlagsRouter } from './routes/admin-flags';
 import { opsFlagsRouter } from './routes/ops-flags';
 import discoveryRouter from './routes/discovery';
 import agentCardRouter from './routes/agent-card';
+import a2aAgentCardRouter from './routes/a2a-agent-card';
 import { createAgentsOnchainRouter } from './routes/agents-onchain';
 import { createAgentSpendRouter } from './routes/agent-spend';
 import { createLaneRouter } from './routes/lane';
@@ -583,6 +584,9 @@ app.use('/api/v1', launchStatusRouter);
 app.use('/api/v1/internal/cron', internalCronRouter);
 app.use('/', discoveryRouter);
 app.use('/', agentCardRouter);
+// A2A-standard Agent Cards, read-only, DEFAULT OFF (A2A_AGENT_CARD_ENABLED). Before authMiddleware
+// for the same reason as the documents above; off, it answers 404 and reads nothing.
+app.use('/api/v1/a2a', a2aAgentCardRouter);
 app.use('/', bountiesRouter);
 app.use('/api/v1', halStatsRouter);
 // S-CACHE — public cache stats dashboard.

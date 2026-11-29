@@ -21,6 +21,7 @@
 // false-positives gitleaks' generic-api-key rule, which treats an adjacent
 // quoted-name/quoted-string pair as a key/value assignment.
 export const KNOWN_ENV_VARS: readonly string[] = `
+A2A_AGENT_CARD_ENABLED
 A2A_BUYER_SEES_SEALED_PRICES
 A2A_REQUIRE_SIGNED_ROUNDS
 ACCEPTANCE_REQUIRE_ALL_CRITERIA
