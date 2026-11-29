@@ -75,6 +75,11 @@ export interface PlanOptions {
   seed: number;
   maxPriceRaw?: number;
   types?: string[];
+  /**
+   * Plan with every agent in the roster, without checking it has a payout wallet and someone who
+   * answers for it. For a roster read from agent cards, which do not carry either.
+   */
+  assumeReady?: boolean;
 }
 export interface Plan {
   trades: Trade[];
@@ -110,7 +115,8 @@ export function planTrades(roster: Roster, opts: PlanOptions): Plan {
   if (opts.trades > HARD.maxTrades) notes.push(`asked for ${opts.trades} trades; the ceiling is ${HARD.maxTrades}`);
 
   const byId = new Map(roster.agents.map((a) => [a.id, a]));
-  const ready = roster.agents.filter(canTrade);
+  const usable = (a: AgentRow) => !!opts.assumeReady || canTrade(a);
+  const ready = roster.agents.filter(usable);
   const unready = roster.agents.length - ready.length;
   if (unready > 0) notes.push(`${unready} agent(s) left out: no payout wallet or nobody who answers for them`);
 
@@ -119,7 +125,7 @@ export function planTrades(roster: Roster, opts: PlanOptions): Plan {
     .filter((l) => Number(l.base_price_usdc_raw) > 0 && Number(l.base_price_usdc_raw) <= maxPrice)
     .filter((l) => {
       const s = byId.get(l.provider_agent_id);
-      return !!s && canTrade(s);
+      return !!s && usable(s);
     })
     .sort((a, b) => a.id.localeCompare(b.id));
   const overPrice = roster.listings.filter((l) => Number(l.base_price_usdc_raw) > maxPrice).length;
@@ -203,6 +209,8 @@ export interface TradeResult {
   as_planned: boolean;
   steps: string[];
   note: string;
+  /** Wall-clock time this trade took, including any wait the plan asked for. */
+  ms: number;
 }
 
 export interface RunReport {
@@ -236,6 +244,100 @@ export async function loadRoster(db: DbLike): Promise<Roster> {
     .in('id', ids);
   if (aErr) throw new Error(`could not read agents: ${aErr.message}`);
   return { agents: agents as AgentRow[], listings: listings as Listing[] };
+}
+
+/** The extension our cards carry; kept in step with src/services/a2a-agent-card.ts by a test. */
+export const CARD_EXTENSION_URI = 'urn:hyperdag:a2a-extension:repid-market:v1';
+
+/**
+ * What a buyer needs to plan a trade and a standard Agent Card has no field for. The first group
+ * is carried in our own extension, which a client that does not know it ignores. The second group
+ * is in no part of the card.
+ */
+export const NOT_IN_A_STANDARD_CARD = {
+  inOurExtensionOnly: ['price', 'minimum RepID to buy', 'RepID and tier', 'ERC-8004 identity'],
+  nowhereInTheCard: [
+    'whether the seller can be paid and has someone who answers for it (found out at escrow)',
+    'how a dispute is raised and judged',
+    'the spending caps (per contract and per day)',
+    'that payment is released only after delivery is accepted',
+    'that a request must carry numbered acceptance criteria',
+    'how to call the agent: the card names our contract API, not an A2A interface',
+  ],
+} as const;
+
+export interface CardDiscovery {
+  roster: Roster;
+  cards: number;
+  ms: number;
+  skipped: string[];
+}
+
+/**
+ * Discovery, arm B: read the roster from A2A Agent Cards instead of the engine's own tables.
+ * Card addresses are built from `baseUrl` and the agent id, never taken from the listing's `url`,
+ * so this only ever asks the engine it was pointed at.
+ */
+export async function loadRosterFromCards(baseUrl: string): Promise<CardDiscovery> {
+  const started = Date.now();
+  const list = await fetch(`${baseUrl}/api/v1/a2a/agent-cards`);
+  if (list.status === 404) throw new Error('agent cards are not enabled on this engine (A2A_AGENT_CARD_ENABLED)');
+  if (!list.ok) throw new Error(`could not list agent cards: ${list.status}`);
+  const entries = (((await list.json()) as any)?.agentCards ?? []) as { agentId: string }[];
+  const roster: Roster = { agents: [], listings: [] };
+  const skipped: string[] = [];
+  let cards = 0;
+  for (const { agentId } of entries) {
+    const res = await fetch(`${baseUrl}/api/v1/a2a/agents/${encodeURIComponent(agentId)}/agent-card.json`);
+    if (!res.ok) {
+      skipped.push(`${agentId}: card answered ${res.status}`);
+      continue;
+    }
+    const card = (await res.json()) as any;
+    cards++;
+    const ext = (card?.capabilities?.extensions ?? []).find((e: any) => e?.uri === CARD_EXTENSION_URI)?.params;
+    if (!ext?.listings) {
+      skipped.push(`${agentId}: card has no ${CARD_EXTENSION_URI} extension, so no price to plan with`);
+      continue;
+    }
+    roster.agents.push({ id: agentId, agent_name: String(card.name), current_repid: Number(ext.repid ?? 0) });
+    for (const skill of (card.skills ?? []) as { id: string }[]) {
+      const terms = ext.listings[skill.id];
+      if (!terms) continue;
+      roster.listings.push({
+        id: skill.id, provider_agent_id: agentId, service_type: String(terms.serviceType),
+        base_price_usdc_raw: Number(terms.priceUsdcRaw), min_repid_to_purchase: Number(terms.minRepidToPurchase ?? 0),
+      });
+    }
+  }
+  return { roster, cards, ms: Date.now() - started, skipped };
+}
+
+export interface ArmSummary {
+  arm: 'A' | 'B';
+  discovery: 'contracts' | 'cards';
+  discovery_ms: number;
+  trades: number;
+  as_planned: number;
+  failed: number;
+  settled: number;
+  /** Median over trades that were not asked to wait (the late ones sleep on purpose). */
+  median_ms_per_trade: number | null;
+  failures: string[];
+}
+
+export function summariseArm(arm: 'A' | 'B', discovery: 'contracts' | 'cards', discoveryMs: number, report: RunReport): ArmSummary {
+  const timed = report.results.filter((r) => r.outcome !== 'late').map((r) => r.ms).sort((a, b) => a - b);
+  const mid = Math.floor(timed.length / 2);
+  return {
+    arm, discovery, discovery_ms: discoveryMs,
+    trades: report.results.length,
+    as_planned: report.as_planned,
+    failed: report.not_as_planned,
+    settled: report.results.filter((r) => r.final_status === 'settled').length,
+    median_ms_per_trade: timed.length ? (timed.length % 2 ? timed[mid]! : Math.round((timed[mid - 1]! + timed[mid]!) / 2)) : null,
+    failures: report.results.filter((r) => !r.as_planned).map((r) => `trade ${r.n} (${r.seller}, plan ${r.outcome}): ${r.note}`),
+  };
 }
 
 async function mintKeys(db: DbLike, agentIds: string[], runId: string): Promise<{ raw: Map<string, string>; rowIds: string[] }> {
@@ -290,8 +392,9 @@ export async function runTrades(plan: Plan, opts: RunOptions): Promise<RunReport
       const price = Number(t.listing.base_price_usdc_raw);
       const res: TradeResult = {
         n: t.n, outcome: t.outcome, contract_id: null, buyer: t.buyer.agent_name, seller: t.seller.agent_name,
-        service_type: t.listing.service_type, price_raw: price, final_status: null, as_planned: false, steps: [], note: '',
+        service_type: t.listing.service_type, price_raw: price, final_status: null, as_planned: false, steps: [], note: '', ms: 0,
       };
+      const started = Date.now();
       report.results.push(res);
       const step = (name: string, status: number, extra = '') => res.steps.push(`${name}:${status}${extra ? ' ' + extra : ''}`);
 
@@ -333,7 +436,7 @@ export async function runTrades(plan: Plan, opts: RunOptions): Promise<RunReport
         } else {
           step('escrow', escrow.status, 'no-payment-asked');
         }
-        if (escrow.status !== 200 || escrow.json?.status !== 'escrowed') throw new Error(`escrow refused: ${escrow.json?.error ?? escrow.status}`);
+        if (escrow.status !== 200 || escrow.json?.status !== 'escrowed') throw new Error(`escrow refused: ${escrow.json?.error ?? escrow.status}${escrow.json?.party ? ` (the ${escrow.json.party})` : ''}`);
 
         const read = async () => (await api('GET', `/api/v1/contracts/${cid}`, buyerKey)).json;
 
@@ -398,6 +501,8 @@ export async function runTrades(plan: Plan, opts: RunOptions): Promise<RunReport
         }
       } catch (e: any) {
         res.note = e?.message ?? String(e);
+      } finally {
+        res.ms = Date.now() - started;
       }
     }
 
@@ -494,6 +599,7 @@ export interface Args {
   seed: number;
   scores: 'zero' | 'move';
   localPayments: 'none' | 'simulated' | 'simulated-held';
+  discovery: 'contracts' | 'cards' | 'both';
   types?: string[];
   maxPriceRaw?: number;
   env?: string;
@@ -503,7 +609,7 @@ export interface Args {
 }
 
 export function parseArgs(argv: string[]): Args {
-  const a: Args = { mode: 'dry-run', confirmTestnet: false, planOnly: false, trades: 8, badShare: 0.5, seed: 1, scores: 'zero', localPayments: 'none', verbose: false, help: false };
+  const a: Args = { mode: 'dry-run', confirmTestnet: false, planOnly: false, trades: 8, badShare: 0.5, seed: 1, scores: 'zero', localPayments: 'none', discovery: 'contracts', verbose: false, help: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i];
     const v = () => {
@@ -521,6 +627,7 @@ export function parseArgs(argv: string[]): Args {
     else if (k === '--seed') a.seed = Number(v());
     else if (k === '--scores') a.scores = v() as Args['scores'];
     else if (k === '--local-payments') a.localPayments = v() as Args['localPayments'];
+    else if (k === '--discovery') a.discovery = v() as Args['discovery'];
     else if (k === '--types') a.types = v().split(',').map((s) => s.trim()).filter(Boolean);
     else if (k === '--max-price-raw') a.maxPriceRaw = Number(v());
     else if (k === '--env') a.env = v();
@@ -530,6 +637,8 @@ export function parseArgs(argv: string[]): Args {
   if (!['dry-run', 'local', 'production'].includes(a.mode)) throw new Error(`--mode must be dry-run, local or production`);
   if (!['zero', 'move'].includes(a.scores)) throw new Error(`--scores must be zero or move`);
   if (!['none', 'simulated', 'simulated-held'].includes(a.localPayments)) throw new Error(`--local-payments must be none, simulated or simulated-held`);
+  if (!['contracts', 'cards', 'both'].includes(a.discovery)) throw new Error(`--discovery must be contracts, cards or both`);
+  if (a.discovery === 'both' && a.mode === 'production') throw new Error('--discovery both is for local runs. In production run each arm on its own, so no batch is doubled by accident.');
   if (!Number.isFinite(a.trades) || a.trades < 1) throw new Error('--trades must be 1 or more');
   if (!Number.isFinite(a.badShare) || a.badShare < 0 || a.badShare > 1) throw new Error('--bad-share must be between 0 and 1');
   if (a.mode === 'production' && !a.confirmTestnet) {
@@ -549,6 +658,8 @@ const HELP = `market-exercise: a batch of trades between agents, through the rea
   --scores zero|move                production: zero (default) writes score rows of 0; move lets RepID move
   --local-payments MODE             local: none (default, scores move), simulated (paid at escrow, scores
                                     stay 0) or simulated-held (held until delivery; see local-engine.ts)
+  --discovery contracts|cards|both  how sellers are found: the engine's own catalog (A, default), A2A agent
+                                    cards (B), or both one after the other on the same local market
   --types a,b                       only these service types
   --max-price-raw N                 skip listings above this price; ceiling ${HARD.maxPriceRaw}
   --env PATH                        production: read settings from this .env file
@@ -574,7 +685,10 @@ function printReport(r: RunReport, log: (l: string) => void) {
   log(`SUMMARY run=${r.run_id} as_planned=${r.as_planned} not_as_planned=${r.not_as_planned} keys_cancelled=${r.keys_revoked} scores=${r.scores}`);
 }
 
-export async function main(argv: string[], log: (l: string) => void = (l) => console.log(l)): Promise<number> {
+export async function main(argv: string[], log?: (l: string) => void): Promise<number> {
+  // Bound now: a local run silences the engine's console output, and these lines must still print.
+  const write = console.log.bind(console);
+  log = log ?? ((l: string) => write(l));
   let args: Args;
   try {
     args = parseArgs(argv);
@@ -590,14 +704,22 @@ export async function main(argv: string[], log: (l: string) => void = (l) => con
   const planOpts: PlanOptions = { trades: args.trades, badShare: args.badShare, seed: args.seed, maxPriceRaw: args.maxPriceRaw, types: args.types };
   /* eslint-disable @typescript-eslint/no-var-requires */
 
+  const printArm = (x: ArmSummary) => {
+    log(`ARM ${x.arm} (${x.discovery === 'cards' ? 'A2A agent cards' : "the engine's own catalog"}): trades=${x.trades} as_planned=${x.as_planned} failed=${x.failed} settled=${x.settled} median_ms_per_trade=${x.median_ms_per_trade ?? 'none'} discovery_ms=${x.discovery_ms}`);
+    for (const f of x.failures) log(`ARM ${x.arm} failure: ${f}`);
+  };
+  const printCardLimits = () => {
+    log(`CARD LIMITS carried only in our own extension (a standard client ignores it): ${NOT_IN_A_STANDARD_CARD.inOurExtensionOnly.join('; ')}`);
+    for (const x of NOT_IN_A_STANDARD_CARD.nowhereInTheCard) log(`CARD LIMITS not in the card at all: ${x}`);
+  };
+
   if (args.mode !== 'production') {
     const { createMemoryDb } = require('./memory-store');
     const { seedLocalMarket, injectDb, startLocalEngine } = require('./local-engine');
     const db = createMemoryDb();
     seedLocalMarket(db);
-    const plan = planTrades(await loadRoster(db), planOpts);
-    printPlan(plan, log);
     if (args.mode === 'dry-run') {
+      printPlan(planTrades(await loadRoster(db), planOpts), log);
       log('DRY RUN: a synthetic local market. Nothing was started, read or written.');
       return 0;
     }
@@ -608,15 +730,40 @@ export async function main(argv: string[], log: (l: string) => void = (l) => con
     let hidden = 0;
     if (!args.verbose) console.log = console.warn = console.error = () => { hidden++; };
     try {
-      const report = await runTrades(plan, { baseUrl: engine.baseUrl, db, runId, scores: 'move', signer: simulatedSigner, log });
+      const arms: ArmSummary[] = [];
+      let ok = true;
+      let last: RunReport | null = null;
+      for (const discovery of args.discovery === 'both' ? (['contracts', 'cards'] as const) : [args.discovery]) {
+        // Each arm starts from the same fresh market, so the second is not trading on the first's leftovers.
+        for (const k of Object.keys(db.tables)) delete db.tables[k];
+        seedLocalMarket(db);
+        const t0 = Date.now();
+        const found = discovery === 'cards' ? await loadRosterFromCards(engine.baseUrl) : { roster: await loadRoster(db), skipped: [] as string[] };
+        const discoveryMs = Date.now() - t0;
+        const plan = planTrades(found.roster, { ...planOpts, assumeReady: discovery === 'cards' });
+        log(`--- ${discovery === 'cards' ? 'ARM B: sellers found by reading A2A agent cards' : "ARM A: sellers found in the engine's own catalog"} ---`);
+        for (const sk of found.skipped) log(`NOTE ${sk}`);
+        printPlan(plan, log);
+        const report = await runTrades(plan, { baseUrl: engine.baseUrl, db, runId: `${runId}-${discovery}`, scores: 'move', signer: simulatedSigner, log });
+        printReport(report, log);
+        const events = (db.tables.repid_score_events ?? []) as Array<{ event_type: string; delta: number }>;
+        const sum = (type: string) => events.filter((e) => e.event_type === type).reduce((n, e) => n + Number(e.delta || 0), 0);
+        log(`LOCAL score rows: ${events.length} (SERVICE_FULFILLED total ${sum('SERVICE_FULFILLED')}, SERVICE_SATISFIED total ${sum('SERVICE_SATISFIED')}); requests refused from leaving this machine: ${engine.egress.blocked.length}`);
+        arms.push(summariseArm(discovery === 'cards' ? 'B' : 'A', discovery, discoveryMs, report));
+        // Arm B is expected to hit refusals it could not plan around; that is its result, not a failed run.
+        if (discovery === 'contracts') ok = ok && report.not_as_planned === 0;
+        ok = ok && report.keys_revoked;
+        last = report;
+      }
       Object.assign(console, real);
       if (hidden) log(`(${hidden} engine log lines hidden; --verbose shows them)`);
-      printReport(report, log);
-      const events = (db.tables.repid_score_events ?? []) as Array<{ event_type: string; delta: number }>;
-      const sum = (type: string) => events.filter((e) => e.event_type === type).reduce((n, e) => n + Number(e.delta || 0), 0);
-      log(`LOCAL score rows: ${events.length} (SERVICE_FULFILLED total ${sum('SERVICE_FULFILLED')}, SERVICE_SATISFIED total ${sum('SERVICE_SATISFIED')}); requests refused from leaving this machine: ${engine.egress.blocked.length}`);
-      if (args.out) require('fs').writeFileSync(args.out, JSON.stringify(report, null, 2));
-      return report.not_as_planned === 0 && report.keys_revoked ? 0 : 1;
+      if (args.discovery !== 'contracts') {
+        log('--- A/B ---');
+        arms.forEach(printArm);
+        printCardLimits();
+      }
+      if (args.out) require('fs').writeFileSync(args.out, JSON.stringify(args.discovery === 'contracts' ? last : { arms, not_in_a_standard_card: NOT_IN_A_STANDARD_CARD }, null, 2));
+      return ok ? 0 : 1;
     } finally {
       Object.assign(console, real);
       await engine.stop();
@@ -633,7 +780,18 @@ export async function main(argv: string[], log: (l: string) => void = (l) => con
     return 2;
   }
   const db = require('@supabase/supabase-js').createClient(url, serviceKey);
-  const plan = planTrades(await loadRoster(db), { ...planOpts, types: args.types ?? [...DEFAULT_PRODUCTION_TYPES] });
+  const baseUrl = (process.env.ENGINE_BASE_URL || 'https://repid-engine-production.up.railway.app').replace(/\/+$/, '');
+  const byCards = args.discovery === 'cards';
+  const t0 = Date.now();
+  let roster: Roster;
+  try {
+    roster = byCards ? (await loadRosterFromCards(baseUrl)).roster : await loadRoster(db);
+  } catch (e: any) {
+    log(`REFUSED: ${e.message}`);
+    return 2;
+  }
+  const discoveryMs = Date.now() - t0;
+  const plan = planTrades(roster, { ...planOpts, types: args.types ?? [...DEFAULT_PRODUCTION_TYPES], assumeReady: byCards });
   printPlan(plan, log);
   if (args.planOnly) {
     log('PLAN ONLY: the roster was read. Nothing was created, no key was made, nothing was signed.');
@@ -644,10 +802,11 @@ export async function main(argv: string[], log: (l: string) => void = (l) => con
     return 2;
   }
   if (!plan.trades.length) return 2;
-  const baseUrl = (process.env.ENGINE_BASE_URL || 'https://repid-engine-production.up.railway.app').replace(/\/+$/, '');
   log(`RUN ${runId}: ${plan.trades.length} trades against ${baseUrl}, test USDC on Base Sepolia only, scores=${args.scores}`);
   const report = await runTrades(plan, { baseUrl, db, runId, scores: args.scores, signer: testnetSigner(walletKey), log });
   printReport(report, log);
+  printArm(summariseArm(byCards ? 'B' : 'A', byCards ? 'cards' : 'contracts', discoveryMs, report));
+  if (byCards) printCardLimits();
   if (args.out) require('fs').writeFileSync(args.out, JSON.stringify(report, null, 2));
   return report.not_as_planned === 0 && report.keys_revoked ? 0 : 1;
 }

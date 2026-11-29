@@ -38,7 +38,7 @@ import type { LocalEngine } from '../../scripts/a2a/local-engine';
 /* eslint-disable @typescript-eslint/no-var-requires */
 const db: MemoryDb = require('../../src/db').db;
 const { startLocalEngine, seedLocalMarket } = require('../../scripts/a2a/local-engine');
-const { planTrades, runTrades, loadRoster, simulatedSigner } = require('../../scripts/a2a/market-exercise');
+const { planTrades, runTrades, loadRoster, loadRosterFromCards, summariseArm, simulatedSigner } = require('../../scripts/a2a/market-exercise');
 /* eslint-enable @typescript-eslint/no-var-requires */
 
 const CRITERIA = [
@@ -278,6 +278,53 @@ describe('E2E: the market exercise runs a mixed batch through the same routes', 
       await engine.stop();
       engine = await startLocalEngine({ db });
     }
+  });
+
+  // THE A/B: the same batch, with sellers found two ways. The local market has one seller that
+  // escrow will refuse (nobody answers for it). The engine's catalog shows that; a card does not.
+  describe('A/B: sellers found in the engine catalog (A) or by reading A2A agent cards (B)', () => {
+    const arm = async (discovery: 'contracts' | 'cards') => {
+      reset();
+      const roster = discovery === 'cards' ? (await loadRosterFromCards(engine.baseUrl)).roster : await loadRoster(db);
+      const plan = planTrades(roster, { trades: 12, badShare: 0.5, seed: 7, assumeReady: discovery === 'cards' });
+      const report = await runTrades(plan, { baseUrl: engine.baseUrl, db, runId: `jest-${discovery}`, scores: 'move', signer: simulatedSigner, lateMs: 20, log: () => undefined });
+      return { roster, plan, report, summary: summariseArm(discovery === 'cards' ? 'B' : 'A', discovery, 0, report) };
+    };
+
+    it('both arms see the same listings at the same prices', async () => {
+      reset();
+      const a = await loadRoster(db);
+      const b = (await loadRosterFromCards(engine.baseUrl)).roster;
+      const key = (l: any) => `${l.id}|${l.provider_agent_id}|${l.service_type}|${l.base_price_usdc_raw}|${l.min_repid_to_purchase}`;
+      expect(b.listings.map(key).sort()).toEqual(a.listings.map(key).sort());
+      expect(b.agents.map((x: any) => x.id).sort()).toEqual(a.agents.map((x: any) => x.id).sort());
+      // What only the catalog side knows: who can be paid and who answers for them.
+      expect(b.agents.every((x: any) => x.wallet_address === undefined && x.conservator_address === undefined)).toBe(true);
+    });
+
+    it('arm A plans around the seller that cannot trade, and every trade ends as planned', async () => {
+      const { plan, summary } = await arm('contracts');
+      expect(plan.trades.some((t: any) => /unready/.test(t.seller.agent_name) || /unready/.test(t.buyer.agent_name))).toBe(false);
+      expect(summary).toMatchObject({ trades: 12, as_planned: 12, failed: 0 });
+    });
+
+    it('arm B cannot see it, plans with it, and those trades are refused at escrow with nothing paid and no score moved', async () => {
+      const { plan, report, summary } = await arm('cards');
+      const touched = plan.trades.filter((t: any) => /unready/.test(t.seller.agent_name) || /unready/.test(t.buyer.agent_name)).map((t: any) => t.n);
+      expect(touched.length).toBeGreaterThan(0);
+      const failed = report.results.filter((r: any) => !r.as_planned);
+      expect(failed.map((r: any) => r.n)).toEqual(touched);
+      for (const r of failed) {
+        expect(r.note).toMatch(/^escrow refused: no_accountable_root \(the (buyer|provider)\)$/);
+        expect(r.final_status).toBeNull();
+      }
+      expect(summary.failed).toBe(touched.length);
+      expect(summary.as_planned).toBe(12 - touched.length);
+      // A refused trade left a pending contract and nothing else.
+      const refusedIds = failed.map((r: any) => r.contract_id);
+      expect(db.tables.service_contracts!.filter((c) => refusedIds.includes(c.id)).every((c) => c.status === 'pending')).toBe(true);
+      expect((db.tables.repid_score_events ?? []).some((e) => refusedIds.includes(e.metadata?.contract_id))).toBe(false);
+    });
   });
 
   it('a cancelled key stops working', async () => {

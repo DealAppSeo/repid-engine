@@ -29,6 +29,7 @@
 // and for the same reason (gitleaks reads adjacent quoted ALL_CAPS names as
 // key/value pairs).
 export const FLAG_REGISTRY: readonly string[] = `
+A2A_AGENT_CARD_ENABLED
 AGENT_GATE_ENABLED
 AGENT_SPEND_ENABLED
 ANFIS_RETUNE_ENABLED
