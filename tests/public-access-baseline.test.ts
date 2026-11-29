@@ -98,6 +98,10 @@ export function standIn(publicRead: string[], signup: string[], perUser: string[
       `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY`,
       `CREATE POLICY own_rows ON ${t} USING (auth.uid() = user_id) WITH CHECK (auth.uid() = user_id)`,
     ]),
+    // The one public view that reads through an inner view, with the inner view left the way the
+    // 2026-11-28 sweep left it: running as its caller.
+    'CREATE VIEW v_onchain_repwrite_verify_435105 WITH (security_invoker = true) AS SELECT id, title FROM stats_source',
+    'CREATE OR REPLACE VIEW v_public_repwrite_headline_truth AS SELECT id, title FROM v_onchain_repwrite_verify_435105',
     // The exposure shapes.
     `CREATE TABLE no_rls_table (id int, v text)`,
     `INSERT INTO no_rls_table VALUES (1, 'x')`,
@@ -210,6 +214,13 @@ describePg('applied to a database with every exposure shape in it', () => {
       expect(await run(FORWARD)).toMatch(new RegExp(`sign-up table does not take an insert-only sign-up from anon: ${SIGNUP[0]}`));
       await db.query(`CREATE POLICY anon_insert ON ${SIGNUP[0]} FOR INSERT TO anon WITH CHECK (true)`);
     });
+    it('aborts when a public view reads through a view that runs as its caller', async () => {
+      await db.query('CREATE VIEW inner_as_caller WITH (security_invoker = true) AS SELECT id, title FROM stats_source');
+      await db.query(`CREATE OR REPLACE VIEW ${PUBLIC_READ[2]} AS SELECT id, title FROM inner_as_caller`);
+      expect(await run(FORWARD)).toMatch(new RegExp(`public view reads through a caller-rights view: ${PUBLIC_READ[2]} -> inner_as_caller`));
+      await db.query(`CREATE OR REPLACE VIEW ${PUBLIC_READ[2]} AS SELECT id, title FROM stats_source`);
+      await db.query('DROP VIEW inner_as_caller');
+    });
     it('an abort changes nothing', async () => {
       expect(await as('anon', 'SELECT * FROM no_rls_table')).toBe(1);
     });
@@ -232,6 +243,10 @@ describePg('applied to a database with every exposure shape in it', () => {
         expect(await as(role, 'SELECT svc_fn()')).toBe(DENIED);
         expect(await as(role, `INSERT INTO open_policy_table VALUES (2, 'forged')`)).toBe(DENIED);
       }
+    });
+    it('the headline view counts rows as its owner again, not as anon', async () => {
+      expect(await as('anon', 'SELECT * FROM v_public_repwrite_headline_truth')).toBe(1);
+      expect(await as('anon', 'SELECT * FROM v_onchain_repwrite_verify_435105')).toBe(DENIED);
     });
     it('anon reads every public view', async () => {
       for (const v of PUBLIC_READ) expect(`${v} ${await as('anon', `SELECT * FROM ${v}`)}`).toBe(`${v} 1`);

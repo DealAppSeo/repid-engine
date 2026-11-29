@@ -89,6 +89,12 @@ BEGIN
   --    this file. Supabase's own admin role keeps its defaults; the checks and the test catch those.)
   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
 
+  -- 4b. One public view reads through this inner view. The 2026-11-28 view sweep made the inner
+  --     view run with its caller's rights, so the public page counted rows as anon, saw none, and
+  --     showed 0 verified writes where the owner sees the real figure. It runs with its owner's
+  --     rights again. Step 2 took its grants away, so it is reachable only through the public view.
+  ALTER VIEW IF EXISTS public.v_onchain_repwrite_verify_435105 RESET (security_invoker);
+
   -- 5. The allowlists.
   SELECT coalesce(array_agg(n), '{}') INTO present FROM unnest(everything) n WHERE to_regclass('public.' || quote_ident(n)) IS NOT NULL;
   FOREACH x IN ARRAY everything LOOP
@@ -137,6 +143,22 @@ BEGIN
          AND (0 = ANY (pol.polroles)
            OR EXISTS (SELECT 1 FROM pg_roles ro WHERE ro.oid = ANY (pol.polroles) AND ro.rolname = 'anon'))));
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'sign-up table does not take an insert-only sign-up from anon: %', bad; END IF;
+
+  -- CHECK 5a. No public view reads through a view that runs with its caller's rights. Such a view
+  --    counts rows as anon, which sees none, and the page shows a wrong number without any error.
+  WITH RECURSIVE dep(top, ref) AS (
+    SELECT w.ev_class, d.refobjid FROM pg_rewrite w
+      JOIN pg_depend d ON d.objid = w.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> w.ev_class
+    WHERE w.ev_class IN (SELECT to_regclass('public.' || quote_ident(n)) FROM unnest(public_read) n)
+    UNION
+    SELECT dep.top, d.refobjid FROM dep
+      JOIN pg_rewrite w ON w.ev_class = dep.ref
+      JOIN pg_depend d ON d.objid = w.oid AND d.refclassid = 'pg_class'::regclass AND d.refobjid <> w.ev_class
+  )
+  SELECT string_agg(DISTINCT t.relname || ' -> ' || i.relname, ', ') INTO bad
+  FROM dep JOIN pg_class t ON t.oid = dep.top JOIN pg_class i ON i.oid = dep.ref
+  WHERE i.relkind = 'v' AND coalesce(i.reloptions::text, '') ~ 'security_invoker=(true|on)';
+  IF bad IS NOT NULL THEN RAISE EXCEPTION 'public view reads through a caller-rights view: %', bad; END IF;
 
   -- CHECK 5. The public pages still read. Not a privilege lookup: become anon and read each
   --    view, because a view that runs as its caller needs the tables under it too, and those

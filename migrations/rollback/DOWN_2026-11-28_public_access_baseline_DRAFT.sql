@@ -8,7 +8,8 @@
 --
 -- Deliberately NOT undone: privileges on tables that no policy lets a public role through.
 -- They did nothing before the baseline and restoring them would do nothing now. Row security
--- stays on. Objects that do not exist are skipped.
+-- stays on. The inner view under the reputation-writes headline keeps running with its owner's
+-- rights: putting it back would make the public page show 0 again. Objects that do not exist are skipped.
 
 BEGIN;
 
