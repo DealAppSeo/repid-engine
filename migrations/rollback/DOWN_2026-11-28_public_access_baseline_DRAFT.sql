@@ -4,7 +4,7 @@
 -- production on 2026-11-28:
 --   * EXECUTE on the owner-rights functions that PUBLIC or `authenticated` held before
 --   * `anon` privileges on the per-user tables (their policies gave anon no rows either way)
---   * the default that grants new tables to the public roles
+--   * the defaults that grant new tables and new functions to the public roles
 --
 -- Deliberately NOT undone: privileges on tables that no policy lets a public role through.
 -- They did nothing before the baseline and restoring them would do nothing now. Row security
@@ -50,6 +50,8 @@ BEGIN
     EXECUTE format('GRANT SELECT, INSERT, UPDATE, DELETE ON public.%I TO anon', x);
   END LOOP;
   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated;
+  ALTER DEFAULT PRIVILEGES GRANT EXECUTE ON FUNCTIONS TO PUBLIC;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated;
 END $$;
 
 COMMIT;

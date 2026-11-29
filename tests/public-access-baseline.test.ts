@@ -130,6 +130,8 @@ export function standIn(publicRead: string[], signup: string[], perUser: string[
     'GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role',
     'GRANT SELECT ON public_granted TO PUBLIC',
     'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role',
+    // Supabase names the public roles in the function default too, on top of Postgres's own PUBLIC.
+    'ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role',
   ].join(';\n');
 }
 
@@ -280,6 +282,13 @@ describePg('applied to a database with every exposure shape in it', () => {
       expect(await as('anon', 'SELECT * FROM made_later')).toBe(DENIED);
       expect(await audit()).toEqual(['made_later - row security off']);
     });
+    it('an owner-rights function created later starts closed to both public roles, open to the engine', async () => {
+      await db.query('CREATE FUNCTION made_later_fn() RETURNS int LANGUAGE sql SECURITY DEFINER AS $f$ SELECT 1 $f$');
+      expect(await as('anon', 'SELECT made_later_fn()')).toBe(DENIED);
+      expect(await as('authenticated', 'SELECT made_later_fn()')).toBe(DENIED);
+      expect(await as('service_role', 'SELECT made_later_fn()')).toBe(1);
+      expect(await audit()).toEqual(['made_later - row security off']);
+    });
     it('the audit flags a grant that no allowlist names', async () => {
       await db.query('GRANT SELECT ON made_later TO anon');
       expect(await audit()).toEqual(['made_later - row security off', 'made_later anon privilege']);
@@ -301,6 +310,8 @@ describePg('applied to a database with every exposure shape in it', () => {
       expect(await as('anon', 'SELECT * FROM open_policy_table')).toBe(DENIED);
       await db.query('CREATE TABLE made_after_rollback (id int)');
       expect(await as('anon', 'SELECT * FROM made_after_rollback')).toBe(0);
+      await db.query('CREATE FUNCTION made_after_rollback_fn() RETURNS int LANGUAGE sql SECURITY DEFINER AS $f$ SELECT 1 $f$');
+      expect(await as('anon', 'SELECT made_after_rollback_fn()')).toBe(1);
     });
   });
 });

@@ -88,6 +88,14 @@ BEGIN
   -- 4. A table created after today starts closed. (This covers tables created by the role running
   --    this file. Supabase's own admin role keeps its defaults; the checks and the test catch those.)
   ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated;
+  --    Functions too. Postgres gives EXECUTE on every new function to PUBLIC, which both public
+  --    roles inherit, and Supabase adds anon and authenticated by name in this schema. The PUBLIC
+  --    default is global: a per-schema revoke cannot remove it, so the second statement has no
+  --    IN SCHEMA and covers every schema this role creates functions in. A new function that a
+  --    public role is meant to call now needs its own GRANT.
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE EXECUTE ON FUNCTIONS FROM anon, authenticated;
+  ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC;
+  ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT EXECUTE ON FUNCTIONS TO service_role;
 
   -- 4b. One public view reads through this inner view. The 2026-11-28 view sweep made the inner
   --     view run with its caller's rights, so the public page counted rows as anon, saw none, and
@@ -129,6 +137,15 @@ BEGIN
   WHERE p.pronamespace = 'public'::regnamespace AND p.prosecdef
     AND (has_function_privilege('anon', p.oid, 'EXECUTE') OR has_function_privilege('authenticated', p.oid, 'EXECUTE'));
   IF bad IS NOT NULL THEN RAISE EXCEPTION 'owner-rights function still callable by a public role: %', bad; END IF;
+
+  -- CHECK 3b. A function created from now on starts closed. Not a catalog read: make one and ask.
+  CREATE FUNCTION public.baseline_probe_fn() RETURNS int LANGUAGE sql SECURITY DEFINER AS 'SELECT 1';
+  IF has_function_privilege('anon', 'public.baseline_probe_fn()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.baseline_probe_fn()', 'EXECUTE')
+     OR NOT has_function_privilege('service_role', 'public.baseline_probe_fn()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'a new owner-rights function does not start closed to the public roles and open to the engine';
+  END IF;
+  DROP FUNCTION public.baseline_probe_fn();
 
   -- CHECK 4, the other direction: the sign-up forms still work. Row security on, anon may
   --    INSERT, and an insert policy applies to anon.
