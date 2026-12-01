@@ -64,13 +64,12 @@ const router = Router();
  * RESIDUAL, STATED RATHER THAN QUIETLY LEFT
  * ════════════════════════════════════════════════════════════════════════════════
  * This answers "are you one of the two parties?", not "are you the RIGHT one of the
- * two?". So a provider can still `/escrow` its own contract, and a party can still
- * `/resolve` a dispute it is itself in — judging its own case. Both are strictly
- * narrower than the "any shared key" state this replaces, and neither can be closed
- * by a party check: `/resolve` needs an arbiter role that does not exist in this
- * codebase today. The real dispute path already bypasses this route entirely
- * (`src/workers/dispute-resolution-worker.ts:119` writes `status: 'resolved'`
- * straight to the DB), so it is unaffected either way.
+ * two?". So a provider can still `/escrow` its own contract. Where the right one matters,
+ * the route asks for it itself: `/fulfill` is the provider's, `/satisfy` is the buyer's,
+ * and `/resolve` is neither's (a party cannot judge its own dispute; the dispute worker
+ * writes the verdict straight to the DB and does not come through that route).
+ * This paragraph used to say a party could still `/resolve` its own dispute. That was
+ * true until the route refused parties as well.
  *
  * Pure and exported so the rule can be tested without standing up the app.
  *
@@ -217,6 +216,24 @@ router.post('/', async (req: Request, res: Response) => {
       return res.status(403).json({ error: 'Buyer RepID below service minimum requirement' });
     }
 
+    // The listing's price is the provider's offer, and creating a contract is the buyer's call alone:
+    // the provider is not asked. So a buyer-supplied price is accepted only at or above the listing.
+    // A price agreed below it is a negotiated award (a2a-negotiation.ts), which writes its own contract
+    // row and does not come through this route.
+    if (agreed_price_usdc_raw !== undefined) {
+      const asked = typeof agreed_price_usdc_raw === 'number' ? agreed_price_usdc_raw : NaN;
+      const listed = Number(service.base_price_usdc_raw);
+      if (!Number.isFinite(asked) || asked <= 0) {
+        return res.status(400).json({ error: 'invalid_price', message: 'agreed_price_usdc_raw must be a positive number of raw USDC units' });
+      }
+      if (asked < listed) {
+        return res.status(400).json({
+          error: 'price_below_listing',
+          message: 'agreed_price_usdc_raw is below the listing price. Omit it to use the listing price, or agree a lower price through a negotiated award.',
+          listing_price_usdc_raw: listed,
+        });
+      }
+    }
     const price = agreed_price_usdc_raw !== undefined ? agreed_price_usdc_raw : service.base_price_usdc_raw;
 
     // Global Value Caps Check
@@ -881,6 +898,33 @@ router.post('/:id/satisfy', async (req: Request, res: Response) => {
     return res.status(400).json({ error: derived.error, message: derived.message });
   }
 
+  // WHO MAY RATE. Rating a delivery settles the contract and scores both sides, so it is the buyer's
+  // call in every payment setting. This check used to sit inside the pay-on-delivery branch below,
+  // which left the rating open to either party whenever payment was not held until delivery.
+  //
+  // It needs a caller BOUND to the buyer agent by a DB-registered agent key (auth.ts sets
+  // req.agent_id). A shared tier key from REPID_API_KEYS proves nothing about who is asking.
+  const callerAgentId = (req as any).agent_id as string | undefined;
+  if (!callerAgentId) {
+    return res.status(403).json({
+      error: 'unbound_caller',
+      message:
+        'rating a delivery requires an agent-bound API key; a shared tier key cannot accept a deliverable or authorise a transfer',
+    });
+  }
+  if (callerAgentId === ratingRow.provider_agent_id) {
+    return res.status(403).json({
+      error: 'self_satisfaction_forbidden',
+      message: 'the provider cannot mark its own deliverable satisfactory and release its own payment',
+    });
+  }
+  if (callerAgentId !== ratingRow.buyer_agent_id) {
+    return res.status(403).json({
+      error: 'not_the_buyer',
+      message: 'only the buyer on this contract may accept the deliverable and release payment',
+    });
+  }
+
   // PAY-ON-VERIFIED-DELIVERY: this is where money actually moves.
   //
   // The authorization taken at escrow is broadcast here, and ONLY here, once
@@ -908,38 +952,7 @@ router.post('/:id/satisfy', async (req: Request, res: Response) => {
       });
     }
 
-    // WHO IS ALLOWED TO RELEASE THE MONEY.
-    //
-    // An adversarial review of this path found the hole: /fulfill accepts any
-    // `result` body, including `{verdict:'PASS'}`, and /satisfy carried no
-    // rater identity at all. So a provider could fulfil its own contract with a
-    // self-declared PASS, then call /satisfy and pay itself. Every downstream
-    // protection is irrelevant if the counterparty signs its own cheque.
-    //
-    // Releasing funds therefore requires a caller BOUND to the buyer agent by a
-    // DB-registered agent key (auth.ts f2-authz sets req.agent_id). A shared
-    // tier key from REPID_API_KEYS proves nothing about who is asking, so it
-    // cannot move money — it can still drive every non-payment path.
-    const callerAgentId = (req as any).agent_id as string | undefined;
-    if (!callerAgentId) {
-      return res.status(403).json({
-        error: 'unbound_caller',
-        message:
-          'releasing payment requires an agent-bound API key; a shared tier key cannot authorise a transfer',
-      });
-    }
-    if (callerAgentId === pre.provider_agent_id) {
-      return res.status(403).json({
-        error: 'self_satisfaction_forbidden',
-        message: 'the provider cannot mark its own deliverable satisfactory and release its own payment',
-      });
-    }
-    if (callerAgentId !== pre.buyer_agent_id) {
-      return res.status(403).json({
-        error: 'not_the_buyer',
-        message: 'only the buyer on this contract may accept the deliverable and release payment',
-      });
-    }
+    // Who may release the money is checked above, before this branch: the buyer, by a bound key.
 
     // Pays for a CONFIDENT answer either way (PASS, or a FAIL that carries `confident: true`):
     // since 2026-10-15 `verdict` states the claim's truth, and a correct "false" is delivered work.
@@ -1279,23 +1292,20 @@ router.post('/:id/resolve', async (req: Request, res: Response) => {
 
   if (getErr || !contract) return res.status(404).json({ error: 'Contract not found' });
 
-  // NOTE THE LIMIT OF THIS CHECK. A party is not an arbiter, so this stops an
-  // unrelated key from writing a verdict but does NOT stop a party from writing
-  // its own. There is no arbiter role in this codebase to require instead, and
-  // inventing one here would be a new mechanism rather than a fix. The real
-  // resolution path does not come through here at all — the dispute worker
-  // (src/workers/dispute-resolution-worker.ts:119) writes `resolved` directly to
-  // the database and is unaffected by this guard.
+  // A PARTY IS NOT AN ARBITER. The verdict of a dispute is the panel's: the dispute worker
+  // (src/workers/dispute-resolution-worker.ts) writes `resolved` and the verdict directly to the
+  // database and does not come through here. A caller that is not on the contract is refused by the
+  // party check, and a caller that is on it is refused because it would be judging its own case. So
+  // this route writes nothing today. It stays, with a named refusal, so a client that calls it is told
+  // why; an arbiter role would be a new mechanism, and is not invented here.
   const refusal = contractPartyRefusal(req as any, contract, 'resolve');
   if (refusal) return res.status(403).json(refusal);
 
-  const { data, error } = await db.from('service_contracts')
-    .update({ status: 'resolved', dispute_verdict, resolved_at: new Date().toISOString() })
-    .eq('id', req.params.id)
-    .select().single();
-  
-  if (error) return res.status(400).json({ error: error.message });
-  res.json(data);
+  return res.status(403).json({
+    error: 'party_cannot_resolve',
+    message: 'a party to a dispute cannot write its verdict; the dispute panel resolves it',
+    action: 'resolve',
+  });
 });
 
 router.get('/:id', async (req: Request, res: Response) => {

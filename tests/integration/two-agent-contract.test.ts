@@ -53,6 +53,7 @@ jest.mock('../../src/db', () => {
             status: currentStatus,
             active: true,
             provider_agent_id: 'provider-123',
+            buyer_agent_id: 'buyer-456',
             min_repid_to_purchase: 100,
             current_repid: 200
           },
@@ -106,7 +107,13 @@ describe('Integration: Two Agent Contract', () => {
     if (res.status !== 200) console.error('FULFILL ERROR:', res.text || res.body);
     expect(res.status).toBe(200);
 
+    // Rating is the buyer's call in every payment setting. Until 2026-12-01 this step ran as the
+    // provider (the default party above) and passed.
     res = await request(app).post('/api/v1/contracts/test-id/satisfy').send({ satisfaction_score: 0.9 });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('self_satisfaction_forbidden');
+
+    res = await request(app).post('/api/v1/contracts/test-id/satisfy').set('x-test-party', 'buyer').send({ satisfaction_score: 0.9 });
     expect(res.status).toBe(200);
   });
 });

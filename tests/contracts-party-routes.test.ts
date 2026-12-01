@@ -272,14 +272,18 @@ describe('a party is allowed through', () => {
     expect(res.status).toBe(200);
   });
 
-  it('lets a party resolve', async () => {
-    setCaller(BUYER);
+  // Until 2026-12-01 this test was 'lets a party resolve' and expected 200. A party is not an
+  // arbiter: the dispute panel writes the verdict, so both sides are refused and nothing is written.
+  it.each([['buyer', BUYER], ['provider', PROVIDER]])('does not let the %s resolve a dispute it is a party to', async (_who, caller) => {
+    setCaller(caller);
 
     const res = await request(app)
       .post(`/api/v1/contracts/${CONTRACT_ID}/resolve`)
       .send({ dispute_verdict: 'provider_at_fault' });
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('party_cannot_resolve');
+    expect(updateSpy).not.toHaveBeenCalled();
   });
 });
 

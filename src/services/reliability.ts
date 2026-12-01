@@ -117,11 +117,32 @@ export function scoreDefensibility(
 export async function computeDefensibilitySpec(agentId: string): Promise<DefensibilitySpec> {
   const { data, error } = await db
     .from('service_contracts')
-    .select('status, dispute_verdict, buyer_satisfaction_score')
+    .select('id, status, buyer_satisfaction_score')
     .eq('provider_agent_id', agentId)
     .neq('buyer_agent_id', agentId); // independence v1: no self-dealt contracts
 
-  const rows = (error ? [] : (data ?? [])) as ContractRow[];
+  const contracts = (error ? [] : (data ?? [])) as (Omit<ContractRow, 'dispute_verdict'> & { id: string })[];
+
+  // The verdict of a dispute is read from the PANEL's own record (dispute_validation_queue.worker_verdict),
+  // never from service_contracts.dispute_verdict, which is a field on the row being judged. A resolved
+  // contract with no panel verdict (or an escalated one, which is not a verdict) is non-conclusive.
+  // A failed lookup leaves every dispute non-conclusive: unknown is never guessed into upheld.
+  const disputedIds = contracts.filter((c) => (c.status ?? '').toLowerCase() === 'resolved').map((c) => c.id);
+  const panel = new Map<string, string>();
+  if (disputedIds.length) {
+    const { data: verdicts, error: vErr } = await db
+      .from('dispute_validation_queue')
+      .select('contract_id, worker_verdict')
+      .in('contract_id', disputedIds);
+    for (const v of (vErr ? [] : (verdicts ?? [])) as { contract_id: string; worker_verdict: string | null }[]) {
+      if (v.worker_verdict) panel.set(v.contract_id, v.worker_verdict);
+    }
+  }
+  const rows: ContractRow[] = contracts.map((c) => ({
+    status: c.status,
+    buyer_satisfaction_score: c.buyer_satisfaction_score,
+    dispute_verdict: panel.get(c.id) ?? null,
+  }));
   let upheld = 0;
   let not_upheld = 0;
   let non_conclusive = 0;
