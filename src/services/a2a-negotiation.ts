@@ -3,10 +3,12 @@
  *
  * WHAT THIS EXISTS TO FIX
  * -----------------------
- * `service_contracts.agreed_price_usdc_raw` is a misnomer today. `POST
- * /api/v1/contracts` (src/routes/v1/contracts.ts:91) takes whatever number the
- * buyer put in the body and calls it "agreed". Nothing was agreed; one party
- * asserted a price. This module makes the word true: the accept request has NO
+ * `service_contracts.agreed_price_usdc_raw` was a misnomer. `POST
+ * /api/v1/contracts` (src/routes/v1/contracts.ts) took whatever number the
+ * buyer put in the body and called it "agreed". Nothing was agreed; one party
+ * asserted a price. (Since 2026-12-01 that route accepts a buyer-supplied price
+ * only at or above the listing's own price; a lower price has to be an award
+ * from here.) This module makes the word true: the accept request has NO
  * price field anywhere in its body type, and the contract price is read
  * server-side out of the referenced `a2a_bid_rounds` row whose `offer_hash` is
  * recomputed and must match.

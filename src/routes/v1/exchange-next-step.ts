@@ -276,7 +276,7 @@ export function describeNextStep(facts: ExchangeFacts): NextStep {
         action: null,
         why:
           'The exchange is in dispute and sits with the dispute validation queue. Neither party advances it by ' +
-          'calling the exchange path; resolution arrives through POST /api/v1/contracts/:id/resolve.',
+          'calling the exchange path; the dispute panel writes the verdict, and neither party can.',
         refusals: [],
         terminal: false,
       };

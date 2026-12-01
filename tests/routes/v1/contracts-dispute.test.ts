@@ -53,10 +53,13 @@ describe('Contracts Dispute Routes', () => {
     expect(res.status).toBe(200);
   });
 
-  it('resolves a contract', async () => {
+  // Until 2026-12-01: 'resolves a contract', expecting 200 for the buyer. The verdict is the
+  // dispute panel's; a party to the dispute is refused.
+  it('does not let a party resolve its own dispute', async () => {
     const res = await request(app).post('/api/v1/contracts/test-id/resolve').send({
       dispute_verdict: 'provider_at_fault'
     });
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe('party_cannot_resolve');
   });
 });
