@@ -18,3 +18,21 @@ export const ROUTING_DEADLINE_MS = 25_000;
 export function mayAttempt(attemptsMade: number, startedAt: number, now: number): boolean {
   return attemptsMade < MAX_ROUTING_ATTEMPTS && now - startedAt < ROUTING_DEADLINE_MS;
 }
+
+/**
+ * Tier-0 providers a caller with no key may NOT be routed to: everything that is not on a
+ * free-tier entitlement. 'unpriced' is excluded too, because "we have no price" is not "free".
+ * Without this, raising the attempt bound would walk a keyless caller into providers billed
+ * to our own keys; the old three-attempt cap was the only thing that happened to prevent it.
+ */
+export function notFreeForKeyless(chain: string[], classOf: (provider: string) => string): string[] {
+  return chain.filter((p) => classOf(p) !== 'free');
+}
+
+/**
+ * Does a failed call say something about the PROVIDER? Not when the caller supplied the key:
+ * tier-1 calls use the caller's key when one is given, and its 401 or 429 is the caller's.
+ */
+export function failureIsTheProviders(provider: string, tier: number, callerKeys?: Record<string, string>): boolean {
+  return tier === 0 || !callerKeys?.[provider];
+}
