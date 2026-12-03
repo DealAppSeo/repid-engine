@@ -48,6 +48,16 @@ export function failureIsTheProviders(provider: string, tier: number, callerKeys
   return tier === 0 || !callerKeys?.[provider];
 }
 
+/** Longest prompt a caller other than our operator key may send. About 14,000 tokens. LLM_MAX_PROMPT_CHARS overrides. */
+export function maxPromptChars(): number {
+  const n = Number(process.env['LLM_MAX_PROMPT_CHARS']);
+  return Number.isInteger(n) && n > 0 ? n : 48_000;
+}
+
+export function promptTooLong(prompt: unknown): boolean {
+  return typeof prompt === 'string' && prompt.length > maxPromptChars();
+}
+
 /** max_tokens and temperature as a caller may send them. Absent is fine; nonsense is a 400 from us, not from eight providers. */
 export function badSamplingFields(maxTokens: unknown, temperature: unknown): string | null {
   if (maxTokens !== undefined && (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) return 'max_tokens must be a whole number from 1 to 32768';

@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
-import { mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields } from './routing-attempts';
+import { mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
 
 export const llmRouter = Router();
 
@@ -231,6 +231,15 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     const { prompt, tier_preference = 'auto', task_hint, user_paid_keys, max_tokens, temperature, agent_id, idempotency_key, model } = req.body;
     const badField = badSamplingFields(max_tokens, temperature);
     if (badField) { res.status(400).json({ error: 'invalid_request', message: badField }); return; }
+    // Only our own operator key may spend our paid provider keys. An agent key is not "funded":
+    // POST /api/v1/agents/register issues one to anyone who asks.
+    const operatorKeyed = hasValidEnvApiKey(req.headers);
+    // A prompt no free provider will take draws a size or rate refusal from each one in turn.
+    // Refuse it here, once, instead of spending eight attempts and the shared limits on it.
+    if (!operatorKeyed && promptTooLong(prompt)) {
+      res.status(413).json({ error: 'prompt_too_large', message: `prompt must be at most ${maxPromptChars()} characters` });
+      return;
+    }
 
     // F1 family pin. Checked before the gate meters a run, so a refused pin costs the caller
     // nothing. An unknown, unroutable or unpriced model is refused here, never silently
@@ -344,7 +353,8 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // (resolvedAgentId), or a shared env key. Anything else is anonymous.
     const keyed = Boolean(resolvedAgentId) || hasValidEnvApiKey(req.headers);
     let effectiveTier = tier_preference;
-    let anonExclusions: string[] = [];
+    // An agent-keyed caller reaches a tier-1 provider only on a key it sent, never on ours.
+    let anonExclusions: string[] = keyed && !operatorKeyed ? envKeyedTier1(user_paid_keys as Record<string, string> | undefined) : [];
     if (!keyed) {
       if (bringsOwnKeys) {
         anonExclusions = envKeyedTier1(user_paid_keys as Record<string, string> | undefined);
@@ -378,6 +388,15 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
           return;
         }
       }
+    } else if (!operatorKeyed && !bringsOwnKeys && model != null) {
+      // Same rule for an agent key as for no key: a pin is served free or refused.
+      try {
+        resolvePin(model, { freeOnly: true });
+      } catch (e) {
+        if (!(e instanceof PinRefusedError)) throw e;
+        refusePin(res, e);
+        return;
+      }
     }
 
     const routeReq: RouteRequest = {
@@ -389,7 +408,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       temperature,
       // Only when pinned, so an unpinned RouteRequest is exactly what it was. The router
       // re-applies free-only to the keyless pin, so the rule does not rest on the check above.
-      ...(model != null ? { model_override: model, ...(!keyed && !bringsOwnKeys ? { pin_free_only: true } : {}) } : {})
+      ...(model != null ? { model_override: model, ...(!operatorKeyed && !bringsOwnKeys ? { pin_free_only: true } : {}) } : {})
     };
 
     // Redact from req.body immediately to ensure downstream error loggers never see it
@@ -404,9 +423,9 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // one of three attempts — a live smoke call 503'd having made exactly ONE
     // real provider call. Seeding the exclusion list makes every attempt a real
     // provider call. The bound itself is in routing-attempts.ts.
-    // A caller with no key stays on the free pool. `tier0_only` alone does not do that: the
-    // tier-0 chain ends in providers billed to our own keys.
-    const paidForKeyless = !keyed && !bringsOwnKeys ? notFreeForKeyless(tier0aChainNames(), operationalCostClass) : [];
+    // Every caller but our own operator key stays on the free pool. `tier0_only` alone does not
+    // do that: the tier-0 chain ends in providers billed to our own keys.
+    const paidForKeyless = !operatorKeyed && !bringsOwnKeys ? notFreeForKeyless(tier0aChainNames(), operationalCostClass) : [];
     let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions, ...paidForKeyless])];
     if (excludeProviders.length) {
       console.warn(

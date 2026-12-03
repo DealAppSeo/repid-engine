@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields } from '../src/routes/routing-attempts';
+import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from '../src/routes/routing-attempts';
 import { operationalCostClass } from '../src/providers/cost-class';
 
 describe('how long /llm/complete keeps trying providers', () => {
@@ -30,8 +30,27 @@ describe('how long /llm/complete keeps trying providers', () => {
     // openrouter is on the free-tier list, but its default model is paid from our balance.
     expect(out).toEqual(['gemini', 'cohere', 'deepseek', 'openrouter', 'never-priced']);
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
-    expect(src).toContain('!keyed && !bringsOwnKeys ? notFreeForKeyless(tier0aChainNames(), operationalCostClass) : []');
+    expect(src).toContain('!operatorKeyed && !bringsOwnKeys ? notFreeForKeyless(tier0aChainNames(), operationalCostClass) : []');
     expect(src).toContain('...anonExclusions, ...paidForKeyless])');
+  });
+
+  it('an agent key is not our operator key: it gets the free pool, free pins, and no tier-1 call on our keys', () => {
+    const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
+    expect(src).toContain('const operatorKeyed = hasValidEnvApiKey(req.headers);');
+    expect(src).toContain('keyed && !operatorKeyed ? envKeyedTier1(user_paid_keys');
+    expect(src).toContain('} else if (!operatorKeyed && !bringsOwnKeys && model != null) {');
+    expect(src).toContain('...(!operatorKeyed && !bringsOwnKeys ? { pin_free_only: true } : {})');
+    // `keyed` alone must not decide what may be spent anywhere in the route.
+    expect(src).not.toContain('!keyed && !bringsOwnKeys');
+  });
+
+  it('an oversized prompt is refused before any provider sees it', () => {
+    expect(promptTooLong('x'.repeat(maxPromptChars()))).toBe(false);
+    expect(promptTooLong('x'.repeat(maxPromptChars() + 1))).toBe(true);
+    expect(promptTooLong(undefined)).toBe(false); // the missing-prompt 400 answers that
+    const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
+    expect(src.indexOf('!operatorKeyed && promptTooLong(prompt)')).toBeGreaterThan(0);
+    expect(src.indexOf('!operatorKeyed && promptTooLong(prompt)')).toBeLessThan(src.indexOf('// F1 family pin. Checked before the gate meters a run'));
   });
 
   it("a failure on the caller's own key is not recorded against the provider", () => {
