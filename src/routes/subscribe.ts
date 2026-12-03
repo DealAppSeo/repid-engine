@@ -15,7 +15,7 @@ import { publicError } from './public-error';
 const router = Router();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const SOURCES = new Set(['trustchat', 'hub', 'trustshell', 'founding', 'other']);
+const SOURCES = new Set(['trustchat', 'hub', 'trustshell', 'founding', 'aideaguy', 'other']);
 
 router.post('/subscribe', async (req: Request, res: Response) => {
   const email = String(req.body?.email ?? '').trim().toLowerCase();

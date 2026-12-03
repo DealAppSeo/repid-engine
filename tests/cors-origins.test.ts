@@ -40,6 +40,13 @@ describe('isAllowedOrigin', () => {
     ]) expect(isAllowedOrigin(o)).toBe(false);
   });
 
+  it('aideaguy.dev: exactly its two origins, never a pattern', () => {
+    expect(isAllowedOrigin('https://www.aideaguy.dev')).toBe(true);
+    expect(isAllowedOrigin('https://aideaguy.dev')).toBe(true);
+    for (const o of ['http://www.aideaguy.dev', 'https://app.aideaguy.dev', 'https://aideaguy.dev.evil.com', 'https://evilaideaguy.dev', 'https://aideaguy.com'])
+      expect(isAllowedOrigin(o)).toBe(false);
+  });
+
   it('the pattern is anchored at both ends', () => {
     expect(TRUST_DEV_ORIGIN.test('https://trustchat.dev')).toBe(true);
     expect(TRUST_DEV_ORIGIN.test('xhttps://trustchat.devx')).toBe(false);

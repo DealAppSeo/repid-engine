@@ -20,6 +20,10 @@ export const allowedOrigins = [
   // redirects to www today; it is listed so a change to that redirect does not break the site.
   'https://repid.dev',
   'https://www.repid.dev',
+  // aideaguy.dev's class page posts an email to /api/v1/subscribe from the browser. Exact origins
+  // only, like repid.dev above: this domain, not a pattern.
+  'https://aideaguy.dev',
+  'https://www.aideaguy.dev',
   'http://localhost:3000',
   'http://localhost:3001',
 ];
