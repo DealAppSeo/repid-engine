@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from '../src/routes/routing-attempts';
+import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars, LARGE_PROMPT_CHARS } from '../src/routes/routing-attempts';
 import { operationalCostClass } from '../src/providers/cost-class';
 
 describe('how long /llm/complete keeps trying providers', () => {
@@ -51,6 +51,15 @@ describe('how long /llm/complete keeps trying providers', () => {
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
     expect(src.indexOf('!operatorKeyed && promptTooLong(prompt)')).toBeGreaterThan(0);
     expect(src.indexOf('!operatorKeyed && promptTooLong(prompt)')).toBeLessThan(src.indexOf('// F1 family pin. Checked before the gate meters a run'));
+  });
+
+  it('a failure on a large prompt is not recorded against the provider, whatever the error', () => {
+    const rateLimited = new Error('Groq rate limited');
+    expect(failureIsTheProviders('groq', 0, undefined, rateLimited, LARGE_PROMPT_CHARS)).toBe(true);
+    expect(failureIsTheProviders('groq', 0, undefined, rateLimited, LARGE_PROMPT_CHARS + 1)).toBe(false);
+    expect(failureIsTheProviders('groq', 0, undefined, new Error('Groq fetch error: aborted'), LARGE_PROMPT_CHARS + 1)).toBe(false);
+    const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
+    expect(src).toContain('| undefined, error, prompt.length);');
   });
 
   it("a failure on the caller's own key is not recorded against the provider", () => {

@@ -653,7 +653,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         let status: 'failed' | 'rate_limited' | 'cap_hit' = 'failed';
         // The health map is shared by every caller, so a failure on a key the CALLER supplied
         // (a junk or exhausted key) must not mark the provider unhealthy for everyone else.
-        const ours = failureIsTheProviders(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined, error);
+        const ours = failureIsTheProviders(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined, error, prompt.length);
         if (error instanceof RateLimitError) {
           if (ours) markRateLimit(adapter.name, error.retryAfterMs || 10000);
           status = 'rate_limited';
