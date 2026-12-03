@@ -1,7 +1,7 @@
 import { Router, Request, Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { trustedClientIp } from '../middleware/client-ip';
-import { routeRequest, RouteRequest, RouteDecision, resolveTier1Key, keylessProviders, resolveAdapterKey, envKeyedTier1, resolvePin, PinRefusedError, tier0aChainNames } from '../providers/router';
+import { routeRequest, RouteRequest, RouteDecision, resolveTier1Key, keylessProviders, resolveAdapterKey, envKeyedTier1, resolvePin, PinRefusedError, tier0aChainNames, slmChainNames } from '../providers/router';
 import { resolveFamilyOrUnverified } from './v1/openai-compat';
 import { hasValidEnvApiKey } from '../middleware/env-api-key';
 import { budgetLimitFrom, createSharedBudget } from '../middleware/shared-budget';
@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
-import { mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
+import { mayAttempt, requestChars, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
 
 export const llmRouter = Router();
 
@@ -424,8 +424,9 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // real provider call. Seeding the exclusion list makes every attempt a real
     // provider call. The bound itself is in routing-attempts.ts.
     // Every caller but our own operator key stays on the free pool. `tier0_only` alone does not
-    // do that: the tier-0 chain ends in providers billed to our own keys.
-    const paidForKeyless = !operatorKeyed && !bringsOwnKeys ? notFreeForKeyless(tier0aChainNames(), operationalCostClass) : [];
+    // do that: the tier-0 chain ends in providers billed to our own keys, and the small-model
+    // chain runs on our keys too. Every chain the router can pick from is filtered here.
+    const paidForKeyless = !operatorKeyed && !bringsOwnKeys ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
     let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions, ...paidForKeyless])];
     if (excludeProviders.length) {
       console.warn(
@@ -653,7 +654,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         let status: 'failed' | 'rate_limited' | 'cap_hit' = 'failed';
         // The health map is shared by every caller, so a failure on a key the CALLER supplied
         // (a junk or exhausted key) must not mark the provider unhealthy for everyone else.
-        const ours = failureIsTheProviders(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined, error, prompt.length);
+        const ours = failureIsTheProviders(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined, error, requestChars(prompt, max_tokens));
         if (error instanceof RateLimitError) {
           if (ours) markRateLimit(adapter.name, error.retryAfterMs || 10000);
           status = 'rate_limited';

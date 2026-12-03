@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars, LARGE_PROMPT_CHARS } from '../src/routes/routing-attempts';
+import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars, LARGE_REQUEST_CHARS, requestChars } from '../src/routes/routing-attempts';
 import { operationalCostClass } from '../src/providers/cost-class';
 
 describe('how long /llm/complete keeps trying providers', () => {
@@ -30,7 +30,9 @@ describe('how long /llm/complete keeps trying providers', () => {
     // openrouter is on the free-tier list, but its default model is paid from our balance.
     expect(out).toEqual(['gemini', 'cohere', 'deepseek', 'openrouter', 'never-priced']);
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
-    expect(src).toContain('!operatorKeyed && !bringsOwnKeys ? notFreeForKeyless(tier0aChainNames(), operationalCostClass) : []');
+    expect(src).toContain('!operatorKeyed && !bringsOwnKeys ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : []');
+    // The small-model adapters run on our own keys and are not on the free list.
+    expect(notFreeForKeyless(['llama-3-2-1b', 'gemma-3-2b', 'phi-4'], operationalCostClass)).toEqual(['llama-3-2-1b', 'gemma-3-2b', 'phi-4']);
     expect(src).toContain('...anonExclusions, ...paidForKeyless])');
   });
 
@@ -55,11 +57,15 @@ describe('how long /llm/complete keeps trying providers', () => {
 
   it('a failure on a large prompt is not recorded against the provider, whatever the error', () => {
     const rateLimited = new Error('Groq rate limited');
-    expect(failureIsTheProviders('groq', 0, undefined, rateLimited, LARGE_PROMPT_CHARS)).toBe(true);
-    expect(failureIsTheProviders('groq', 0, undefined, rateLimited, LARGE_PROMPT_CHARS + 1)).toBe(false);
-    expect(failureIsTheProviders('groq', 0, undefined, new Error('Groq fetch error: aborted'), LARGE_PROMPT_CHARS + 1)).toBe(false);
+    expect(failureIsTheProviders('groq', 0, undefined, rateLimited, LARGE_REQUEST_CHARS)).toBe(true);
+    expect(failureIsTheProviders('groq', 0, undefined, rateLimited, LARGE_REQUEST_CHARS + 1)).toBe(false);
+    expect(failureIsTheProviders('groq', 0, undefined, new Error('Groq fetch error: aborted'), LARGE_REQUEST_CHARS + 1)).toBe(false);
+    // max_tokens counts toward the size: a short prompt asking for 32,768 tokens is a large request.
+    expect(requestChars('hi', 32768)).toBeGreaterThan(LARGE_REQUEST_CHARS);
+    expect(requestChars('x'.repeat(2000), 1500)).toBeLessThan(LARGE_REQUEST_CHARS);
+    expect(requestChars(undefined, 'many')).toBe(0);
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
-    expect(src).toContain('| undefined, error, prompt.length);');
+    expect(src).toContain('| undefined, error, requestChars(prompt, max_tokens));');
   });
 
   it("a failure on the caller's own key is not recorded against the provider", () => {

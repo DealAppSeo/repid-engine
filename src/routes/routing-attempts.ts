@@ -36,18 +36,26 @@ export function notFreeForKeyless(chain: string[], classOf: (provider: string) =
  */
 export const DECLARED_FREE_BUT_BILLED = ['openrouter'];
 
-/** About 2,300 tokens. Under every free provider's per-minute token allowance we have seen. */
-export const LARGE_PROMPT_CHARS = 8_000;
+/**
+ * A request this size or larger can by itself use up a free provider's per-minute token
+ * allowance (the smallest we have seen is about 6,000 tokens). Counted as the prompt's
+ * characters plus four per requested output token: about 5,000 tokens.
+ */
+export const LARGE_REQUEST_CHARS = 20_000;
+
+export function requestChars(prompt: unknown, maxTokens: unknown): number {
+  return (typeof prompt === 'string' ? prompt.length : 0) + 4 * (typeof maxTokens === 'number' && maxTokens > 0 ? maxTokens : 0);
+}
 
 /**
  * Does a failed call say something about the PROVIDER? Not when the caller supplied the key:
  * tier-1 calls use the caller's key when one is given, and its 401 or 429 is the caller's.
  */
-export function failureIsTheProviders(provider: string, tier: number, callerKeys?: Record<string, string>, error?: unknown, promptChars = 0): boolean {
-  // A large prompt can draw a 429 (tokens per minute) or a timeout from a healthy provider, and
-  // the caller chose the size. Its failures are never written to the health map everyone shares.
+export function failureIsTheProviders(provider: string, tier: number, callerKeys?: Record<string, string>, error?: unknown, sizeChars = 0): boolean {
+  // A large request (a long prompt, or a big max_tokens) can draw a 429 (tokens per minute) or a
+  // timeout from a healthy provider, and the caller chose the size. Its failures are never written to the health map everyone shares.
   // A provider that is really down is still marked by the next ordinary-sized request.
-  if (promptChars > LARGE_PROMPT_CHARS) return false;
+  if (sizeChars > LARGE_REQUEST_CHARS) return false;
   // 400, 413 and 422 mean the provider refused THIS request (a field it will not accept, a
   // body too large). That is about the request. A 404 stays a provider fault: it is how a
   // retired model shows up.
