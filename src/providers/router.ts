@@ -11,6 +11,7 @@ import { OpenRouterAdapter } from './openrouter';
 import { SambaNovaAdapter } from './sambanova';
 import { NvidiaAdapter } from './nvidia';
 import { OpenRouterFreeAdapter } from './openrouter-free';
+import { KiloAdapter, KILO_ANONYMOUS } from './kilo';
 import { Llama321bAdapter, Gemma32bAdapter, Phi4Adapter } from './slm';
 import { isHealthy, markFailure, markSuccess, markRateLimit } from './health';
 import { deadProviders, livenessMode } from './provider-liveness';
@@ -132,6 +133,10 @@ function buildTier0aAdapters(): ProviderAdapter[] {
   }
   if (process.env.ROUTER_ENABLE_OPENROUTER_FREE === 'true' && process.env.OPENROUTER_API_KEY?.trim()) {
     chain.push(new OpenRouterFreeAdapter());
+  }
+  // Needs no key (see kilo.ts), so the switch alone decides.
+  if (process.env.ROUTER_ENABLE_KILO === 'true') {
+    chain.push(new KiloAdapter());
   }
   chain.push(...orderPaidTailByCost([
     new GeminiAdapter(),
@@ -392,6 +397,7 @@ export function resolveAdapterKey(
   if (adapterName === 'phi-4') return process.env['CEREBRAS_API_KEY'] || '';
   if (adapterName === 'nvidia') return process.env['NVIDIA_NIM_API_KEY'] || process.env['NVIDIA_API_KEY'] || '';
   if (adapterName === 'openrouter-free') return process.env['OPENROUTER_API_KEY'] || '';
+  if (adapterName === 'kilo') return process.env['KILO_API_KEY'] || KILO_ANONYMOUS;
   if (adapterTier === 0) return process.env[`${adapterName.toUpperCase()}_API_KEY`] || '';
   return resolveTier1Key(adapterName, userPaidKeys) || '';
 }

@@ -81,6 +81,7 @@ const PROVIDER_HOSTS = [
   'openrouter.ai',
   'generativelanguage.googleapis.com',
   'integrate.api.nvidia.com',
+  'ai-gateway.kilo.ai',
   'api.z.ai',
   'dashscope-intl.aliyuncs.com',
   // Added with the Together.ai provider. WITHOUT THIS LINE THE GUARD IS BLIND TO IT:
@@ -100,6 +101,7 @@ const ADAPTERS: readonly string[] = [
   'src/providers/deepseek.ts',
   'src/providers/gemini.ts',
   'src/providers/groq.ts',
+  'src/providers/kilo.ts', // added 2026-12-03 with the Kilo gateway adapter
   'src/providers/nvidia.ts', // added 2026-12-03 with the NVIDIA NIM adapter
   'src/providers/openai.ts',
   'src/providers/openrouter.ts',
@@ -192,7 +194,7 @@ describe('provider egress surface is pinned and shrinking, not described', () =>
     expect(measured.length).toBe(BASELINE.length);
     expect(
       ADAPTERS.length + PROBES.length + NOISE.length + REGISTRY.length + CALLSITES.length,
-    ).toBe(15);
+    ).toBe(16);
   });
 
   it('the four former type-B files no longer name a host — they wrap providerFetch', () => {

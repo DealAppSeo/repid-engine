@@ -19,6 +19,8 @@ export const FREE_PROVIDERS = new Set<string>([
   // Added 2026-12-03. nvidia: hosted NIM endpoints, no per-token charge. openrouter-free: the
   // `openrouter/free` router only ever picks a zero-priced model.
   'nvidia', 'openrouter-free',
+  // kilo: the gateway's `kilo-auto/free` router, zero-priced models only.
+  'kilo',
 ]);
 
 /** Providers we actually have working free-tier keys for AND a routed adapter (route peer_verify across these). */

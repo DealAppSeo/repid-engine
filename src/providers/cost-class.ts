@@ -62,6 +62,7 @@ export const ADAPTER_DEFAULT_MODELS: Record<string, string> = {
   openrouter: 'qwen/qwen-2.5-72b-instruct', // src/providers/openrouter.ts:31
   nvidia: 'nvidia/nemotron-3.5-lightning-30b-a3b', // src/providers/nvidia.ts
   'openrouter-free': 'openrouter/free', // src/providers/openrouter-free.ts
+  kilo: 'kilo-auto/free', // src/providers/kilo.ts
   anthropic: 'claude-3-5-haiku-20241022', // src/providers/anthropic.ts:12
   openai: 'gpt-4o-mini', // src/providers/openai.ts:12
 };
