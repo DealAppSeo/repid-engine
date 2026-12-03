@@ -7,9 +7,13 @@
  * OFF unless LLM_PAID_FALLBACK_DAILY_USD is a number above 0.
  *
  * How a request gets to a paid provider: the route always starts a free-pool caller on the free
- * providers only. Only when those gave no answer does it call reservePaidFallback(). That takes
- * a fixed hold from today's allowance in the same synchronous step that checks it, so requests
- * arriving together cannot each pass the check and overspend. The hold is never given back: a
+ * providers only. When those gave no answer and paidFallbackOpen() says there is allowance left,
+ * the paid tail is let back into the chain. Nothing is charged for that. The charge is
+ * reservePaidFallback(), called once per request at the moment the router has actually picked a
+ * provider on our key and the call is about to be made: a request the tail could not serve
+ * (nothing healthy, capped, pinned elsewhere) therefore never costs anything. It takes a fixed
+ * hold in the same synchronous step that checks the limit, so requests arriving together cannot
+ * each pass the check and overspend. The hold is never given back: a
  * paid call that fails can still be billed to us, so it must still close the limit. After a paid
  * answer, recordPaidFallback() adds only the cost above the hold.
  *
@@ -46,6 +50,13 @@ function add(usd: number, cap: number): void {
     pagedSpent = true;
     pageOperator('degraded', `paid-fallback ${day}: the $${cap} daily limit is spent. Free-pool callers are back on free providers only until midnight UTC.`);
   }
+}
+
+/** Is there allowance left today? Charges nothing. */
+export function paidFallbackOpen(now = Date.now()): boolean {
+  roll(now);
+  const cap = paidFallbackCapUsd();
+  return cap > 0 && spentUsd < cap;
 }
 
 /** Take one request's hold from today's allowance. False: switched off, or spent. Never throws. */

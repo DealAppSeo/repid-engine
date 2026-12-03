@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
-import { reservePaidFallback, recordPaidFallback } from '../billing/paid-fallback';
+import { paidFallbackOpen, reservePaidFallback, recordPaidFallback } from '../billing/paid-fallback';
 import { mayAttempt, billedToUs, requestChars, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
 
 export const llmRouter = Router();
@@ -432,7 +432,8 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // providers gave no answer and a hold was taken from today's allowance (see the 503 branch).
     const freePoolCaller = !operatorKeyed && !bringsOwnKeys;
     const paidForKeyless = freePoolCaller ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
-    let paidTailOpen = false;
+    let paidTailOpen = false; // the paid tail is back in this request's chain
+    let paidHeld = false;     // this request has taken its hold from today's allowance
     let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions, ...paidForKeyless])];
     if (excludeProviders.length) {
       console.warn(
@@ -493,16 +494,27 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         // Only the paid tail comes back. A provider with no key, or one closed to this caller for another reason, stays out.
         const stillOut = new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions]);
         const comesBack = paidForKeyless.filter((p) => !stillOut.has(p));
-        // No hold for a request the reopened tail cannot serve: nothing would come back, the request
-        // is pinned to tier 1 (the tail is tier 0 and the small models), or no attempt is left.
-        const tailCanServe = comesBack.length > 0 && tier_preference !== 'tier1_only' && mayAttempt(attempts, routingStartedAt, Date.now());
-        if (!paidTailOpen && tailCanServe && reservePaidFallback()) {
+        // Letting the tail back in charges nothing. The hold is taken further down, only if the
+        // router then really picks a provider on our key.
+        if (!paidTailOpen && comesBack.length > 0 && paidFallbackOpen()) {
           paidTailOpen = true;
           excludeProviders = excludeProviders.filter((p) => !comesBack.includes(p));
           continue;
         }
         res.status(503).json({ error: 'All available providers exhausted', router_decision: forClient(decision), ...modelFields(decision, null, null) });
         return;
+      }
+
+      // A call on our key for a free-pool caller is about to be made: take this request's hold now,
+      // in the same step as the limit check. Refused means today's allowance went while this request
+      // was on its way here.
+      const onCallersKey = adapter.tier === 1 && Boolean((user_paid_keys as Record<string, string> | undefined)?.[adapter.name]);
+      if (paidTailOpen && !paidHeld && billedToUs(adapter.name) && !onCallersKey) {
+        if (!reservePaidFallback()) {
+          res.status(503).json({ error: 'All available providers exhausted', router_decision: forClient(decision), ...modelFields(decision, null, null) });
+          return;
+        }
+        paidHeld = true;
       }
 
       // Same resolver the pre-filter uses — one definition, so they cannot drift.
@@ -558,9 +570,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         markSuccess(adapter.name);
         incrementSpend(adapter.name, cost_usd).catch(console.error);
         // Counted only when this request holds a reservation and the call ran on our key, not one the caller sent.
-        // A caller's key signs only tier-1 calls; naming a tier-0 provider in user_paid_keys does not make the call theirs.
-        const onCallersKey = adapter.tier === 1 && Boolean((user_paid_keys as Record<string, string> | undefined)?.[adapter.name]);
-        if (paidTailOpen && billedToUs(adapter.name) && !onCallersKey) recordPaidFallback(cost_usd);
+        if (paidHeld && billedToUs(adapter.name) && !onCallersKey) recordPaidFallback(cost_usd);
 
         void logToolCall({
           agentName: 'llm-broker',

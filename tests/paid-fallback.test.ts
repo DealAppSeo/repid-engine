@@ -4,7 +4,7 @@ import { join } from 'path';
 const pages: string[] = [];
 jest.mock('../src/services/operator-pager', () => ({ pageOperator: (_s: string, reason: string) => { pages.push(reason); } }));
 
-import { reservePaidFallback, recordPaidFallback, paidFallbackSpentUsd, resetPaidFallback, RESERVE_USD } from '../src/billing/paid-fallback';
+import { paidFallbackOpen, reservePaidFallback, recordPaidFallback, paidFallbackSpentUsd, resetPaidFallback, RESERVE_USD } from '../src/billing/paid-fallback';
 
 const T0 = Date.parse('2026-12-03T10:00:00Z');
 const NEXT_DAY = Date.parse('2026-12-04T00:00:01Z');
@@ -18,6 +18,13 @@ describe('the daily paid fallback for free-pool callers', () => {
     expect(paidFallbackSpentUsd(T0)).toBe(0);
     process.env.LLM_PAID_FALLBACK_DAILY_USD = '5';
     expect(reservePaidFallback(T0)).toBe(true);
+  });
+
+  it('asking whether there is allowance left charges nothing', () => {
+    process.env.LLM_PAID_FALLBACK_DAILY_USD = '5';
+    for (let i = 0; i < 1000; i++) expect(paidFallbackOpen(T0)).toBe(true);
+    expect(paidFallbackSpentUsd(T0)).toBe(0);
+    expect(pages).toHaveLength(0);
   });
 
   it('a hold is taken in the same step as the check, so the limit bounds how many requests get through', () => {
@@ -65,10 +72,13 @@ describe('the daily paid fallback for free-pool callers', () => {
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
     expect(src).toContain('const freePoolCaller = !operatorKeyed && !bringsOwnKeys;');
     expect(src).toContain('const paidForKeyless = freePoolCaller ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];');
-    expect(src).toContain("const tailCanServe = comesBack.length > 0 && tier_preference !== 'tier1_only' && mayAttempt(attempts, routingStartedAt, Date.now());");
-    expect(src).toContain('if (!paidTailOpen && tailCanServe && reservePaidFallback()) {');
+    expect(src).toContain('if (!paidTailOpen && comesBack.length > 0 && paidFallbackOpen()) {');
+    // the hold is taken after the router picked a provider on our key and before the call
+    const hold = src.indexOf('if (paidTailOpen && !paidHeld && billedToUs(adapter.name) && !onCallersKey) {');
+    expect(hold).toBeGreaterThan(src.indexOf('} = await routeRequest(routeReq, excludeProviders);'));
+    expect(hold).toBeLessThan(src.indexOf('const apiKey = resolveAdapterKey('));
     expect(src.match(/reservePaidFallback\(\)/g)).toHaveLength(1);
     expect(src).toContain('const onCallersKey = adapter.tier === 1 && Boolean(');
-    expect(src).toContain('if (paidTailOpen && billedToUs(adapter.name) && !onCallersKey) recordPaidFallback(cost_usd);');
+    expect(src).toContain('if (paidHeld && billedToUs(adapter.name) && !onCallersKey) recordPaidFallback(cost_usd);');
   });
 });
