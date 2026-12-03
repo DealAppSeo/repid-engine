@@ -65,8 +65,10 @@ describe('the daily paid fallback for free-pool callers', () => {
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
     expect(src).toContain('const freePoolCaller = !operatorKeyed && !bringsOwnKeys;');
     expect(src).toContain('const paidForKeyless = freePoolCaller ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];');
-    expect(src).toContain('if (!paidTailOpen && paidForKeyless.length > 0 && reservePaidFallback()) {');
+    expect(src).toContain("const tailCanServe = comesBack.length > 0 && tier_preference !== 'tier1_only' && mayAttempt(attempts, routingStartedAt, Date.now());");
+    expect(src).toContain('if (!paidTailOpen && tailCanServe && reservePaidFallback()) {');
     expect(src.match(/reservePaidFallback\(\)/g)).toHaveLength(1);
-    expect(src).toContain('if (paidTailOpen && billedToUs(adapter.name) && !(user_paid_keys as Record<string, string> | undefined)?.[adapter.name]) recordPaidFallback(cost_usd);');
+    expect(src).toContain('const onCallersKey = adapter.tier === 1 && Boolean(');
+    expect(src).toContain('if (paidTailOpen && billedToUs(adapter.name) && !onCallersKey) recordPaidFallback(cost_usd);');
   });
 });
