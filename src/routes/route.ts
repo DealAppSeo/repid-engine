@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
+import { mayAttempt } from './routing-attempts';
 
 export const llmRouter = Router();
 
@@ -395,12 +396,12 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     }
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const routingStartedAt = Date.now();
     // PRE-FILTER: never spend a routing attempt on a provider that has no key.
     // Previously the loop selected a keyless provider, excluded it, and burned
     // one of three attempts — a live smoke call 503'd having made exactly ONE
-    // real provider call. Seeding the exclusion list makes maxAttempts mean
-    // that many genuine attempts.
+    // real provider call. Seeding the exclusion list makes every attempt a real
+    // provider call. The bound itself is in routing-attempts.ts.
     let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions])];
     if (excludeProviders.length) {
       console.warn(
@@ -410,7 +411,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     }
     let lastDecision: any = null;
 
-    while (attempts < maxAttempts) {
+    while (mayAttempt(attempts, routingStartedAt, Date.now())) {
       attempts++;
       
       const {
