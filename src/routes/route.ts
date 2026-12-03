@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
-import { mayAttempt, notFreeForKeyless, failureIsTheProviders } from './routing-attempts';
+import { mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields } from './routing-attempts';
 
 export const llmRouter = Router();
 
@@ -229,6 +229,8 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
   const call_id = crypto.randomUUID();
   try {
     const { prompt, tier_preference = 'auto', task_hint, user_paid_keys, max_tokens, temperature, agent_id, idempotency_key, model } = req.body;
+    const badField = badSamplingFields(max_tokens, temperature);
+    if (badField) { res.status(400).json({ error: 'invalid_request', message: badField }); return; }
 
     // F1 family pin. Checked before the gate meters a run, so a refused pin costs the caller
     // nothing. An unknown, unroutable or unpriced model is refused here, never silently
@@ -632,7 +634,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         let status: 'failed' | 'rate_limited' | 'cap_hit' = 'failed';
         // The health map is shared by every caller, so a failure on a key the CALLER supplied
         // (a junk or exhausted key) must not mark the provider unhealthy for everyone else.
-        const ours = failureIsTheProviders(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined);
+        const ours = failureIsTheProviders(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined, error);
         if (error instanceof RateLimitError) {
           if (ours) markRateLimit(adapter.name, error.retryAfterMs || 10000);
           status = 'rate_limited';

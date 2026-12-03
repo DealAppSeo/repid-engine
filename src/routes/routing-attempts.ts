@@ -26,13 +26,31 @@ export function mayAttempt(attemptsMade: number, startedAt: number, now: number)
  * to our own keys; the old three-attempt cap was the only thing that happened to prevent it.
  */
 export function notFreeForKeyless(chain: string[], classOf: (provider: string) => string): string[] {
-  return chain.filter((p) => classOf(p) !== 'free');
+  return chain.filter((p) => classOf(p) !== 'free' || DECLARED_FREE_BUT_BILLED.includes(p));
 }
+
+/**
+ * Providers the free-tier list names that still bill us on a default request. `openrouter`
+ * is one: its adapter's default is a cheap PAID model paid from our balance, chosen because
+ * the free slugs rate-limited (see providers/openrouter.ts).
+ */
+export const DECLARED_FREE_BUT_BILLED = ['openrouter'];
 
 /**
  * Does a failed call say something about the PROVIDER? Not when the caller supplied the key:
  * tier-1 calls use the caller's key when one is given, and its 401 or 429 is the caller's.
  */
-export function failureIsTheProviders(provider: string, tier: number, callerKeys?: Record<string, string>): boolean {
+export function failureIsTheProviders(provider: string, tier: number, callerKeys?: Record<string, string>, error?: unknown): boolean {
+  // 400, 413 and 422 mean the provider refused THIS request (a field it will not accept, a
+  // body too large). That is about the request. A 404 stays a provider fault: it is how a
+  // retired model shows up.
+  if (/ HTTP (400|413|422)(?![0-9])/.test(String((error as { message?: unknown } | undefined)?.message ?? ''))) return false;
   return tier === 0 || !callerKeys?.[provider];
+}
+
+/** max_tokens and temperature as a caller may send them. Absent is fine; nonsense is a 400 from us, not from eight providers. */
+export function badSamplingFields(maxTokens: unknown, temperature: unknown): string | null {
+  if (maxTokens !== undefined && (typeof maxTokens !== 'number' || !Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 32768)) return 'max_tokens must be a whole number from 1 to 32768';
+  if (temperature !== undefined && (typeof temperature !== 'number' || !Number.isFinite(temperature) || temperature < 0 || temperature > 2)) return 'temperature must be a number from 0 to 2';
+  return null;
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders } from '../src/routes/routing-attempts';
+import { MAX_ROUTING_ATTEMPTS, ROUTING_DEADLINE_MS, mayAttempt, notFreeForKeyless, failureIsTheProviders, badSamplingFields } from '../src/routes/routing-attempts';
 import { operationalCostClass } from '../src/providers/cost-class';
 
 describe('how long /llm/complete keeps trying providers', () => {
@@ -27,7 +27,8 @@ describe('how long /llm/complete keeps trying providers', () => {
   it('a caller with no key is never routed to a provider billed to us', () => {
     const chain = ['groq', 'cerebras', 'zai', 'sambanova', 'gemini', 'cohere', 'deepseek', 'openrouter', 'never-priced'];
     const out = notFreeForKeyless(chain, operationalCostClass);
-    expect(out).toEqual(['gemini', 'cohere', 'deepseek', 'never-priced']);
+    // openrouter is on the free-tier list, but its default model is paid from our balance.
+    expect(out).toEqual(['gemini', 'cohere', 'deepseek', 'openrouter', 'never-priced']);
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
     expect(src).toContain('!keyed && !bringsOwnKeys ? notFreeForKeyless(tier0aChainNames(), operationalCostClass) : []');
     expect(src).toContain('...anonExclusions, ...paidForKeyless])');
@@ -41,5 +42,22 @@ describe('how long /llm/complete keeps trying providers', () => {
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
     expect(src).toContain('if (ours) markRateLimit(');
     expect(src).not.toContain("new AuthError(`No key found for");
+  });
+
+  it('a request the provider refused as malformed is not recorded against the provider', () => {
+    expect(failureIsTheProviders('groq', 0, undefined, new Error('Groq HTTP 400: bad temperature'))).toBe(false);
+    expect(failureIsTheProviders('groq', 0, undefined, new Error('Groq HTTP 422'))).toBe(false);
+    expect(failureIsTheProviders('cerebras', 0, undefined, new Error('Cerebras HTTP 404: model_not_found'))).toBe(true);
+    expect(failureIsTheProviders('groq', 0, undefined, new Error('Groq HTTP 500'))).toBe(true);
+  });
+
+  it('nonsense max_tokens or temperature is refused before any provider is called', () => {
+    expect(badSamplingFields(undefined, undefined)).toBeNull();
+    expect(badSamplingFields(400, 0.7)).toBeNull();
+    for (const m of [0, -1, 1.5, '100', 1e9, null]) expect(badSamplingFields(m, undefined)).toMatch(/max_tokens/);
+    for (const t of [-0.1, 2.1, '1', NaN, null]) expect(badSamplingFields(undefined, t)).toMatch(/temperature/);
+    const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
+    expect(src.indexOf('badSamplingFields(max_tokens, temperature)')).toBeGreaterThan(0);
+    expect(src.indexOf('badSamplingFields(max_tokens, temperature)')).toBeLessThan(src.indexOf('// F1 family pin. Checked before the gate meters a run'));
   });
 });
