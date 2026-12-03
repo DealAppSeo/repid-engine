@@ -16,6 +16,11 @@ export const FREE_PROVIDERS = new Set<string>([
   'groq', 'groq-llama', 'cerebras', 'sambanova', 'openrouter', 'fireworks', 'local_slm',
   // Z.AI direct — GLM-4.5-Flash / GLM-4.7 on the vendor's permanent free tier.
   'zai',
+  // Added 2026-12-03. nvidia: hosted NIM endpoints, no per-token charge. openrouter-free: the
+  // `openrouter/free` router only ever picks a zero-priced model.
+  'nvidia', 'openrouter-free',
+  // kilo: the gateway's `kilo-auto/free` router, zero-priced models only.
+  'kilo',
 ]);
 
 /** Providers we actually have working free-tier keys for AND a routed adapter (route peer_verify across these). */
