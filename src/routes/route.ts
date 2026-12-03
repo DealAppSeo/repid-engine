@@ -18,7 +18,7 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
-import { paidFallbackOpen, recordPaidFallback } from '../billing/paid-fallback';
+import { reservePaidFallback, recordPaidFallback } from '../billing/paid-fallback';
 import { mayAttempt, billedToUs, requestChars, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
 
 export const llmRouter = Router();
@@ -427,10 +427,12 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // Every caller but our own operator key stays on the free pool. `tier0_only` alone does not
     // do that: the tier-0 chain ends in providers billed to our own keys, and the small-model
     // chain runs on our keys too. Every chain the router can pick from is filtered here.
-    // The one exception is the daily paid fallback (billing/paid-fallback.ts): while it has money
-    // left today the paid tail stays in the chain, behind the free providers.
+    // The one exception is the daily paid fallback (billing/paid-fallback.ts). The paid tail is
+    // excluded for every such request to begin with, and is let back in only after the free
+    // providers gave no answer and a hold was taken from today's allowance (see the 503 branch).
     const freePoolCaller = !operatorKeyed && !bringsOwnKeys;
-    const paidForKeyless = freePoolCaller && !paidFallbackOpen() ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
+    const paidForKeyless = freePoolCaller ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
+    let paidTailOpen = false;
     let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions, ...paidForKeyless])];
     if (excludeProviders.length) {
       console.warn(
@@ -488,6 +490,13 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       });
 
       if (!adapter || decision.reason === 'all_exhausted') {
+        if (!paidTailOpen && paidForKeyless.length > 0 && reservePaidFallback()) {
+          paidTailOpen = true;
+          // Only the paid tail comes back. A provider with no key, or one closed to this caller for another reason, stays out.
+          const stillOut = new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions]);
+          excludeProviders = excludeProviders.filter((p) => !paidForKeyless.includes(p) || stillOut.has(p));
+          continue;
+        }
         res.status(503).json({ error: 'All available providers exhausted', router_decision: forClient(decision), ...modelFields(decision, null, null) });
         return;
       }
@@ -544,7 +553,8 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
 
         markSuccess(adapter.name);
         incrementSpend(adapter.name, cost_usd).catch(console.error);
-        if (freePoolCaller && billedToUs(adapter.name)) recordPaidFallback(adapter.name, cost_usd);
+        // Counted only when this request holds a reservation and the call ran on our key, not one the caller sent.
+        if (paidTailOpen && billedToUs(adapter.name) && !(user_paid_keys as Record<string, string> | undefined)?.[adapter.name]) recordPaidFallback(cost_usd);
 
         void logToolCall({
           agentName: 'llm-broker',

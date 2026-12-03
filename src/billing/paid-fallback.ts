@@ -4,10 +4,16 @@
  * "limited low cost keys ... with a daily limit, for now let's say $5, so we can stop
  * bottlenecks", one allowance shared by visitors and agents.
  *
- * OFF unless LLM_PAID_FALLBACK_DAILY_USD is a number above 0. The free providers stay first in
- * the chain, so the allowance is touched only when the free pool did not answer.
+ * OFF unless LLM_PAID_FALLBACK_DAILY_USD is a number above 0.
  *
- * The operator is paged on the first paid call of a UTC day and when the allowance is spent.
+ * How a request gets to a paid provider: the route always starts a free-pool caller on the free
+ * providers only. Only when those gave no answer does it call reservePaidFallback(). That takes
+ * a fixed hold from today's allowance in the same synchronous step that checks it, so requests
+ * arriving together cannot each pass the check and overspend. The hold is never given back: a
+ * paid call that fails can still be billed to us, so it must still close the limit. After a paid
+ * answer, recordPaidFallback() adds only the cost above the hold.
+ *
+ * The operator is paged on the first hold of a UTC day and when the allowance is spent.
  *
  * ponytail: the count lives in this process. A restart or deploy forgets it, so a day with N
  * restarts can spend up to N allowances, and two instances each get their own. Read the day's
@@ -15,8 +21,8 @@
  */
 import { pageOperator } from '../services/operator-pager';
 
-/** A paid call whose model has no price row would count as $0 and never reach the limit. */
-export const MIN_CHARGE_USD = 0.001;
+/** Held for one request when the paid tail opens for it. Also the least any such request counts as. */
+export const RESERVE_USD = 0.02;
 
 let day = '';
 let spentUsd = 0;
@@ -34,24 +40,29 @@ export function paidFallbackCapUsd(): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** May a free-pool caller be routed to a provider billed to us right now? */
-export function paidFallbackOpen(now = Date.now()): boolean {
-  roll(now);
-  const cap = paidFallbackCapUsd();
-  return cap > 0 && spentUsd < cap;
-}
-
-/** Count one paid call made for a free-pool caller. Never throws: it runs on the success path. */
-export function recordPaidFallback(provider: string, costUsd: number, now = Date.now()): void {
-  roll(now);
-  const cap = paidFallbackCapUsd();
-  const first = spentUsd === 0;
-  spentUsd += Math.max(Number.isFinite(costUsd) ? costUsd : 0, MIN_CHARGE_USD);
-  if (first) pageOperator('degraded', `paid-fallback ${day}: the free pool did not answer, so ${provider} was used on our key. Daily limit $${cap}.`);
+function add(usd: number, cap: number): void {
+  spentUsd += usd;
   if (spentUsd >= cap && !pagedSpent) {
     pagedSpent = true;
     pageOperator('degraded', `paid-fallback ${day}: the $${cap} daily limit is spent. Free-pool callers are back on free providers only until midnight UTC.`);
   }
+}
+
+/** Take one request's hold from today's allowance. False: switched off, or spent. Never throws. */
+export function reservePaidFallback(now = Date.now()): boolean {
+  roll(now);
+  const cap = paidFallbackCapUsd();
+  if (cap <= 0 || spentUsd >= cap) return false;
+  if (spentUsd === 0) pageOperator('degraded', `paid-fallback ${day}: the free pool did not answer, so a request was let through to providers on our keys. Daily limit $${cap}.`);
+  add(RESERVE_USD, cap);
+  return true;
+}
+
+/** After a paid answer for a request that holds a reservation: add what it cost above the hold. */
+export function recordPaidFallback(costUsd: number, now = Date.now()): void {
+  roll(now);
+  const cap = paidFallbackCapUsd();
+  if (cap > 0) add(Math.max(0, (Number.isFinite(costUsd) ? costUsd : 0) - RESERVE_USD), cap);
 }
 
 export function paidFallbackSpentUsd(now = Date.now()): number { roll(now); return spentUsd; }
