@@ -52,6 +52,7 @@ describe('more free providers', () => {
     expect(String(f.mock.calls[0][0])).toBe('https://ai-gateway.kilo.ai/api/v1/chat/completions');
     expect((f.mock.calls[0][1] as any).headers).not.toHaveProperty('Authorization');
     reply(200, { choices: [{ message: { content: 'hi' } }], usage: {} }); // a Response body reads once
+    process.env.KILO_API_KEY = 'k-kilo';
     await new KiloAdapter().complete({ prompt: 'p', maxTokens: 10, temperature: 0, apiKey: 'k-kilo' } as any);
     expect((f.mock.calls[1][1] as any).headers.Authorization).toBe('Bearer k-kilo');
   });

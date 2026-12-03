@@ -31,6 +31,8 @@ export class KiloAdapter implements ProviderAdapter {
     const startTime = Date.now();
     const model = req.model || defaultModelFor('kilo', 'kilo-auto/free');
     const timeout = req.timeout || 30000;
+    // Read here, not from req.apiKey: with no key set the router hands over a placeholder (KILO_ANONYMOUS).
+    const ownKey = process.env['KILO_API_KEY']?.trim();
 
     const controller = new AbortController();
     const id = setTimeout(() => controller.abort(), timeout);
@@ -40,7 +42,7 @@ export class KiloAdapter implements ProviderAdapter {
       res = await fetch('https://ai-gateway.kilo.ai/api/v1/chat/completions', {
         method: 'POST',
         headers: {
-          ...(req.apiKey && req.apiKey !== KILO_ANONYMOUS ? { 'Authorization': `Bearer ${req.apiKey}` } : {}),
+          ...(ownKey ? { 'Authorization': `Bearer ${ownKey}` } : {}),
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
