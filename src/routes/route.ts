@@ -1,14 +1,14 @@
 import { Router, Request, Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { trustedClientIp } from '../middleware/client-ip';
-import { routeRequest, RouteRequest, RouteDecision, resolveTier1Key, keylessProviders, resolveAdapterKey, envKeyedTier1, resolvePin, PinRefusedError } from '../providers/router';
+import { routeRequest, RouteRequest, RouteDecision, resolveTier1Key, keylessProviders, resolveAdapterKey, envKeyedTier1, resolvePin, PinRefusedError, tier0aChainNames, slmChainNames } from '../providers/router';
 import { resolveFamilyOrUnverified } from './v1/openai-compat';
 import { hasValidEnvApiKey } from '../middleware/env-api-key';
 import { budgetLimitFrom, createSharedBudget } from '../middleware/shared-budget';
 import { logToolCall } from '../utils/tool-call-logger';
 import { markFailure, markSuccess, markRateLimit, getAllHealthStates } from '../providers/health';
 import { RateLimitError, AuthError, defaultModelFor, servedModel } from '../providers/types';
-import { ADAPTER_DEFAULT_MODELS } from '../providers/cost-class';
+import { ADAPTER_DEFAULT_MODELS, operationalCostClass } from '../providers/cost-class';
 import { logLlmCall } from '../billing/log-call';
 import { calculateCost } from '../billing/pricing';
 import { incrementSpend } from '../billing/caps';
@@ -18,6 +18,7 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
+import { mayAttempt, requestChars, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
 
 export const llmRouter = Router();
 
@@ -228,6 +229,17 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
   const call_id = crypto.randomUUID();
   try {
     const { prompt, tier_preference = 'auto', task_hint, user_paid_keys, max_tokens, temperature, agent_id, idempotency_key, model } = req.body;
+    const badField = badSamplingFields(max_tokens, temperature);
+    if (badField) { res.status(400).json({ error: 'invalid_request', message: badField }); return; }
+    // Only our own operator key may spend our paid provider keys. An agent key is not "funded":
+    // POST /api/v1/agents/register issues one to anyone who asks.
+    const operatorKeyed = hasValidEnvApiKey(req.headers);
+    // A prompt no free provider will take draws a size or rate refusal from each one in turn.
+    // Refuse it here, once, instead of spending eight attempts and the shared limits on it.
+    if (!operatorKeyed && promptTooLong(prompt)) {
+      res.status(413).json({ error: 'prompt_too_large', message: `prompt must be at most ${maxPromptChars()} characters` });
+      return;
+    }
 
     // F1 family pin. Checked before the gate meters a run, so a refused pin costs the caller
     // nothing. An unknown, unroutable or unpriced model is refused here, never silently
@@ -341,7 +353,8 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // (resolvedAgentId), or a shared env key. Anything else is anonymous.
     const keyed = Boolean(resolvedAgentId) || hasValidEnvApiKey(req.headers);
     let effectiveTier = tier_preference;
-    let anonExclusions: string[] = [];
+    // An agent-keyed caller reaches a tier-1 provider only on a key it sent, never on ours.
+    let anonExclusions: string[] = keyed && !operatorKeyed ? envKeyedTier1(user_paid_keys as Record<string, string> | undefined) : [];
     if (!keyed) {
       if (bringsOwnKeys) {
         anonExclusions = envKeyedTier1(user_paid_keys as Record<string, string> | undefined);
@@ -375,6 +388,15 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
           return;
         }
       }
+    } else if (!operatorKeyed && !bringsOwnKeys && model != null) {
+      // Same rule for an agent key as for no key: a pin is served free or refused.
+      try {
+        resolvePin(model, { freeOnly: true });
+      } catch (e) {
+        if (!(e instanceof PinRefusedError)) throw e;
+        refusePin(res, e);
+        return;
+      }
     }
 
     const routeReq: RouteRequest = {
@@ -386,7 +408,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       temperature,
       // Only when pinned, so an unpinned RouteRequest is exactly what it was. The router
       // re-applies free-only to the keyless pin, so the rule does not rest on the check above.
-      ...(model != null ? { model_override: model, ...(!keyed && !bringsOwnKeys ? { pin_free_only: true } : {}) } : {})
+      ...(model != null ? { model_override: model, ...(!operatorKeyed && !bringsOwnKeys ? { pin_free_only: true } : {}) } : {})
     };
 
     // Redact from req.body immediately to ensure downstream error loggers never see it
@@ -395,13 +417,17 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     }
 
     let attempts = 0;
-    const maxAttempts = 3;
+    const routingStartedAt = Date.now();
     // PRE-FILTER: never spend a routing attempt on a provider that has no key.
     // Previously the loop selected a keyless provider, excluded it, and burned
     // one of three attempts — a live smoke call 503'd having made exactly ONE
-    // real provider call. Seeding the exclusion list makes maxAttempts mean
-    // that many genuine attempts.
-    let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions])];
+    // real provider call. Seeding the exclusion list makes every attempt a real
+    // provider call. The bound itself is in routing-attempts.ts.
+    // Every caller but our own operator key stays on the free pool. `tier0_only` alone does not
+    // do that: the tier-0 chain ends in providers billed to our own keys, and the small-model
+    // chain runs on our keys too. Every chain the router can pick from is filtered here.
+    const paidForKeyless = !operatorKeyed && !bringsOwnKeys ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
+    let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions, ...paidForKeyless])];
     if (excludeProviders.length) {
       console.warn(
         `[llm/complete] ${excludeProviders.length} provider(s) have NO key and were excluded before selection: ` +
@@ -410,7 +436,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     }
     let lastDecision: any = null;
 
-    while (attempts < maxAttempts) {
+    while (mayAttempt(attempts, routingStartedAt, Date.now())) {
       attempts++;
       
       const {
@@ -466,7 +492,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       const apiKey = resolveAdapterKey(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined);
 
       if (!apiKey) {
-        markFailure(adapter.name, new AuthError(`No key found for ${adapter.name}`));
+        // Not recorded as provider sickness: a missing key says nothing about the provider.
         excludeProviders.push(adapter.name);
         // LOG IT. This branch previously `continue`d silently, so a provider with
         // no key burned one of the three routing attempts and left NO trace in
@@ -626,12 +652,13 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       } catch (error: any) {
         const latencyMs = Date.now() - startTime;
         let status: 'failed' | 'rate_limited' | 'cap_hit' = 'failed';
+        // The health map is shared by every caller, so a failure on a key the CALLER supplied
+        // (a junk or exhausted key) must not mark the provider unhealthy for everyone else.
+        const ours = failureIsTheProviders(adapter.name, adapter.tier, user_paid_keys as Record<string, string> | undefined, error, requestChars(prompt, max_tokens));
         if (error instanceof RateLimitError) {
-          markRateLimit(adapter.name, error.retryAfterMs || 10000);
+          if (ours) markRateLimit(adapter.name, error.retryAfterMs || 10000);
           status = 'rate_limited';
-        } else if (error instanceof AuthError) {
-          markFailure(adapter.name, error);
-        } else {
+        } else if (ours) {
           markFailure(adapter.name, error);
         }
         excludeProviders.push(adapter.name);
