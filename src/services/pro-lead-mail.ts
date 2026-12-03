@@ -1,0 +1,121 @@
+/**
+ * Professional enquiry mail: one confirmation to the person who wrote in, one alert to the owner.
+ *
+ * The enquiry itself is saved by the site (trustshell.dev/professional writes the signup table).
+ * This service only sends mail about it, and it is OFF by default:
+ *
+ *   LEAD_MAIL_ENABLED=1   switches sending on. Without it every call answers mode 'test' and
+ *                         sends nothing, so the site can be wired and tested before any mail goes out.
+ *   LEAD_ALERT_EMAIL      where the owner alert goes. Unset: the alert is 'not_configured', never guessed.
+ *   RESEND_API_KEY / RESEND_FROM   the same sender the email code uses (services/email-otp.ts).
+ *
+ * This endpoint mails an address a stranger typed, so it is a way to make us send mail to a third
+ * party. Three things bound that: the confirmation has FIXED text (nothing the caller typed is in
+ * it, so it cannot carry a link or a message), one address gets one confirmation a day, and one
+ * caller gets three an hour. The caller's name and note go only to the owner, as plain text.
+ *
+ * ponytail: the once-a-day and per-caller memory is in-process, like the email code's. A redeploy
+ * forgets it. Move it to a table if a second instance ever runs.
+ */
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const PER_IP_PER_HOUR = 3;
+const MAX_NAME = 80;
+const MAX_NOTE = 300;
+const REF_RE = /^[a-z0-9][a-z0-9-]{1,31}$/;
+
+export type SendState = 'sent' | 'not_sent' | 'failed' | 'not_configured';
+export interface ProLeadResult {
+  ok: boolean;
+  error?: 'invalid' | 'too_many_requests';
+  mode?: 'test' | 'live';
+  duplicate?: boolean;
+  acknowledgment?: SendState;
+  owner_alert?: SendState;
+}
+
+const seen = new Map<string, number>(); // email -> when its confirmation was handled
+const byIp = new Map<string, number[]>();
+
+export const ACK_SUBJECT = 'We got your note about Professional AI';
+export const ACK_TEXT =
+  'Thank you for writing to TrustShell about Professional AI.\n\n' +
+  'Your note is saved and a person will read it. We will write to you at this address.\n\n' +
+  'If you did not write to us, ignore this email. Nothing else will be sent.';
+
+/** Plain text for the owner. Line breaks typed by the caller are flattened so a note cannot fake a header line. */
+export function alertText(lead: { name: string; email: string; note: string; ref: string | null }): string {
+  const flat = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
+  return [
+    'New Professional AI enquiry from trustshell.dev/professional',
+    `Name: ${flat(lead.name)}`,
+    `Email: ${flat(lead.email)}`,
+    `Note: ${flat(lead.note) || '(none)'}`,
+    `Came from: ${lead.ref ?? '(no ref)'}`,
+  ].join('\n');
+}
+
+type Sender = (to: string, subject: string, text: string) => Promise<boolean>;
+
+async function resendSend(to: string, subject: string, text: string): Promise<boolean> {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) return false;
+  try {
+    const resp = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+      body: JSON.stringify({ from: process.env.RESEND_FROM || 'TrustShell <onboarding@resend.dev>', to: [to], subject, text }),
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok) console.error(`[pro-lead-mail] send failed ${resp.status}`);
+    return resp.ok;
+  } catch (err: any) {
+    console.error(`[pro-lead-mail] send error: ${err?.message}`);
+    return false;
+  }
+}
+
+export async function handleProLead(
+  body: unknown,
+  ip: string,
+  opts: { now?: number; send?: Sender; env?: NodeJS.ProcessEnv } = {}
+): Promise<ProLeadResult> {
+  const now = opts.now ?? Date.now();
+  const send = opts.send ?? resendSend;
+  const b = (body ?? {}) as Record<string, unknown>;
+  const email = typeof b.email === 'string' ? b.email.trim().toLowerCase() : '';
+  const name = typeof b.name === 'string' ? b.name.trim().slice(0, MAX_NAME) : '';
+  const note = typeof b.note === 'string' ? b.note.trim().slice(0, MAX_NOTE) : '';
+  const ref = typeof b.ref === 'string' && REF_RE.test(b.ref) ? b.ref : null;
+  if (!name || email.length > 320 || !EMAIL_RE.test(email)) return { ok: false, error: 'invalid' };
+
+  for (const [k, t] of seen) if (now - t > DAY_MS) seen.delete(k);
+  // Read by literal name so the env registry (scripts/generate-env-registry.mjs) lists both.
+  const live = (opts.env ? opts.env.LEAD_MAIL_ENABLED : process.env.LEAD_MAIL_ENABLED) === '1';
+  const mode = live ? 'live' : 'test';
+  // A repeat is answered the same way whether or not mail is on, and sends nothing.
+  if (seen.has(email)) return { ok: true, mode, duplicate: true, acknowledgment: 'not_sent', owner_alert: 'not_sent' };
+
+  const times = (byIp.get(ip) ?? []).filter((t) => now - t < HOUR_MS);
+  if (times.length >= PER_IP_PER_HOUR) { byIp.set(ip, times); return { ok: false, error: 'too_many_requests' }; }
+  byIp.set(ip, [...times, now]);
+
+  if (!live) return { ok: true, mode, acknowledgment: 'not_sent', owner_alert: 'not_sent' };
+
+  seen.set(email, now);
+  const acknowledgment: SendState = (await send(email, ACK_SUBJECT, ACK_TEXT)) ? 'sent' : 'failed';
+  const owner = opts.env ? opts.env.LEAD_ALERT_EMAIL : process.env.LEAD_ALERT_EMAIL;
+  const owner_alert: SendState = !owner
+    ? 'not_configured'
+    : (await send(owner, `Professional AI enquiry: ${name.replace(/[\r\n]+/g, ' ')}`, alertText({ name, email, note, ref })))
+      ? 'sent'
+      : 'failed';
+  // A failed confirmation may be retried; a sent one may not.
+  if (acknowledgment === 'failed') seen.delete(email);
+  return { ok: true, mode, acknowledgment, owner_alert };
+}
+
+/** Test hook: forget every address and caller. */
+export function _resetProLeadMail(): void { seen.clear(); byIp.clear(); }
