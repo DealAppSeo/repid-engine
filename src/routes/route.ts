@@ -18,7 +18,8 @@ import crypto from 'crypto';
 import { matchEnvOperatorKey, validateAgentApiKey } from '../auth/api-keys';
 import { db } from '../db';
 import { gateEnabled, meterRun } from '../services/email-otp';
-import { mayAttempt, requestChars, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
+import { paidFallbackOpen, recordPaidFallback } from '../billing/paid-fallback';
+import { mayAttempt, billedToUs, requestChars, notFreeForKeyless, failureIsTheProviders, badSamplingFields, promptTooLong, maxPromptChars } from './routing-attempts';
 
 export const llmRouter = Router();
 
@@ -426,7 +427,10 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // Every caller but our own operator key stays on the free pool. `tier0_only` alone does not
     // do that: the tier-0 chain ends in providers billed to our own keys, and the small-model
     // chain runs on our keys too. Every chain the router can pick from is filtered here.
-    const paidForKeyless = !operatorKeyed && !bringsOwnKeys ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
+    // The one exception is the daily paid fallback (billing/paid-fallback.ts): while it has money
+    // left today the paid tail stays in the chain, behind the free providers.
+    const freePoolCaller = !operatorKeyed && !bringsOwnKeys;
+    const paidForKeyless = freePoolCaller && !paidFallbackOpen() ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
     let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions, ...paidForKeyless])];
     if (excludeProviders.length) {
       console.warn(
@@ -540,6 +544,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
 
         markSuccess(adapter.name);
         incrementSpend(adapter.name, cost_usd).catch(console.error);
+        if (freePoolCaller && billedToUs(adapter.name)) recordPaidFallback(adapter.name, cost_usd);
 
         void logToolCall({
           agentName: 'llm-broker',
