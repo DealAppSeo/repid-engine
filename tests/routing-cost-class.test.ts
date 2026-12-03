@@ -187,6 +187,8 @@ describe('ADAPTER_DEFAULT_MODELS drift guard', () => {
     ['openrouter', 'openrouter.ts'],
     ['sambanova', 'sambanova.ts'],
     ['zai', 'zai.ts'],
+    ['nvidia', 'nvidia.ts'],
+    ['openrouter-free', 'openrouter-free.ts'],
   ];
 
   it.each(cases)('%s default model matches the literal in %s', (provider, file) => {

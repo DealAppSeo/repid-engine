@@ -9,6 +9,8 @@ import { AnthropicAdapter } from './anthropic';
 import { OpenAIAdapter } from './openai';
 import { OpenRouterAdapter } from './openrouter';
 import { SambaNovaAdapter } from './sambanova';
+import { NvidiaAdapter } from './nvidia';
+import { OpenRouterFreeAdapter } from './openrouter-free';
 import { Llama321bAdapter, Gemma32bAdapter, Phi4Adapter } from './slm';
 import { isHealthy, markFailure, markSuccess, markRateLimit } from './health';
 import { deadProviders, livenessMode } from './provider-liveness';
@@ -122,6 +124,14 @@ function buildTier0aAdapters(): ProviderAdapter[] {
   }
   if (process.env.ROUTER_ENABLE_SAMBANOVA !== 'false' && process.env.SAMBANOVA_API_KEY?.trim()) {
     chain.push(new SambaNovaAdapter());
+  }
+  // Two more FREE providers, after the established free head so a new pool that rate-limits
+  // does not sit in front of every request. See nvidia.ts and openrouter-free.ts.
+  if (process.env.ROUTER_ENABLE_NVIDIA !== 'false' && (process.env.NVIDIA_NIM_API_KEY?.trim() || process.env.NVIDIA_API_KEY?.trim())) {
+    chain.push(new NvidiaAdapter());
+  }
+  if (process.env.ROUTER_ENABLE_OPENROUTER_FREE === 'true' && process.env.OPENROUTER_API_KEY?.trim()) {
+    chain.push(new OpenRouterFreeAdapter());
   }
   chain.push(...orderPaidTailByCost([
     new GeminiAdapter(),
@@ -380,6 +390,8 @@ export function resolveAdapterKey(
     return process.env['HUGGINGFACE_API_TOKEN'] || process.env['HF_API_KEY'] || process.env['HF_TOKEN'] || '';
   }
   if (adapterName === 'phi-4') return process.env['CEREBRAS_API_KEY'] || '';
+  if (adapterName === 'nvidia') return process.env['NVIDIA_NIM_API_KEY'] || process.env['NVIDIA_API_KEY'] || '';
+  if (adapterName === 'openrouter-free') return process.env['OPENROUTER_API_KEY'] || '';
   if (adapterTier === 0) return process.env[`${adapterName.toUpperCase()}_API_KEY`] || '';
   return resolveTier1Key(adapterName, userPaidKeys) || '';
 }
