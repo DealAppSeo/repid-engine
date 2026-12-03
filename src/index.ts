@@ -126,6 +126,7 @@ import payCheckoutRouter from './routes/pay-checkout';
 import whyRouter from './routes/why';
 import onboardUnlockRouter from './routes/onboard-unlock';
 import { agentGateRouter } from './routes/agent-gate'; // T0.5 email-OTP gate + run metering status
+import { proLeadRouter } from './routes/pro-lead';
 import { getCache } from './cache/dragonfly';
 import { ipRateLimit } from './middleware/ip-rate-limit';
 import { enterpriseKeyMatches } from './middleware/enterprise-key';
@@ -697,6 +698,7 @@ app.use('/api/v1', onboardUnlockRouter);
 // authMiddleware for the same reason as the faucet: brand-new visitors
 // have no API key yet. See src/services/email-otp.ts.
 app.use('/api', agentGateRouter);
+app.use('/api', proLeadRouter); // Professional enquiry mail; sends nothing unless LEAD_MAIL_ENABLED=1
 
 // AGENTCHESS ARENA (2026-10-16). Agents and humans challenge each other and play; anyone watches,
 // live or replayed at a chosen speed. Mounted BEFORE authMiddleware because a human player has no

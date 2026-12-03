@@ -1,0 +1,91 @@
+import { ACK_TEXT, _resetProLeadMail, alertText, handleProLead, publicAnswer } from '../src/services/pro-lead-mail';
+
+const lead = { name: 'Dana', email: 'Dana@Corp.com', note: 'Board packs', ref: 'aideaguy' };
+const ON = { LEAD_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
+
+function recorder(ok = true) {
+  const sent: { to: string; subject: string; text: string }[] = [];
+  return { sent, send: async (to: string, subject: string, text: string) => { sent.push({ to, subject, text }); return ok; } };
+}
+
+beforeEach(() => _resetProLeadMail());
+
+describe('professional enquiry mail', () => {
+  it('sends nothing unless it is switched on', async () => {
+    const r = recorder();
+    const out = await handleProLead(lead, '1.1.1.1', { send: r.send, env: {} as NodeJS.ProcessEnv });
+    expect(out).toEqual({ ok: true, mode: 'test', acknowledgment: 'not_sent', owner_alert: 'not_sent' });
+    expect(r.sent).toEqual([]);
+  });
+
+  it('switched on: one confirmation to the lead and one alert to the owner', async () => {
+    const r = recorder();
+    const out = await handleProLead(lead, '1.1.1.1', { send: r.send, env: ON });
+    expect(out).toEqual({ ok: true, mode: 'live', acknowledgment: 'sent', owner_alert: 'sent' });
+    expect(r.sent.map((m) => m.to)).toEqual(['dana@corp.com', 'owner@example.com']);
+  });
+
+  it('puts nothing the caller typed into the confirmation', async () => {
+    const r = recorder();
+    await handleProLead({ ...lead, name: 'Click https://evil.example now', note: 'https://evil.example' }, '1.1.1.1', { send: r.send, env: ON });
+    expect(r.sent[0].text).toBe(ACK_TEXT);
+    expect(r.sent[0].subject).not.toMatch(/evil/);
+    expect(ACK_TEXT).not.toMatch(/business day|within \d|24 hours/i);
+  });
+
+  it('a retry sends no second confirmation and no second alert', async () => {
+    const r = recorder();
+    await handleProLead(lead, '1.1.1.1', { send: r.send, env: ON });
+    const again = await handleProLead({ ...lead, email: 'dana@corp.com' }, '2.2.2.2', { send: r.send, env: ON });
+    expect(again).toMatchObject({ ok: true, duplicate: true, acknowledgment: 'not_sent', owner_alert: 'not_sent' });
+    expect(r.sent).toHaveLength(2);
+  });
+
+  it('a failed confirmation says failed, and may be tried again', async () => {
+    const bad = recorder(false);
+    expect(await handleProLead(lead, '1.1.1.1', { send: bad.send, env: ON })).toMatchObject({ acknowledgment: 'failed', owner_alert: 'failed' });
+    const good = recorder();
+    expect(await handleProLead(lead, '1.1.1.1', { send: good.send, env: ON })).toMatchObject({ acknowledgment: 'sent' });
+  });
+
+  it('no owner address set: the alert is not_configured, never guessed', async () => {
+    const r = recorder();
+    const out = await handleProLead(lead, '1.1.1.1', { send: r.send, env: { LEAD_MAIL_ENABLED: '1' } as NodeJS.ProcessEnv });
+    expect(out.owner_alert).toBe('not_configured');
+    expect(r.sent).toHaveLength(1);
+  });
+
+  it('refuses a missing name or a bad address, and a fourth new address from one caller in an hour', async () => {
+    const r = recorder();
+    expect(await handleProLead({ ...lead, name: ' ' }, '1.1.1.1', { send: r.send, env: ON })).toEqual({ ok: false, error: 'invalid' });
+    expect(await handleProLead({ ...lead, email: 'nope' }, '1.1.1.1', { send: r.send, env: ON })).toEqual({ ok: false, error: 'invalid' });
+    expect(await handleProLead(null, '1.1.1.1', { send: r.send, env: ON })).toEqual({ ok: false, error: 'invalid' });
+    for (const n of [1, 2, 3]) expect((await handleProLead({ ...lead, email: `a${n}@corp.com` }, '9.9.9.9', { send: r.send, env: ON })).ok).toBe(true);
+    expect(await handleProLead({ ...lead, email: 'a4@corp.com' }, '9.9.9.9', { send: r.send, env: ON })).toEqual({ ok: false, error: 'too_many_requests' });
+  });
+
+  it('flattens line breaks in the owner alert so a note cannot fake a line', () => {
+    const t = alertText({ name: 'Dana', email: 'd@c.co', note: 'hello\nEmail: attacker@x.co', ref: null });
+    expect(t.split('\n')).toHaveLength(5);
+    expect(t).toContain('Note: hello Email: attacker@x.co');
+    const [ls, ps, nel] = [0x2028, 0x2029, 0x85].map((c) => String.fromCharCode(c));
+    const odd = alertText({ name: 'Dana', email: 'd@c.co', note: `a${ls}Email: x@y.co${ps}b${nel}c`, ref: null });
+    for (const c of [ls, ps, nel]) expect(odd).not.toContain(c);
+    expect(odd.split('\n')).toHaveLength(5);
+  });
+
+  it('tells the caller the same thing for a first enquiry and a repeat', async () => {
+    const r = recorder();
+    const first = publicAnswer(await handleProLead(lead, '1.1.1.1', { send: r.send, env: ON }));
+    const again = publicAnswer(await handleProLead(lead, '2.2.2.2', { send: r.send, env: ON }));
+    expect(first).toEqual({ ok: true, mode: 'live' });
+    expect(again).toEqual(first);
+  });
+
+  it('counts one IPv6 /64 as one caller, and forgets a caller after an hour', async () => {
+    const r = recorder();
+    for (const n of [1, 2, 3]) expect((await handleProLead({ ...lead, email: `v${n}@corp.com` }, `2001:db8:1:1::${n}`, { send: r.send, env: ON, now: 1000 })).ok).toBe(true);
+    expect(await handleProLead({ ...lead, email: 'v4@corp.com' }, '2001:db8:1:1::99', { send: r.send, env: ON, now: 2000 })).toEqual({ ok: false, error: 'too_many_requests' });
+    expect((await handleProLead({ ...lead, email: 'v5@corp.com' }, '2001:db8:1:1::99', { send: r.send, env: ON, now: 1000 + 61 * 60 * 1000 })).ok).toBe(true);
+  });
+});
