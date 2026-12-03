@@ -18,7 +18,9 @@
  * forgets it. Move it to a table if a second instance ever runs.
  */
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+import { ipKeyGenerator } from 'express-rate-limit';
+
+const EMAIL_RE =/^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
 const PER_IP_PER_HOUR = 3;
@@ -27,6 +29,7 @@ const MAX_NOTE = 300;
 const REF_RE = /^[a-z0-9][a-z0-9-]{1,31}$/;
 
 export type SendState = 'sent' | 'not_sent' | 'failed' | 'not_configured';
+/** What handleProLead knows. `duplicate` and the send states are for tests and logs, never for the caller. */
 export interface ProLeadResult {
   ok: boolean;
   error?: 'invalid' | 'too_many_requests';
@@ -35,6 +38,17 @@ export interface ProLeadResult {
   acknowledgment?: SendState;
   owner_alert?: SendState;
 }
+
+/**
+ * What the caller is told: ok and the mode, nothing else. Whether an address already wrote in, or
+ * whether its mail went out, would tell any stranger about someone else's enquiry.
+ */
+export function publicAnswer(r: ProLeadResult): { ok: boolean; error?: string; mode?: string } {
+  return r.ok ? { ok: true, mode: r.mode } : { ok: false, error: r.error };
+}
+
+/** Every character a mail reader may draw as a new line, not only CR and LF. */
+const LINE_BREAKS = new RegExp('[' + [10, 11, 12, 13, 0x85, 0x2028, 0x2029].map((c) => String.fromCharCode(c)).join('') + ']+', 'g');
 
 const seen = new Map<string, number>(); // email -> when its confirmation was handled
 const byIp = new Map<string, number[]>();
@@ -47,7 +61,7 @@ export const ACK_TEXT =
 
 /** Plain text for the owner. Line breaks typed by the caller are flattened so a note cannot fake a header line. */
 export function alertText(lead: { name: string; email: string; note: string; ref: string | null }): string {
-  const flat = (s: string) => s.replace(/[\r\n]+/g, ' ').trim();
+  const flat = (s: string) => s.replace(LINE_BREAKS, ' ').trim();
   return [
     'New Professional AI enquiry from trustshell.dev/professional',
     `Name: ${flat(lead.name)}`,
@@ -98,9 +112,13 @@ export async function handleProLead(
   // A repeat is answered the same way whether or not mail is on, and sends nothing.
   if (seen.has(email)) return { ok: true, mode, duplicate: true, acknowledgment: 'not_sent', owner_alert: 'not_sent' };
 
-  const times = (byIp.get(ip) ?? []).filter((t) => now - t < HOUR_MS);
-  if (times.length >= PER_IP_PER_HOUR) { byIp.set(ip, times); return { ok: false, error: 'too_many_requests' }; }
-  byIp.set(ip, [...times, now]);
+  // One caller is one IPv4 address or one IPv6 /64, the grouping the route's limiter uses; a caller
+  // rotating inside its own /64 is still one caller. Idle callers are dropped so the map cannot grow forever.
+  for (const [k, ts] of byIp) if (!ts.some((t) => now - t < HOUR_MS)) byIp.delete(k);
+  const caller = ipKeyGenerator(ip);
+  const times = (byIp.get(caller) ?? []).filter((t) => now - t < HOUR_MS);
+  if (times.length >= PER_IP_PER_HOUR) return { ok: false, error: 'too_many_requests' };
+  byIp.set(caller, [...times, now]);
 
   if (!live) return { ok: true, mode, acknowledgment: 'not_sent', owner_alert: 'not_sent' };
 
@@ -109,7 +127,7 @@ export async function handleProLead(
   const owner = opts.env ? opts.env.LEAD_ALERT_EMAIL : process.env.LEAD_ALERT_EMAIL;
   const owner_alert: SendState = !owner
     ? 'not_configured'
-    : (await send(owner, `Professional AI enquiry: ${name.replace(/[\r\n]+/g, ' ')}`, alertText({ name, email, note, ref })))
+    : (await send(owner, `Professional AI enquiry: ${name.replace(LINE_BREAKS, ' ')}`, alertText({ name, email, note, ref })))
       ? 'sent'
       : 'failed';
   // A failed confirmation may be retried; a sent one may not.

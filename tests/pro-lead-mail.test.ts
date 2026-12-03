@@ -1,4 +1,4 @@
-import { ACK_TEXT, _resetProLeadMail, alertText, handleProLead } from '../src/services/pro-lead-mail';
+import { ACK_TEXT, _resetProLeadMail, alertText, handleProLead, publicAnswer } from '../src/services/pro-lead-mail';
 
 const lead = { name: 'Dana', email: 'Dana@Corp.com', note: 'Board packs', ref: 'aideaguy' };
 const ON = { LEAD_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
@@ -68,5 +68,24 @@ describe('professional enquiry mail', () => {
     const t = alertText({ name: 'Dana', email: 'd@c.co', note: 'hello\nEmail: attacker@x.co', ref: null });
     expect(t.split('\n')).toHaveLength(5);
     expect(t).toContain('Note: hello Email: attacker@x.co');
+    const [ls, ps, nel] = [0x2028, 0x2029, 0x85].map((c) => String.fromCharCode(c));
+    const odd = alertText({ name: 'Dana', email: 'd@c.co', note: `a${ls}Email: x@y.co${ps}b${nel}c`, ref: null });
+    for (const c of [ls, ps, nel]) expect(odd).not.toContain(c);
+    expect(odd.split('\n')).toHaveLength(5);
+  });
+
+  it('tells the caller the same thing for a first enquiry and a repeat', async () => {
+    const r = recorder();
+    const first = publicAnswer(await handleProLead(lead, '1.1.1.1', { send: r.send, env: ON }));
+    const again = publicAnswer(await handleProLead(lead, '2.2.2.2', { send: r.send, env: ON }));
+    expect(first).toEqual({ ok: true, mode: 'live' });
+    expect(again).toEqual(first);
+  });
+
+  it('counts one IPv6 /64 as one caller, and forgets a caller after an hour', async () => {
+    const r = recorder();
+    for (const n of [1, 2, 3]) expect((await handleProLead({ ...lead, email: `v${n}@corp.com` }, `2001:db8:1:1::${n}`, { send: r.send, env: ON, now: 1000 })).ok).toBe(true);
+    expect(await handleProLead({ ...lead, email: 'v4@corp.com' }, '2001:db8:1:1::99', { send: r.send, env: ON, now: 2000 })).toEqual({ ok: false, error: 'too_many_requests' });
+    expect((await handleProLead({ ...lead, email: 'v5@corp.com' }, '2001:db8:1:1::99', { send: r.send, env: ON, now: 1000 + 61 * 60 * 1000 })).ok).toBe(true);
   });
 });
