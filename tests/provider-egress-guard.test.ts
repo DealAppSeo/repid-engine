@@ -100,6 +100,7 @@ const ADAPTERS: readonly string[] = [
   'src/providers/deepseek.ts',
   'src/providers/gemini.ts',
   'src/providers/groq.ts',
+  'src/providers/nvidia.ts', // added 2026-12-03 with the NVIDIA NIM adapter
   'src/providers/openai.ts',
   'src/providers/openrouter.ts',
   'src/providers/resilient-llm.ts',
@@ -191,7 +192,7 @@ describe('provider egress surface is pinned and shrinking, not described', () =>
     expect(measured.length).toBe(BASELINE.length);
     expect(
       ADAPTERS.length + PROBES.length + NOISE.length + REGISTRY.length + CALLSITES.length,
-    ).toBe(14);
+    ).toBe(15);
   });
 
   it('the four former type-B files no longer name a host — they wrap providerFetch', () => {
