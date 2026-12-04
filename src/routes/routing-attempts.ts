@@ -10,6 +10,7 @@
  * that hangs can take 20 s, and a visitor is watching a spinner. The loop also ends early
  * when the router says every provider is exhausted.
  */
+import { operationalCostClass } from '../providers/cost-class';
 export const MAX_ROUTING_ATTEMPTS = 8; // groq, cerebras, zai, sambanova, gemini, cohere, deepseek, openrouter
 // trustshell.dev stops waiting at 30 s (lib/repid-engine.ts ENGINE_TIMEOUT_MS), so starting a
 // new provider after 25 s can only produce an answer nobody is there to read.
@@ -25,6 +26,11 @@ export function mayAttempt(attemptsMade: number, startedAt: number, now: number)
  * Without this, raising the attempt bound would walk a keyless caller into providers billed
  * to our own keys; the old three-attempt cap was the only thing that happened to prevent it.
  */
+/** Is a default call to this provider paid from our balance? Same rule notFreeForKeyless applies to a chain. */
+export function billedToUs(provider: string, classOf: (provider: string) => string = operationalCostClass): boolean {
+  return classOf(provider) !== 'free' || DECLARED_FREE_BUT_BILLED.includes(provider);
+}
+
 export function notFreeForKeyless(chain: string[], classOf: (provider: string) => string): string[] {
   return chain.filter((p) => classOf(p) !== 'free' || DECLARED_FREE_BUT_BILLED.includes(p));
 }

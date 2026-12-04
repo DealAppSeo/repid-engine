@@ -30,7 +30,7 @@ describe('how long /llm/complete keeps trying providers', () => {
     // openrouter is on the free-tier list, but its default model is paid from our balance.
     expect(out).toEqual(['gemini', 'cohere', 'deepseek', 'openrouter', 'never-priced']);
     const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
-    expect(src).toContain('!operatorKeyed && !bringsOwnKeys ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : []');
+    expect(src).toContain('freePoolCaller ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : []');
     // The small-model adapters run on our own keys and are not on the free list.
     expect(notFreeForKeyless(['llama-3-2-1b', 'gemma-3-2b', 'phi-4'], operationalCostClass)).toEqual(['llama-3-2-1b', 'gemma-3-2b', 'phi-4']);
     expect(src).toContain('...anonExclusions, ...paidForKeyless])');
