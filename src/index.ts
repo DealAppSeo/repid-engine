@@ -41,6 +41,7 @@ import ratingsRouter from './routes/v1/ratings';
 import marketplacePublicRouter from './routes/v1/marketplace-public';
 import halLatestRouter from './routes/hal-latest';
 import receiptVerifyRouter from './routes/receipt-verify';
+import { createPaiCorrectionsRouter } from './routes/pai-corrections';
 import receiptPublicRouter from './routes/v1/receipt-public';
 import byokRouter from './routes/v1/byok';
 import jobsRouter from './routes/v1/jobs';
@@ -400,6 +401,9 @@ app.use((req, res, next) => {
   // body field is checked by an allow-list and a per-field format (uuid, wallet, enum, JWK) in
   // src/routes/arena.ts, and every write is parameterized.
   if (req.path.startsWith('/api/v1/arena/')) return next();
+  // PAI corrections: a draft, its revision and the pasted context are prose (';', '--', "select").
+  // The handler builds no SQL from them and stores none of them. See src/routes/pai-corrections.ts.
+  if (req.path.startsWith('/api/v1/pai/')) return next();
   const SKIP_SANITIZER_KEYS = new Set(['description', 'success_criteria', 'expected_output', 'notes', 'title', 'constitution_text', 'interest', 'linkedin', 'github', 'notes_text']);
   const sanitizeObj = (obj: any) => {
     for (const key in obj) {
@@ -509,6 +513,10 @@ app.use('/api/v1', halLatestRouter);
 // Fixture verify body: receipt id and family verdicts. No claim text. No insert.
 // Mounted before /receipt/:id so "verify" is not read as a contract id.
 app.use('/api/v1', receiptVerifyRouter);
+// PAI correction receipts (2026-12-04). POST /pai/corrections is 503 unless PAI_CORRECTION_RECEIPTS=true,
+// then needs an agent-bound key (it runs authMiddleware itself). POST /pai/receipts/verify is keyless.
+// No table is read or written unless PAI_CORRECTION_SCORING=true as well. See src/routes/pai-corrections.ts.
+app.use('/api/v1', createPaiCorrectionsRouter());
 app.use('/api/v1', receiptPublicRouter);
 // BYOK CUSTODY + HUMAN↔AGENT BINDING (2026-08-01). Mounted before
 // authMiddleware because it does NOT use the API-key identity — every request

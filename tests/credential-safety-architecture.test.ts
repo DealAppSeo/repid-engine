@@ -81,6 +81,7 @@ const ALLOW: Array<{ file: string; rule: string; snippet?: string; why: string }
   { file: 'src/scoring/confirmed-outcome.ts', rule: 'secret-equality', snippet: 'actorOwner.ownerKey.toLowerCase() === cpOwner.ownerKey.toLowerCase()', why: 'an owner id (builder id / wallet / SBT token id)' },
   { file: 'src/services/agent-owner-resolver.ts', rule: 'secret-equality', snippet: 'a.ownerKey.toLowerCase() === b.ownerKey.toLowerCase()', why: 'an owner id (builder id / wallet / SBT token id)' },
   { file: 'src/scoring/grounding.ts', rule: 'secret-equality', snippet: 'log.address.toLowerCase() !== token', why: 'an ERC-20 token contract address' },
+  { file: 'src/pai/correction-check.ts', rule: 'secret-equality', snippet: 'a.key === b.key', why: 'the normal form of a date ("m3-d14"), kept identical to trustshell lib/pai-check.ts' },
   { file: 'src/routes/cache-stats.ts', rule: 'secret-membership', snippet: 'keys.includes(', why: 'Redis INFO field names' },
   { file: 'src/zkrepid/disclosure.ts', rule: 'secret-membership', snippet: 'expectedKeys.includes(', why: 'object field names of the pinned public surface' },
   { file: 'src/zkrepid/disclosure.ts', rule: 'secret-membership', snippet: 'actualKeys.includes(', why: 'object field names of the pinned public surface' },

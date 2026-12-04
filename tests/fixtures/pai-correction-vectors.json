@@ -1,0 +1,20 @@
+{
+  "about": "Shared vectors for the PAI date check. The engine (src/pai/correction-check.ts) and trustshell (lib/pai-check.ts) must both give these answers. All text is made up.",
+  "check": [
+    { "name": "a date the context does not hold is caught", "draft": "I will send the Zanzibar report by March 14.", "context": "The client asked for the Zanzibar report. They gave no day for it.", "verdict": "veto", "unconfirmed": ["March 14"], "confirmed": [], "flagged": [] },
+    { "name": "the same date in the context passes", "draft": "I will send the Zanzibar report by March 14.", "context": "The Zanzibar report is due March 14.", "verdict": "pass", "unconfirmed": [], "confirmed": ["March 14"], "flagged": [] },
+    { "name": "a date marked (unconfirmed) passes as flagged", "draft": "I will send the Zanzibar report by March 14 (unconfirmed).", "context": "The client asked for the Zanzibar report. They gave no day for it.", "verdict": "pass", "unconfirmed": [], "confirmed": [], "flagged": ["March 14"] },
+    { "name": "no context is not checked", "draft": "I will send the Zanzibar report by March 14.", "context": "", "verdict": "not-checked", "unconfirmed": [], "confirmed": [], "flagged": [] },
+    { "name": "a draft with no dates is not checked", "draft": "I will send the Zanzibar report soon.", "context": "The Zanzibar report is due March 14.", "verdict": "not-checked", "unconfirmed": [], "confirmed": [], "flagged": [] },
+    { "name": "two spellings of one date match", "draft": "Due 14th of March 2027", "context": "Deadline: 2027-03-14", "verdict": "pass", "unconfirmed": [], "confirmed": ["14th of March 2027"], "flagged": [] },
+    { "name": "the same day in another year is caught", "draft": "Due March 14, 2027.", "context": "Due March 14, 2026.", "verdict": "veto", "unconfirmed": ["March 14, 2027"], "confirmed": [], "flagged": [] },
+    { "name": "5pm and 17:00 are one time", "draft": "The call is at 5pm.", "context": "The call is at 17:00.", "verdict": "pass", "unconfirmed": [], "confirmed": ["5pm"], "flagged": [] }
+  ],
+  "lesson": [
+    { "name": "the revision flags the date", "original": "I will send the Zanzibar report by March 14.", "revised": "I will send the Zanzibar report by March 14 (unconfirmed).", "context": "The client asked for the Zanzibar report. They gave no day for it.", "verdict": "pass" },
+    { "name": "the revision still states the date", "original": "I will send the Zanzibar report by March 14.", "revised": "The Zanzibar report will reach you on March 14.", "context": "The client asked for the Zanzibar report. They gave no day for it.", "verdict": "veto" },
+    { "name": "the first draft was not caught", "original": "I will send the Zanzibar report by March 14.", "revised": "I will send the Zanzibar report by March 14 (unconfirmed).", "context": "The Zanzibar report is due March 14.", "verdict": "not-checked" },
+    { "name": "the revision drops the date", "original": "I will send the Zanzibar report by March 14.", "revised": "I will send the Zanzibar report once you give me a day.", "context": "The client asked for the Zanzibar report. They gave no day for it.", "verdict": "pass" },
+    { "name": "an empty revision is not checked", "original": "I will send the Zanzibar report by March 14.", "revised": "", "context": "The client asked for the Zanzibar report. They gave no day for it.", "verdict": "not-checked" }
+  ]
+}
