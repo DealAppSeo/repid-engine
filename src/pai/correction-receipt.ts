@@ -84,9 +84,17 @@ export function parseCorrectionBody(body: unknown): PaiCorrectionInput | string 
   return { original: original!, revised: revised!, context: context!, lesson: lesson as PaiCorrectionLesson };
 }
 
-/** Same original, context, revision and outcome for one agent: the same id, so a retry is recognisable. */
-export function receiptId(r: Pick<PaiCorrectionReceipt, 'agent_id' | 'original_sha256' | 'context_sha256' | 'revised_sha256' | 'outcome'>): string {
-  return 'paicr1_' + sha256(canonicalJson({ agent_id: r.agent_id, original_sha256: r.original_sha256, context_sha256: r.context_sha256, revised_sha256: r.revised_sha256, outcome: r.outcome }));
+/**
+ * Same original, context, revision and outcome: the same id, so a retry is recognisable.
+ *
+ * The id fingerprints the CONTENT only. The agent is the `agent_id` field beside it, which the
+ * signature covers, and the once-a-day credit key below is scoped by agent in clear. So an id is
+ * unique per agent, not across agents: two agents who submit identical text get the same id on two
+ * different receipts. The agent id was once hashed into this; it added nothing a reader could not
+ * recompute, and it made the code scanner read a public id as a password (alert 184).
+ */
+export function receiptId(r: Pick<PaiCorrectionReceipt, 'original_sha256' | 'context_sha256' | 'revised_sha256' | 'outcome'>): string {
+  return 'paicr1_' + sha256(canonicalJson({ original_sha256: r.original_sha256, context_sha256: r.context_sha256, revised_sha256: r.revised_sha256, outcome: r.outcome }));
 }
 
 const dateKey = (h: DateHit) => `${h.key}|${h.year ?? ''}`;

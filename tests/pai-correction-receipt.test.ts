@@ -156,13 +156,17 @@ describe('the receipt', () => {
     expect(res.body.receipt).toMatchObject({ outcome, evidence });
   });
 
-  it('a retry gets the same id; another revision, outcome or agent gets another', async () => {
+  it('a retry gets the same id; another revision or outcome gets another; the agent is a field, not part of the id', async () => {
     const { a } = app();
-    const ids = async (body: unknown, agent = PAI) => (await post(a, body, agent)).body.receipt.id as string;
-    const first = await ids(good);
-    expect(await ids(good)).toBe(first);
-    expect(await ids({ ...good, revised: STILL })).not.toBe(first);
-    expect(await ids(good, VERIFIER)).not.toBe(first);
+    const receipt = async (body: unknown, agent = PAI) => (await post(a, body, agent)).body.receipt as { id: string; agent_id: string };
+    const first = await receipt(good);
+    expect((await receipt(good)).id).toBe(first.id);
+    expect((await receipt({ ...good, revised: STILL })).id).not.toBe(first.id);
+    // The id fingerprints the content only. Another agent with the same text gets the same id on a
+    // receipt that names that other agent.
+    const other = await receipt(good, VERIFIER);
+    expect(other.id).toBe(first.id);
+    expect(other.agent_id).not.toBe(first.agent_id);
   });
 
   it('signed with the kernel key: verifies, and any edit stops it verifying', async () => {
