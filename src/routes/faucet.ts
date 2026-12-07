@@ -22,6 +22,7 @@ import {
   STAKING_MIN_ETH,
   STAKING_SUGGESTED_ETH,
 } from '../config/faucet';
+import { errorText } from '../services/deposit-verifier';
 
 const router = Router();
 
@@ -132,11 +133,11 @@ router.get('/faucet/balance', async (req: Request, res: Response): Promise<void>
       next_step: nextStep,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    // errorText hides URLs: ethers puts the RPC endpoint in its messages, and a keyed endpoint carries its key (pentest A2).
     res.status(502).json({
       error: 'RPC_ERROR',
       message: `Could not read balance from the ${network.name} RPC endpoint.`,
-      detail: msg,
+      detail: errorText(err),
     });
   }
 });
