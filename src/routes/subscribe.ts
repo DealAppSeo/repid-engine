@@ -11,6 +11,7 @@
 import { Router, Request, Response } from 'express';
 import { db } from '../db';
 import { publicError } from './public-error';
+import { sendWelcome } from '../services/pro-lead-mail';
 
 const router = Router();
 
@@ -53,6 +54,8 @@ router.post('/subscribe', async (req: Request, res: Response) => {
       if (/duplicate key|unique/i.test(error.message)) return res.status(409).json({ error: 'already_subscribed' });
       return publicError(res, 500, 'subscribe_failed', error, 'subscribe route');
     }
+    // Mail is extra: the row is saved either way, and the answer never says whether mail went out.
+    await sendWelcome(email, (data as any)?.confirmation_token ?? null).catch(() => 'failed');
     return res.status(201).json({ ok: true, id: (data as any)?.id ?? null });
   } catch (e: any) {
     return publicError(res, 500, 'subscribe_failed', e, 'subscribe route');

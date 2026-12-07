@@ -1,4 +1,4 @@
-import { ACK_TEXT, _resetProLeadMail, alertText, handleProLead, publicAnswer } from '../src/services/pro-lead-mail';
+import { ACK_TEXT, COMMONS_URL, _resetProLeadMail, alertText, handleProLead, publicAnswer, sendWelcome, welcomeText } from '../src/services/pro-lead-mail';
 
 const lead = { name: 'Dana', email: 'Dana@Corp.com', note: 'Board packs', ref: 'aideaguy' };
 const ON = { LEAD_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
@@ -87,5 +87,31 @@ describe('professional enquiry mail', () => {
     for (const n of [1, 2, 3]) expect((await handleProLead({ ...lead, email: `v${n}@corp.com` }, `2001:db8:1:1::${n}`, { send: r.send, env: ON, now: 1000 })).ok).toBe(true);
     expect(await handleProLead({ ...lead, email: 'v4@corp.com' }, '2001:db8:1:1::99', { send: r.send, env: ON, now: 2000 })).toEqual({ ok: false, error: 'too_many_requests' });
     expect((await handleProLead({ ...lead, email: 'v5@corp.com' }, '2001:db8:1:1::99', { send: r.send, env: ON, now: 1000 + 61 * 60 * 1000 })).ok).toBe(true);
+  });
+});
+
+describe('subscribe welcome mail', () => {
+  const UNSUB_ID = ['123e4567', 'e89b', '12d3', 'a456', '426614174000'].join('-');
+  it('sends nothing unless switched on', async () => {
+    const r = recorder();
+    expect(await sendWelcome('a@b.co', UNSUB_ID, { send: r.send, env: {} as NodeJS.ProcessEnv })).toBe('not_sent');
+    expect(r.sent).toEqual([]);
+  });
+  it('switched on: one fixed welcome with the contribute invite and an unsubscribe link', async () => {
+    const r = recorder();
+    const env = { SUBSCRIBE_MAIL_ENABLED: '1', REPID_ENGINE_PUBLIC_URL: 'https://e.example/' } as NodeJS.ProcessEnv;
+    expect(await sendWelcome('a@b.co', UNSUB_ID, { send: r.send, env })).toBe('sent');
+    expect(r.sent).toHaveLength(1);
+    expect(r.sent[0].text).toBe(welcomeText(UNSUB_ID, 'https://e.example'));
+    expect(r.sent[0].text).toContain(COMMONS_URL);
+    expect(r.sent[0].text).toContain(`https://e.example/api/v1/unsubscribe?token=${UNSUB_ID}`);
+  });
+  it('no token, no mail', async () => {
+    const r = recorder();
+    expect(await sendWelcome('a@b.co', null, { send: r.send, env: { SUBSCRIBE_MAIL_ENABLED: '1' } as NodeJS.ProcessEnv })).toBe('not_configured');
+    expect(r.sent).toEqual([]);
+  });
+  it('the professional confirmation also invites people to contribute', () => {
+    expect(ACK_TEXT).toContain(COMMONS_URL);
   });
 });

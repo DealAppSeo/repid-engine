@@ -53,10 +53,18 @@ const LINE_BREAKS = new RegExp('[' + [10, 11, 12, 13, 0x85, 0x2028, 0x2029].map(
 const seen = new Map<string, number>(); // email -> when its confirmation was handled
 const byIp = new Map<string, number[]>();
 
+/** Where people who sign up can help. Fixed text: nothing a caller typed ever reaches these mails. */
+export const COMMONS_URL = 'https://github.com/DealAppSeo/trust-commons';
+export const CONTRIBUTE_TEXT =
+  'Want to help build it? Ideas, issues and pull requests are welcome in the open repo:\n' +
+  `${COMMONS_URL}\n` +
+  'A LinkedIn group for contributors is coming; we will invite you when it opens.\n\n';
+
 export const ACK_SUBJECT = 'We got your note about Professional AI';
 export const ACK_TEXT =
   'Thank you for writing to TrustShell about Professional AI.\n\n' +
   'Your note is saved and a person will read it. We will write to you at this address.\n\n' +
+  CONTRIBUTE_TEXT +
   'If you did not write to us, ignore this email. Nothing else will be sent.';
 
 /** Plain text for the owner. Line breaks typed by the caller are flattened so a note cannot fake a header line. */
@@ -73,7 +81,7 @@ export function alertText(lead: { name: string; email: string; note: string; ref
 
 type Sender = (to: string, subject: string, text: string) => Promise<boolean>;
 
-async function resendSend(to: string, subject: string, text: string): Promise<boolean> {
+export async function resendSend(to: string, subject: string, text: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return false;
   try {
@@ -133,6 +141,39 @@ export async function handleProLead(
   // A failed confirmation may be retried; a sent one may not.
   if (acknowledgment === 'failed') seen.delete(email);
   return { ok: true, mode, acknowledgment, owner_alert };
+}
+
+export const WELCOME_SUBJECT = "You're on the list";
+const ENGINE_URL = 'https://repid-engine-production.up.railway.app';
+
+/** Fixed welcome text; the only variable part is our own unsubscribe link. */
+export function welcomeText(token: string, base = ENGINE_URL): string {
+  return (
+    'Thanks for signing up. You are on the list, and we will write when there is something worth your time.\n\n' +
+    CONTRIBUTE_TEXT +
+    `Unsubscribe any time: ${base}/api/v1/unsubscribe?token=${encodeURIComponent(token)}\n` +
+    'If you did not sign up, use that link or ignore this email. Nothing else will be sent unless you stay subscribed.'
+  );
+}
+
+/**
+ * Welcome mail for POST /subscribe. Called only when a NEW subscriber row was created, so the unique
+ * email column is the once-per-address guard; the route's limiter (5/min/IP) bounds callers.
+ * OFF unless SUBSCRIBE_MAIL_ENABLED=1, so merging changes nothing until the owner switches it on.
+ * ponytail: no per-IP hourly cap like handleProLead; add one if subscribe mail gets abused.
+ */
+export async function sendWelcome(
+  email: string,
+  token: string | null,
+  opts: { send?: Sender; env?: NodeJS.ProcessEnv } = {}
+): Promise<SendState> {
+  // Read by literal name so the env registry (scripts/generate-env-registry.mjs) lists both.
+  const on = opts.env ? opts.env.SUBSCRIBE_MAIL_ENABLED : process.env.SUBSCRIBE_MAIL_ENABLED;
+  const pub = opts.env ? opts.env.REPID_ENGINE_PUBLIC_URL : process.env.REPID_ENGINE_PUBLIC_URL;
+  if (on !== '1') return 'not_sent';
+  if (!token) return 'not_configured';
+  const base = (pub || ENGINE_URL).replace(/\/+$/, '');
+  return (await (opts.send ?? resendSend)(email, WELCOME_SUBJECT, welcomeText(token, base))) ? 'sent' : 'failed';
 }
 
 /** Test hook: forget every address and caller. */
