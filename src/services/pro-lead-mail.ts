@@ -56,9 +56,12 @@ const byIp = new Map<string, number[]>();
 /** Where people who sign up can help. Fixed text: nothing a caller typed ever reaches these mails. */
 export const COMMONS_URL = 'https://github.com/DealAppSeo/trust-commons';
 export const CONTRIBUTE_TEXT =
-  'Want to help build it? Ideas, issues and pull requests are welcome in the open repo:\n' +
-  `${COMMONS_URL}\n` +
-  'A LinkedIn group for contributors is coming; we will invite you when it opens.\n\n';
+  'Builders: ideas, issues and pull requests are welcome in the open repo:\n' +
+  `${COMMONS_URL}\n\n`;
+/** First ask in the welcome: vote on the current episode. No stable URL yet, so no link is guessed. */
+export const VOTE_TEXT =
+  "Help decide what happens next: today's episode is the latest post on Sean Goodwin's LinkedIn. " +
+  'Vote A or B in the comments, or write your own C.\n\n';
 
 export const ACK_SUBJECT = 'We got your note about Professional AI';
 export const ACK_TEXT =
@@ -150,6 +153,7 @@ const ENGINE_URL = 'https://repid-engine-production.up.railway.app';
 export function welcomeText(token: string, base = ENGINE_URL): string {
   return (
     'Thanks for signing up. You are on the list, and we will write when there is something worth your time.\n\n' +
+    VOTE_TEXT +
     CONTRIBUTE_TEXT +
     `Unsubscribe any time: ${base}/api/v1/unsubscribe?token=${encodeURIComponent(token)}\n` +
     'If you did not sign up, use that link or ignore this email. Nothing else will be sent unless you stay subscribed.'

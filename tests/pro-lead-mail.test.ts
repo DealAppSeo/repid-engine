@@ -111,6 +111,13 @@ describe('subscribe welcome mail', () => {
     expect(await sendWelcome('a@b.co', null, { send: r.send, env: { SUBSCRIBE_MAIL_ENABLED: '1' } as NodeJS.ProcessEnv })).toBe('not_configured');
     expect(r.sent).toEqual([]);
   });
+  it('welcome asks for the episode vote first, trust-commons second, and mentions no group', () => {
+    const t = welcomeText(UNSUB_ID);
+    expect(t.indexOf('Vote A or B')).toBeGreaterThan(-1);
+    expect(t.indexOf('Vote A or B')).toBeLessThan(t.indexOf(COMMONS_URL));
+    expect(t).not.toMatch(/group/i);
+    expect(ACK_TEXT).not.toMatch(/group/i);
+  });
   it('the professional confirmation also invites people to contribute', () => {
     expect(ACK_TEXT).toContain(COMMONS_URL);
   });
