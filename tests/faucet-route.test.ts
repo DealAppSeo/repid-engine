@@ -131,15 +131,21 @@ describe('E2E faucet routes', () => {
     it('an RPC error never returns the endpoint URL (pentest A2: a keyed URL would leak its key)', async () => {
       mockRpcDown = true;
       mockRpcError = 'could not detect network (url="https://base-sepolia.example/v2/SECRETKEY123")';
+      const logged = jest.spyOn(console, 'error').mockImplementation(() => {});
       try {
         const res = await request(makeApp()).get(`/api/v1/faucet/balance?address=${ADDR}`);
         expect(res.status).toBe(502);
         expect(JSON.stringify(res.body)).not.toContain('SECRETKEY123');
         expect(JSON.stringify(res.body)).not.toContain('https://');
-        expect(res.body.detail).toContain('could not detect network');
+        expect(res.body).not.toHaveProperty('detail');
+        // The operator still sees the cause, and the key is hidden there too.
+        const line = logged.mock.calls.map((c) => c.join(' ')).join(' | ');
+        expect(line).toContain('could not detect network');
+        expect(line).not.toContain('SECRETKEY123');
       } finally {
         mockRpcDown = false;
         mockRpcError = 'RPC unreachable (test)';
+        logged.mockRestore();
       }
     });
 
