@@ -1,11 +1,11 @@
-import { ACK_TEXT, COMMONS_URL, _resetProLeadMail, alertText, handleProLead, publicAnswer, sendWelcome, welcomeText } from '../src/services/pro-lead-mail';
+import { ACK_TEXT, COMMONS_URL, GROUP_URL, followupText, _resetProLeadMail, alertText, handleProLead, publicAnswer, sendWelcome, welcomeText } from '../src/services/pro-lead-mail';
 
 const lead = { name: 'Dana', email: 'Dana@Corp.com', note: 'Board packs', ref: 'aideaguy' };
 const ON = { LEAD_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
 
 function recorder(ok = true) {
-  const sent: { to: string; subject: string; text: string }[] = [];
-  return { sent, send: async (to: string, subject: string, text: string) => { sent.push({ to, subject, text }); return ok; } };
+  const sent: { to: string; subject: string; text: string; replyTo?: string }[] = [];
+  return { sent, send: async (to: string, subject: string, text: string, replyTo?: string) => { sent.push({ to, subject, text, replyTo }); return ok; } };
 }
 
 beforeEach(() => _resetProLeadMail());
@@ -111,12 +111,31 @@ describe('subscribe welcome mail', () => {
     expect(await sendWelcome('a@b.co', null, { send: r.send, env: { SUBSCRIBE_MAIL_ENABLED: '1' } as NodeJS.ProcessEnv })).toBe('not_configured');
     expect(r.sent).toEqual([]);
   });
-  it('welcome asks for the episode vote first, trust-commons second, and mentions no group', () => {
+  it('welcome order: vote, then the group, then trust-commons', () => {
     const t = welcomeText(UNSUB_ID);
     expect(t.indexOf('Vote A or B')).toBeGreaterThan(-1);
-    expect(t.indexOf('Vote A or B')).toBeLessThan(t.indexOf(COMMONS_URL));
-    expect(t).not.toMatch(/group/i);
-    expect(ACK_TEXT).not.toMatch(/group/i);
+    expect(t.indexOf('Vote A or B')).toBeLessThan(t.indexOf(GROUP_URL));
+    expect(t.indexOf(GROUP_URL)).toBeLessThan(t.indexOf(COMMONS_URL));
+  });
+  it('the reply ask only appears when replies reach a person', () => {
+    expect(welcomeText(UNSUB_ID)).not.toMatch(/Reply to this email/);
+    expect(welcomeText(UNSUB_ID, undefined, true)).toMatch(/Reply to this email/);
+  });
+  it('with LEAD_ALERT_EMAIL: welcome replies go to the owner, and the owner gets a flattened alert', async () => {
+    const r = recorder();
+    const env = { SUBSCRIBE_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
+    expect(await sendWelcome('a@b.co', UNSUB_ID, { send: r.send, env, source: 'aideaguy', ref: 'x\nSubject: fake' })).toBe('sent');
+    expect(r.sent).toHaveLength(2);
+    expect(r.sent[0]).toMatchObject({ to: 'a@b.co', replyTo: 'owner@example.com' });
+    expect(r.sent[1].to).toBe('owner@example.com');
+    expect(r.sent[1].text).toContain('Source: aideaguy');
+    expect(r.sent[1].text).not.toMatch(/\nSubject: fake/);
+  });
+  it('follow-up has the PAI link, the group and an unsubscribe link', () => {
+    const t = followupText(UNSUB_ID, 'https://e.example');
+    expect(t).toContain('trustshell.dev/my-pai');
+    expect(t).toContain(GROUP_URL);
+    expect(t).toContain(`https://e.example/api/v1/unsubscribe?token=${UNSUB_ID}`);
   });
   it('the professional confirmation also invites people to contribute', () => {
     expect(ACK_TEXT).toContain(COMMONS_URL);
