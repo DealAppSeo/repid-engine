@@ -2,7 +2,8 @@
  * S-SPINE Phase 5 — email subscribe / unsubscribe (public, CAN-SPAM/GDPR-minimal).
  *
  * POST /subscribe   { email, source?, ref_code? } → 201 created / 409 already subscribed
- * GET  /unsubscribe?token=<uuid>                  → marks unsubscribed (required for compliance)
+ * GET  /unsubscribe?token=<uuid>                  → confirm page, changes nothing
+ * POST /unsubscribe?token=<uuid>                  → marks unsubscribed (button, or RFC 8058 one-click)
  *
  * Writes via the service-role db client (RLS: service_role only). Email format validated.
  * The route-level rate limiter (5/min/IP) is applied at mount in src/index.ts.
@@ -62,10 +63,40 @@ router.post('/subscribe', async (req: Request, res: Response) => {
   }
 });
 
-router.get('/unsubscribe', async (req: Request, res: Response) => {
+const TOKEN_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** A plain page for a person who clicked the link in an email. The token is checked by TOKEN_RE before it is placed here. */
+export function unsubscribePage(title: string, body: string, token?: string): string {
+  const form = token
+    ? `<form method="post" action="?token=${token}"><button type="submit" style="font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#0b7a6b;color:#fff;cursor:pointer">Unsubscribe</button></form>`
+    : '';
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${title}</title></head>` +
+    `<body style="font-family:system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem;line-height:1.5"><h1 style="font-size:1.4rem">${title}</h1><p>${body}</p>${form}</body></html>`;
+}
+
+const wantsHtml = (req: Request): boolean => !String(req.headers.accept ?? '').includes('application/json');
+
+/**
+ * GET shows a confirm button and changes nothing: mail scanners (Outlook Safe Links, Gmail prefetch)
+ * open every link in a message, and a GET that unsubscribed would drop people who never clicked.
+ * POST does it. Mail clients' one-click unsubscribe (RFC 8058) also POSTs to this same URL.
+ */
+router.get('/unsubscribe', (req: Request, res: Response) => {
   const token = String(req.query?.token ?? '').trim();
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(token)) {
-    return res.status(400).json({ error: 'invalid_token' });
+  if (!TOKEN_RE.test(token)) {
+    if (!wantsHtml(req)) return res.status(400).json({ error: 'invalid_token' });
+    return res.status(400).type('html').send(unsubscribePage('Link not recognised', 'This unsubscribe link is incomplete. Copy the whole link from the email and try again.'));
+  }
+  return res.type('html').send(unsubscribePage('Unsubscribe?', 'Press the button to stop these emails. Nothing else changes.', token));
+});
+
+router.post('/unsubscribe', async (req: Request, res: Response) => {
+  const token = String(req.query?.token ?? '').trim();
+  const html = wantsHtml(req);
+  if (!TOKEN_RE.test(token)) {
+    return html
+      ? res.status(400).type('html').send(unsubscribePage('Link not recognised', 'This unsubscribe link is incomplete. Copy the whole link from the email and try again.'))
+      : res.status(400).json({ error: 'invalid_token' });
   }
   try {
     const { data, error } = await db
@@ -75,8 +106,14 @@ router.get('/unsubscribe', async (req: Request, res: Response) => {
       .select('id')
       .maybeSingle();
     if (error) return publicError(res, 500, 'unsubscribe_failed', error, 'subscribe route');
-    if (!data) return res.status(404).json({ error: 'token_not_found' });
-    return res.json({ ok: true, unsubscribed: true });
+    if (!data) {
+      return html
+        ? res.status(404).type('html').send(unsubscribePage('Link not found', 'We could not find this subscription. It may already be removed.'))
+        : res.status(404).json({ error: 'token_not_found' });
+    }
+    return html
+      ? res.type('html').send(unsubscribePage("You're unsubscribed", 'You will not get these emails again.'))
+      : res.json({ ok: true, unsubscribed: true });
   } catch (e: any) {
     return publicError(res, 500, 'unsubscribe_failed', e, 'subscribe route');
   }
