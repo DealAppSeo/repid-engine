@@ -56,7 +56,7 @@ router.post('/subscribe', async (req: Request, res: Response) => {
       return publicError(res, 500, 'subscribe_failed', error, 'subscribe route');
     }
     // Mail is extra: the row is saved either way, and the answer never says whether mail went out.
-    await sendWelcome(email, (data as any)?.confirmation_token ?? null).catch(() => 'failed');
+    await sendWelcome(email, (data as any)?.confirmation_token ?? null, { source, ref: ref_code }).catch(() => 'failed');
     return res.status(201).json({ ok: true, id: (data as any)?.id ?? null });
   } catch (e: any) {
     return publicError(res, 500, 'subscribe_failed', e, 'subscribe route');

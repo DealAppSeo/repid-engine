@@ -63,6 +63,16 @@ export const VOTE_TEXT =
   "Help decide what happens next: today's episode is the latest post on Sean Goodwin's LinkedIn. " +
   'Vote A or B in the comments, or write your own C.\n\n';
 
+/** The LinkedIn group the welcome points to (Sean, 2026-12-10). */
+export const GROUP_URL = 'https://www.linkedin.com/groups/41401385/';
+export const GROUP_TEXT =
+  'Join the builders: Dreamers Into Doers, our LinkedIn group for people building with AI:\n' +
+  `${GROUP_URL}\n\n`;
+/** Only offered when replies reach a person (LEAD_ALERT_EMAIL is the Reply-To). */
+export const REPLY_TEXT =
+  'Building something, or have a startup idea? Reply to this email and tell us in a line or two. ' +
+  'A person reads every reply.\n\n';
+
 export const ACK_SUBJECT = 'We got your note about Professional AI';
 export const ACK_TEXT =
   'Thank you for writing to TrustShell about Professional AI.\n\n' +
@@ -82,16 +92,16 @@ export function alertText(lead: { name: string; email: string; note: string; ref
   ].join('\n');
 }
 
-type Sender = (to: string, subject: string, text: string) => Promise<boolean>;
+type Sender = (to: string, subject: string, text: string, replyTo?: string) => Promise<boolean>;
 
-export async function resendSend(to: string, subject: string, text: string): Promise<boolean> {
+export async function resendSend(to: string, subject: string, text: string, replyTo?: string): Promise<boolean> {
   const apiKey = process.env.RESEND_API_KEY;
   if (!apiKey) return false;
   try {
     const resp = await fetch('https://api.resend.com/emails', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-      body: JSON.stringify({ from: process.env.RESEND_FROM || 'TrustShell <onboarding@resend.dev>', to: [to], subject, text }),
+      body: JSON.stringify({ from: process.env.RESEND_FROM || 'TrustShell <onboarding@resend.dev>', to: [to], subject, text, ...(replyTo ? { reply_to: replyTo } : {}) }),
       signal: AbortSignal.timeout(8000),
     });
     if (!resp.ok) console.error(`[pro-lead-mail] send failed ${resp.status}`);
@@ -150,10 +160,12 @@ export const WELCOME_SUBJECT = "You're on the list";
 const ENGINE_URL = 'https://repid-engine-production.up.railway.app';
 
 /** Fixed welcome text; the only variable part is our own unsubscribe link. */
-export function welcomeText(token: string, base = ENGINE_URL): string {
+export function welcomeText(token: string, base = ENGINE_URL, canReply = false): string {
   return (
     'Thanks for signing up. You are on the list, and we will write when there is something worth your time.\n\n' +
     VOTE_TEXT +
+    GROUP_TEXT +
+    (canReply ? REPLY_TEXT : '') +
     CONTRIBUTE_TEXT +
     `Unsubscribe any time: ${base}/api/v1/unsubscribe?token=${encodeURIComponent(token)}\n` +
     'If you did not sign up, use that link or ignore this email. Nothing else will be sent unless you stay subscribed.'
@@ -169,7 +181,7 @@ export function welcomeText(token: string, base = ENGINE_URL): string {
 export async function sendWelcome(
   email: string,
   token: string | null,
-  opts: { send?: Sender; env?: NodeJS.ProcessEnv } = {}
+  opts: { send?: Sender; env?: NodeJS.ProcessEnv; source?: string; ref?: string | null } = {}
 ): Promise<SendState> {
   // Read by literal name so the env registry (scripts/generate-env-registry.mjs) lists both.
   const on = opts.env ? opts.env.SUBSCRIBE_MAIL_ENABLED : process.env.SUBSCRIBE_MAIL_ENABLED;
@@ -177,7 +189,30 @@ export async function sendWelcome(
   if (on !== '1') return 'not_sent';
   if (!token) return 'not_configured';
   const base = (pub || ENGINE_URL).replace(/\/+$/, '');
-  return (await (opts.send ?? resendSend)(email, WELCOME_SUBJECT, welcomeText(token, base))) ? 'sent' : 'failed';
+  const send = opts.send ?? resendSend;
+  const owner = opts.env ? opts.env.LEAD_ALERT_EMAIL : process.env.LEAD_ALERT_EMAIL;
+  const state: SendState = (await send(email, WELCOME_SUBJECT, welcomeText(token, base, !!owner), owner || undefined)) ? 'sent' : 'failed';
+  // The owner hears about every new signup. Typed values are flattened so they cannot fake a header line.
+  // ponytail: one alert per signup; batch into a digest if signups get busy.
+  if (owner) {
+    const flat = (v: unknown) => String(v ?? '').replace(LINE_BREAKS, ' ').slice(0, 200);
+    await send(owner, `New signup: ${flat(opts.source) || 'other'}`,
+      ['New email signup', `Email: ${flat(email)}`, `Source: ${flat(opts.source) || 'other'}`, `Ref: ${flat(opts.ref) || '(none)'}`, `Welcome: ${state}`].join('\n'));
+  }
+  return state;
+}
+
+/** Day-3 follow-up (scripts/send-followups.ts). Fixed text plus our own unsubscribe link. */
+export const FOLLOWUP_SUBJECT = 'What are you building?';
+export function followupText(token: string, base = ENGINE_URL): string {
+  return (
+    'A few days ago you joined the list. One question: what are you building, or what idea keeps coming back to you?\n\n' +
+    REPLY_TEXT +
+    'If you want an AI agent of your own that earns trust and keeps your data private, start here (free, about two minutes):\n' +
+    'https://www.trustshell.dev/my-pai\n\n' +
+    GROUP_TEXT +
+    `Unsubscribe any time: ${base}/api/v1/unsubscribe?token=${encodeURIComponent(token)}\n`
+  );
 }
 
 /** Test hook: forget every address and caller. */
