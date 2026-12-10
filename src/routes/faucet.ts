@@ -22,6 +22,8 @@ import {
   STAKING_MIN_ETH,
   STAKING_SUGGESTED_ETH,
 } from '../config/faucet';
+import { errorText } from '../services/deposit-verifier';
+import { forLog } from './public-error';
 
 const router = Router();
 
@@ -132,11 +134,12 @@ router.get('/faucet/balance', async (req: Request, res: Response): Promise<void>
       next_step: nextStep,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : String(err);
+    // The caller gets no error text (public-error-disclosure fence). The log keeps it, URLs hidden:
+    // ethers puts the RPC endpoint in its messages, and a keyed endpoint carries its key (pentest A2).
+    console.error(`[public] GET /api/v1/faucet/balance -> 502 RPC_ERROR: ${forLog(errorText(err))}`);
     res.status(502).json({
       error: 'RPC_ERROR',
       message: `Could not read balance from the ${network.name} RPC endpoint.`,
-      detail: msg,
     });
   }
 });
