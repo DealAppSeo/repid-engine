@@ -53,6 +53,28 @@ const LINE_BREAKS = new RegExp('[' + [10, 11, 12, 13, 0x85, 0x2028, 0x2029].map(
 const seen = new Map<string, number>(); // email -> when its confirmation was handled
 const byIp = new Map<string, number[]>();
 
+/** Subscribe mail is bounded on its own, apart from the Professional enquiry counts above. */
+const WELCOMES_PER_IP_PER_HOUR = 3;
+const OWNER_ALERTS_PER_HOUR = 10;
+const welcomesByIp = new Map<string, number[]>();
+let ownerAlertTimes: number[] = [];
+let alertsHeldBack = 0;
+
+/**
+ * One inbox, one subscriber row. Gmail ignores dots and anything after "+" in the local part, so
+ * a.b+x@gmail.com and ab@gmail.com reach the same inbox; both store as ab@gmail.com. Other providers
+ * are only lowercased: some treat "+" or "." as part of the name, and folding them could mail a stranger.
+ */
+export function normalizeSubscriberEmail(raw: string): string {
+  const email = raw.trim().toLowerCase();
+  const at = email.lastIndexOf('@');
+  if (at < 1) return email;
+  const domain = email.slice(at + 1);
+  if (domain !== 'gmail.com' && domain !== 'googlemail.com') return email;
+  const local = (email.slice(0, at).split('+')[0] ?? '').replace(/\./g, '');
+  return local ? `${local}@gmail.com` : email;
+}
+
 /** Where people who sign up can help. Fixed text: nothing a caller typed ever reaches these mails. */
 export const COMMONS_URL = 'https://github.com/DealAppSeo/trust-commons';
 export const CONTRIBUTE_TEXT =
@@ -173,31 +195,55 @@ export function welcomeText(token: string, base = ENGINE_URL, canReply = false):
 }
 
 /**
- * Welcome mail for POST /subscribe. Called only when a NEW subscriber row was created, so the unique
- * email column is the once-per-address guard; the route's limiter (5/min/IP) bounds callers.
+ * Welcome mail for POST /subscribe. Called only when a NEW subscriber row was created. The route
+ * stores normalizeSubscriberEmail(), so the unique column is one row per Gmail inbox, not per typed
+ * string (it used to be per typed string, and this comment said otherwise).
  * OFF unless SUBSCRIBE_MAIL_ENABLED=1, so merging changes nothing until the owner switches it on.
- * ponytail: no per-IP hourly cap like handleProLead; add one if subscribe mail gets abused.
+ *
+ * Anyone can post to /subscribe, so two caps bound what a stranger can make us send:
+ *  - one caller (IPv4 address or IPv6 /64) gets WELCOMES_PER_IP_PER_HOUR welcomes an hour; past
+ *    that the row is still saved, and no welcome or owner alert goes out ('not_sent');
+ *  - the owner gets OWNER_ALERTS_PER_HOUR signup alerts an hour across all callers; the next alert
+ *    after a quiet spell says how many were held back, so no signup goes unmentioned.
+ * Both keep the mail quota that sign-in codes share from being spent by one caller.
+ * ponytail: in-process memory, like handleProLead; a redeploy forgets it.
  */
 export async function sendWelcome(
   email: string,
   token: string | null,
-  opts: { send?: Sender; env?: NodeJS.ProcessEnv; source?: string; ref?: string | null } = {}
+  opts: { send?: Sender; env?: NodeJS.ProcessEnv; source?: string; ref?: string | null; ip?: string; now?: number } = {}
 ): Promise<SendState> {
   // Read by literal name so the env registry (scripts/generate-env-registry.mjs) lists both.
   const on = opts.env ? opts.env.SUBSCRIBE_MAIL_ENABLED : process.env.SUBSCRIBE_MAIL_ENABLED;
   const pub = opts.env ? opts.env.REPID_ENGINE_PUBLIC_URL : process.env.REPID_ENGINE_PUBLIC_URL;
   if (on !== '1') return 'not_sent';
   if (!token) return 'not_configured';
+  const now = opts.now ?? Date.now();
+  // Per-caller cap. Idle callers are dropped so the map cannot grow forever.
+  for (const [k, ts] of welcomesByIp) if (!ts.some((t) => now - t < HOUR_MS)) welcomesByIp.delete(k);
+  const caller = ipKeyGenerator(opts.ip || 'unknown');
+  const times = (welcomesByIp.get(caller) ?? []).filter((t) => now - t < HOUR_MS);
+  if (times.length >= WELCOMES_PER_IP_PER_HOUR) return 'not_sent';
+  welcomesByIp.set(caller, [...times, now]);
+
   const base = (pub || ENGINE_URL).replace(/\/+$/, '');
   const send = opts.send ?? resendSend;
   const owner = opts.env ? opts.env.LEAD_ALERT_EMAIL : process.env.LEAD_ALERT_EMAIL;
   const state: SendState = (await send(email, WELCOME_SUBJECT, welcomeText(token, base, !!owner), owner || undefined)) ? 'sent' : 'failed';
-  // The owner hears about every new signup. Typed values are flattened so they cannot fake a header line.
-  // ponytail: one alert per signup; batch into a digest if signups get busy.
+  // The owner hears about new signups, at most OWNER_ALERTS_PER_HOUR an hour. Typed values are
+  // flattened so they cannot fake a header line.
   if (owner) {
-    const flat = (v: unknown) => String(v ?? '').replace(LINE_BREAKS, ' ').slice(0, 200);
-    await send(owner, `New signup: ${flat(opts.source) || 'other'}`,
-      ['New email signup', `Email: ${flat(email)}`, `Source: ${flat(opts.source) || 'other'}`, `Ref: ${flat(opts.ref) || '(none)'}`, `Welcome: ${state}`].join('\n'));
+    ownerAlertTimes = ownerAlertTimes.filter((t) => now - t < HOUR_MS);
+    if (ownerAlertTimes.length >= OWNER_ALERTS_PER_HOUR) {
+      alertsHeldBack += 1;
+    } else {
+      ownerAlertTimes.push(now);
+      const flat = (v: unknown) => String(v ?? '').replace(LINE_BREAKS, ' ').slice(0, 200);
+      const lines = ['New email signup', `Email: ${flat(email)}`, `Source: ${flat(opts.source) || 'other'}`, `Ref: ${flat(opts.ref) || '(none)'}`, `Welcome: ${state}`];
+      if (alertsHeldBack > 0) lines.push(`Also: ${alertsHeldBack} more signup alert(s) were held back by the hourly limit. They are saved in email_subscribers.`);
+      alertsHeldBack = 0;
+      await send(owner, `New signup: ${flat(opts.source) || 'other'}`, lines.join('\n'));
+    }
   }
   return state;
 }
@@ -216,4 +262,6 @@ export function followupText(token: string, base = ENGINE_URL): string {
 }
 
 /** Test hook: forget every address and caller. */
-export function _resetProLeadMail(): void { seen.clear(); byIp.clear(); }
+export function _resetProLeadMail(): void {
+  seen.clear(); byIp.clear(); welcomesByIp.clear(); ownerAlertTimes = []; alertsHeldBack = 0;
+}

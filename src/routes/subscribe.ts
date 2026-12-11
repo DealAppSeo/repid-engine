@@ -6,13 +6,15 @@
  * POST /unsubscribe?token=<uuid>                  → marks unsubscribed (button, or RFC 8058 one-click)
  *
  * Writes via the service-role db client (RLS: service_role only). Email format validated.
- * The route-level rate limiter (5/min/IP) is applied at mount in src/index.ts.
+ * The route-level rate limiter (5/min/IP) is applied at mount in src/index.ts; the welcome mail and
+ * owner alert have their own hourly caps in services/pro-lead-mail.ts.
  * Mounted BEFORE authMiddleware (public).
  */
 import { Router, Request, Response } from 'express';
 import { db } from '../db';
 import { publicError } from './public-error';
-import { sendWelcome } from '../services/pro-lead-mail';
+import { normalizeSubscriberEmail, sendWelcome } from '../services/pro-lead-mail';
+import { trustedClientIp } from '../middleware/client-ip';
 
 const router = Router();
 
@@ -20,16 +22,18 @@ const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const SOURCES = new Set(['trustchat', 'hub', 'trustshell', 'founding', 'aideaguy', 'other']);
 
 router.post('/subscribe', async (req: Request, res: Response) => {
-  const email = String(req.body?.email ?? '').trim().toLowerCase();
+  const typed = String(req.body?.email ?? '').trim().toLowerCase();
   const sourceRaw = String(req.body?.source ?? 'other').trim().toLowerCase();
   const source = SOURCES.has(sourceRaw) ? sourceRaw : 'other';
   const ref_code = req.body?.ref_code ? String(req.body.ref_code).slice(0, 200) : null;
 
   // Length FIRST: EMAIL_RE is polynomial on long input (CodeQL js/polynomial-redos; 80 KB blocked the
   // event loop ~15 s locally), and express.json accepts 1 MB. 254 is the RFC 5321 path limit.
-  if (email.length > 254 || !EMAIL_RE.test(email)) {
+  if (typed.length > 254 || !EMAIL_RE.test(typed)) {
     return res.status(400).json({ error: 'invalid_email' });
   }
+  // One row per inbox: Gmail dot and "+tag" variants store as one address (normalizeSubscriberEmail).
+  const email = normalizeSubscriberEmail(typed);
   try {
     // Detect existing first for a clean 409 (UNIQUE would also catch it).
     const { data: existing } = await db
@@ -56,7 +60,7 @@ router.post('/subscribe', async (req: Request, res: Response) => {
       return publicError(res, 500, 'subscribe_failed', error, 'subscribe route');
     }
     // Mail is extra: the row is saved either way, and the answer never says whether mail went out.
-    await sendWelcome(email, (data as any)?.confirmation_token ?? null, { source, ref: ref_code }).catch(() => 'failed');
+    await sendWelcome(email, (data as any)?.confirmation_token ?? null, { source, ref: ref_code, ip: trustedClientIp(req) }).catch(() => 'failed');
     return res.status(201).json({ ok: true, id: (data as any)?.id ?? null });
   } catch (e: any) {
     return publicError(res, 500, 'subscribe_failed', e, 'subscribe route');
