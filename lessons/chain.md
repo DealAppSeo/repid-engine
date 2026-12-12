@@ -13,3 +13,14 @@ Reputation Registry, where a faucet claim is `claim()` to the faucet. They were 
 by an invented timing reason. They came from an unlogged E2E test run. **Apply:** decode from, to
 and selector; read the record behind it; say what you cannot attribute; log every chain run in
 the operator's chain-activity log (`ops/loop/chain-activity.jsonl`).
+
+## Confirm the owner holds a wallet before asking them to fund it
+2026-12-12: the daily attestation mint failed on "insufficient funds for gas". Claude read the
+sender in the engine logs (`0xd407…f1bf`) as the owner's fee wallet and told him to refill it.
+It is the public x402.org facilitator's signer: `GET x402.org/facilitator/supported` lists it
+under `signers`, and `src/config/network.ts` sends every Base Sepolia settlement there. The
+owner never held that key. Second time a wallet was assigned to the owner from chain facts (see
+"Choose the signer" above). **Apply:** a settlement tx's `from` is the facilitator, not us. Before
+any "fund / refill / top up" ask, match the address against the owner's own key list and the
+payment service's published signers; if it isn't the owner's, say whose it is and what the
+owner can actually do. "I couldn't confirm who owns it" beats a confident wrong refill.
