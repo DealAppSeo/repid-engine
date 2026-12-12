@@ -237,12 +237,20 @@ export async function sendWelcome(
     if (ownerAlertTimes.length >= OWNER_ALERTS_PER_HOUR) {
       alertsHeldBack += 1;
     } else {
+      // The slot counts the attempt, not the success: a failing mail provider must not be retried
+      // without limit. The held-back count is cleared only once an alert carrying it went out.
       ownerAlertTimes.push(now);
       const flat = (v: unknown) => String(v ?? '').replace(LINE_BREAKS, ' ').slice(0, 200);
       const lines = ['New email signup', `Email: ${flat(email)}`, `Source: ${flat(opts.source) || 'other'}`, `Ref: ${flat(opts.ref) || '(none)'}`, `Welcome: ${state}`];
       if (alertsHeldBack > 0) lines.push(`Also: ${alertsHeldBack} more signup alert(s) were held back by the hourly limit. They are saved in email_subscribers.`);
-      alertsHeldBack = 0;
-      await send(owner, `New signup: ${flat(opts.source) || 'other'}`, lines.join('\n'));
+      let alerted = false;
+      try {
+        alerted = await send(owner, `New signup: ${flat(opts.source) || 'other'}`, lines.join('\n'));
+      } catch {
+        alerted = false;
+      }
+      // A failed alert is itself an unmentioned signup, so it joins the count for the next one.
+      alertsHeldBack = alerted ? 0 : alertsHeldBack + 1;
     }
   }
   return state;
