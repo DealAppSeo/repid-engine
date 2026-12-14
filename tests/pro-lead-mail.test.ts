@@ -1,4 +1,4 @@
-import { ACK_TEXT, COMMONS_URL, GROUP_URL, followupText, _resetProLeadMail, alertText, handleProLead, publicAnswer, sendWelcome, welcomeText } from '../src/services/pro-lead-mail';
+import { ACK_TEXT, COMMONS_URL, GROUP_URL, followupText, _resetProLeadMail, alertText, handleProLead, normalizeSubscriberEmail, publicAnswer, sendWelcome, welcomeText } from '../src/services/pro-lead-mail';
 
 const lead = { name: 'Dana', email: 'Dana@Corp.com', note: 'Board packs', ref: 'aideaguy' };
 const ON = { LEAD_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
@@ -139,5 +139,57 @@ describe('subscribe welcome mail', () => {
   });
   it('the professional confirmation also invites people to contribute', () => {
     expect(ACK_TEXT).toContain(COMMONS_URL);
+  });
+
+  const LIVE = { SUBSCRIBE_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
+  it('one caller gets three welcomes an hour; the fourth sends nothing, and an hour later it may send again', async () => {
+    const r = recorder();
+    const t0 = 1_000_000;
+    const out = [];
+    for (let i = 0; i < 4; i++) out.push(await sendWelcome(`p${i}@b.co`, UNSUB_ID, { send: r.send, env: LIVE, ip: '9.9.9.9', now: t0 + i }));
+    expect(out).toEqual(['sent', 'sent', 'sent', 'not_sent']);
+    expect(r.sent.filter((m) => m.to === 'p3@b.co')).toEqual([]);
+    expect(r.sent.filter((m) => m.to === 'owner@example.com')).toHaveLength(3);
+    expect(await sendWelcome('p4@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '9.9.9.9', now: t0 + 60 * 60 * 1000 + 5 })).toBe('sent');
+    // A different caller is not held back by the first one.
+    expect(await sendWelcome('q@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '8.8.8.8', now: t0 + 10 })).toBe('sent');
+  });
+  it('the owner gets at most ten signup alerts an hour, and the next one says how many were held back', async () => {
+    const r = recorder();
+    const t0 = 5_000_000;
+    for (let i = 0; i < 14; i++) await sendWelcome(`s${i}@b.co`, UNSUB_ID, { send: r.send, env: LIVE, ip: `10.0.0.${i}`, now: t0 + i });
+    const alerts = () => r.sent.filter((m) => m.to === 'owner@example.com');
+    expect(alerts()).toHaveLength(10);
+    expect(r.sent.filter((m) => m.to !== 'owner@example.com')).toHaveLength(14); // every welcome still went
+    await sendWelcome('late@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '10.0.1.1', now: t0 + 60 * 60 * 1000 + 100 });
+    expect(alerts()).toHaveLength(11);
+    expect(alerts()[10].text).toContain('Also: 4 more signup alert(s) were held back');
+    await sendWelcome('later@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '10.0.1.2', now: t0 + 60 * 60 * 1000 + 200 });
+    expect(alerts()[11].text).not.toContain('held back');
+  });
+  it('a failed or throwing owner alert keeps the held-back count for the next alert', async () => {
+    const t0 = 9_000_000;
+    let mode: 'ok' | 'fail' | 'throw' = 'ok';
+    const got: { to: string; text: string }[] = [];
+    const send = async (to: string, _s: string, text: string) => {
+      if (to === 'owner@example.com' && mode === 'throw') throw new Error('provider down');
+      got.push({ to, text });
+      return !(to === 'owner@example.com' && mode === 'fail');
+    };
+    for (let i = 0; i < 11; i++) await sendWelcome(`h${i}@b.co`, UNSUB_ID, { send, env: LIVE, ip: `10.1.0.${i}`, now: t0 + i }); // 1 held back
+    mode = 'fail';
+    await sendWelcome('f1@b.co', UNSUB_ID, { send, env: LIVE, ip: '10.1.1.1', now: t0 + 60 * 60 * 1000 + 1 });
+    mode = 'throw';
+    expect(await sendWelcome('f2@b.co', UNSUB_ID, { send, env: LIVE, ip: '10.1.1.2', now: t0 + 60 * 60 * 1000 + 2 })).toBe('sent');
+    mode = 'ok';
+    await sendWelcome('ok@b.co', UNSUB_ID, { send, env: LIVE, ip: '10.1.1.3', now: t0 + 60 * 60 * 1000 + 3 });
+    const last = got.filter((m) => m.to === 'owner@example.com').pop();
+    expect(last?.text).toContain('Also: 3 more signup alert(s) were held back');
+  });
+  it('Gmail dot and +tag variants are one inbox; other providers are only lowercased', () => {
+    expect(normalizeSubscriberEmail('A.B+news@Gmail.com')).toBe('ab@gmail.com');
+    expect(normalizeSubscriberEmail('ab@googlemail.com')).toBe('ab@gmail.com');
+    expect(normalizeSubscriberEmail(' a.b+x@Example.COM ')).toBe('a.b+x@example.com');
+    expect(normalizeSubscriberEmail('+x@gmail.com')).toBe('+x@gmail.com');
   });
 });
