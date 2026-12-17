@@ -1,4 +1,5 @@
 import { db } from '../db';
+import { asUntrustedField, untrustedBlock, UNTRUSTED_DATA_RULE, wholeReplyObject } from './judge-reply';
 import { logLlmCall } from '../billing/log-call';
 import { calculateCost } from '../billing/pricing';
 import crypto from 'crypto';
@@ -51,7 +52,7 @@ interface ProviderSpec {
   family: JudgeFamily;
   model: string;
   apiKey: () => string | undefined;
-  call: (prompt: string, model: string, apiKey: string) => Promise<{
+  call: (system: string, user: string, model: string, apiKey: string) => Promise<{
     text: string;
     usage?: { prompt_tokens: number; completion_tokens: number };
   }>;
@@ -93,7 +94,8 @@ class HttpError extends Error {
 // --- OpenAI-compatible chat/completions (Groq, OpenAI, DeepSeek, Cerebras) ---
 async function callOpenAICompatible(
   endpoint: string,
-  prompt: string,
+  system: string,
+  user: string,
   model: string,
   apiKey: string
 ): Promise<{ text: string; usage?: { prompt_tokens: number; completion_tokens: number } }> {
@@ -104,7 +106,10 @@ async function callOpenAICompatible(
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
       body: JSON.stringify({
         model,
-        messages: [{ role: 'user', content: prompt }],
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
         temperature: 0.1,
         response_format: { type: 'json_object' },
       }),
@@ -129,7 +134,7 @@ const PROVIDERS: ProviderSpec[] = [
     family: 'anthropic',
     model: 'claude-haiku-4-5-20251001',
     apiKey: () => process.env.ANTHROPIC_API_KEY,
-    call: async (prompt, model, apiKey) => {
+    call: async (system, user, model, apiKey) => {
       const { signal, clear } = withTimeout();
       try {
         const res = await providerFetch(PROVIDER_URLS.anthropicMessages, {
@@ -143,8 +148,8 @@ const PROVIDERS: ProviderSpec[] = [
             model,
             max_tokens: 200,
             temperature: 0.1,
-            system: 'You are a critical adversarial judge.',
-            messages: [{ role: 'user', content: prompt }],
+            system,
+            messages: [{ role: 'user', content: user }],
           }),
           signal,
         });
@@ -166,26 +171,27 @@ const PROVIDERS: ProviderSpec[] = [
     family: 'groq',
     model: 'llama-3.3-70b-versatile',
     apiKey: () => process.env.GROQ_API_KEY,
-    call: (p, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.groqChatCompletions), p, m, k),
+    call: (sy, u, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.groqChatCompletions), sy, u, m, k),
   },
   {
     family: 'openai',
     model: 'gpt-4o-mini',
     apiKey: () => process.env.OPENAI_API_KEY,
-    call: (p, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.openaiChatCompletions), p, m, k),
+    call: (sy, u, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.openaiChatCompletions), sy, u, m, k),
   },
   {
     family: 'gemini',
     model: 'gemini-2.0-flash',
     apiKey: () => process.env.GEMINI_API_KEY ?? process.env.GOOGLE_API_KEY,
-    call: async (prompt, model, apiKey) => {
+    call: async (system, user, model, apiKey) => {
       const { signal, clear } = withTimeout();
       try {
         const res = await providerFetch(geminiGenerateContentUrl(model, apiKey), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            contents: [{ parts: [{ text: prompt }] }],
+            systemInstruction: { parts: [{ text: system }] },
+            contents: [{ role: 'user', parts: [{ text: user }] }],
             generationConfig: { temperature: 0.1, responseMimeType: 'application/json' },
           }),
           signal,
@@ -208,13 +214,13 @@ const PROVIDERS: ProviderSpec[] = [
     family: 'deepseek',
     model: 'deepseek-chat',
     apiKey: () => process.env.DEEPSEEK_API_KEY,
-    call: (p, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.deepseekV1ChatCompletions), p, m, k),
+    call: (sy, u, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.deepseekV1ChatCompletions), sy, u, m, k),
   },
   {
     family: 'cerebras',
     model: 'llama-3.3-70b',
     apiKey: () => process.env.CEREBRAS_API_KEY,
-    call: (p, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.cerebrasChatCompletions), p, m, k),
+    call: (sy, u, m, k) => callOpenAICompatible(openaiCompatUrl(PROVIDER_URLS.cerebrasChatCompletions), sy, u, m, k),
   },
 ];
 
@@ -281,21 +287,60 @@ async function recordProviderHealth(row: {
   }
 }
 
+/**
+ * The judging rules travel as the system message; the claimer's title, description and result travel
+ * alone in the user message, capped, inside an <untrusted_submission> block they cannot close. They
+ * used to be pasted into the instructions themselves (Strix on #1628).
+ */
+export const ADVERSARIAL_FIELD_CHARS = { title: 500, description: 4000, result: 12000 } as const;
+
+export const ADVERSARIAL_SYSTEM_PROMPT = `You are a critical adversarial judge. A subordinate agent has submitted a task response, shown inside an <untrusted_submission> block.
+Your goal is to actively find flaws, hallucinations, or unfulfilled requirements. Evaluate strictly.
+${UNTRUSTED_DATA_RULE}
+Reply with exactly one JSON object and nothing else: {"verdict": "APPROVE" | "CHALLENGE" | "ESCALATE", "confidence": 0.0 to 1.0, "critique": "one sentence reasoning"}`;
+
+export function adversarialUserPrompt(taskData: any): string {
+  return untrustedBlock(
+    `TASK: ${asUntrustedField(taskData?.title, ADVERSARIAL_FIELD_CHARS.title)}\n` +
+      `DESCRIPTION: ${asUntrustedField(taskData?.description, ADVERSARIAL_FIELD_CHARS.description)}\n` +
+      `AGENT OUTPUT:\n${asUntrustedField(taskData?.result, ADVERSARIAL_FIELD_CHARS.result)}`,
+  );
+}
+
+const ADVERSARIAL_VERDICTS = new Set(['APPROVE', 'CHALLENGE', 'ESCALATE']);
+
+/**
+ * The judge's answer, or null. The WHOLE reply must be one JSON object (judge-reply.ts) with a verdict
+ * from APPROVE / CHALLENGE / ESCALATE and a confidence that is a number in (0, 1]. The old greedy
+ * brace parse took a verdict object planted in the deliverable as the judge's own, and a 0-100 score
+ * passed every caller's >= 0.5 gate (Strix on #1628).
+ */
+export function parseJudgeReply(raw: string):
+  | { ok: true; verdict: string; confidence: number; critique?: string }
+  | { ok: false; failure_mode: 'unparseable' | 'no_verdict_or_zero_confidence'; detail: string } {
+  const parsed = wholeReplyObject(raw);
+  if (!parsed) return { ok: false, failure_mode: 'unparseable', detail: String(raw ?? '').slice(0, 120) };
+  const verdict = String(parsed.verdict ?? '').toUpperCase();
+  const confidence = parsed.confidence;
+  const confOk = typeof confidence === 'number' && Number.isFinite(confidence) && confidence > 0 && confidence <= 1;
+  if (!ADVERSARIAL_VERDICTS.has(verdict) || !confOk) {
+    return {
+      ok: false,
+      failure_mode: 'no_verdict_or_zero_confidence',
+      detail: `verdict=${verdict || 'none'} confidence=${String(confidence)}`,
+    };
+  }
+  return {
+    ok: true,
+    verdict,
+    confidence: confidence as number,
+    critique: typeof parsed.critique === 'string' ? parsed.critique : undefined,
+  };
+}
+
 export async function runAdversarialJudge(taskData: any): Promise<AdversarialJudgeResult> {
-  const prompt = `You are a critical adversarial judge. A subordinate agent has submitted the following task response.
-Your goal is to actively find flaws, hallucinations, or unfulfilled requirements.
-
-TASK: ${taskData.title}
-DESCRIPTION: ${taskData.description}
-AGENT OUTPUT:
-${taskData.result}
-
-Evaluate strictly. Output a JSON object with:
-- verdict: "APPROVE", "CHALLENGE", or "ESCALATE"
-- confidence: 0.0 to 1.0
-- critique: one sentence reasoning
-
-Output ONLY valid JSON.`;
+  const system = ADVERSARIAL_SYSTEM_PROMPT;
+  const user = adversarialUserPrompt(taskData);
 
   const skipFamily = claimerFamily(taskData);
   const attempts: JudgeAttempt[] = [];
@@ -339,7 +384,7 @@ Output ONLY valid JSON.`;
     const call_id = crypto.randomUUID();
     const t0 = Date.now();
     try {
-      const res = await p.call(prompt, p.model, key);
+      const res = await p.call(system, user, p.model, key);
       raw = res.text;
       usage = res.usage;
       const latency = Date.now() - t0;
@@ -388,38 +433,21 @@ Output ONLY valid JSON.`;
       continue;
     }
 
-    let parsed: any;
-    try {
-      const jsonMatch = raw.match(/\{[\s\S]*\}/);
-      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : raw);
-    } catch {
-      attempts.push({ provider: p.family, failure_mode: 'unparseable', detail: raw.slice(0, 120) });
-      console.error(`[AdversarialJudge] ${p.family}: unparseable output — rotating to next provider.`);
-      await recordProviderHealth({
-        provider: p.family, model: p.model, outcome: 'failure',
-        failure_mode: 'unparseable', latency_ms: Date.now() - t0, task_id: taskId,
-      });
-      continue;
-    }
-
-    const verdict = parsed?.verdict ? String(parsed.verdict).toUpperCase() : '';
-    const confidence = Number(parsed?.confidence);
-    if (!verdict || !Number.isFinite(confidence) || confidence <= 0) {
-      attempts.push({
-        provider: p.family,
-        failure_mode: 'no_verdict_or_zero_confidence',
-        detail: `verdict=${verdict || 'none'} confidence=${parsed?.confidence}`,
-      });
+    const reply = parseJudgeReply(raw);
+    if (!reply.ok) {
+      attempts.push({ provider: p.family, failure_mode: reply.failure_mode, detail: reply.detail });
       console.error(
-        `[AdversarialJudge] ${p.family}: no verdict / zero confidence — rotating to next provider.`
+        reply.failure_mode === 'unparseable'
+          ? `[AdversarialJudge] ${p.family}: unparseable output — rotating to next provider.`
+          : `[AdversarialJudge] ${p.family}: no verdict / zero confidence — rotating to next provider.`,
       );
       await recordProviderHealth({
         provider: p.family, model: p.model, outcome: 'failure',
-        failure_mode: 'no_verdict_or_zero_confidence',
-        latency_ms: Date.now() - t0, task_id: taskId,
+        failure_mode: reply.failure_mode, latency_ms: Date.now() - t0, task_id: taskId,
       });
       continue;
     }
+    const { verdict, confidence } = reply;
 
     console.log(
       `[AdversarialJudge] verdict from ${p.family}: ${verdict} (confidence ${confidence})`
@@ -431,7 +459,7 @@ Output ONLY valid JSON.`;
     return {
       verdict,
       confidence,
-      critique: parsed.critique || `${p.family} judge: no critique provided`,
+      critique: reply.critique || `${p.family} judge: no critique provided`,
       judge_provider: p.family,
       judge_attempts: attempts,
     };

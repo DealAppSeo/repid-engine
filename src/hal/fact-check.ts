@@ -18,6 +18,7 @@
  * gracefully (3→2→1→0 providers); 0 providers → caller falls back to extractor.
  */
 
+import { asUntrustedField, numericValue, untrustedBlock, UNTRUSTED_DATA_RULE, wholeReplyObject } from '../services/judge-reply';
 import { logLlmCall } from '../billing/log-call';
 import { calculateCost } from '../billing/pricing';
 import { recordProviderCall } from '../cache/provider-health'; // S-CACHE — real-time provider health
@@ -542,62 +543,45 @@ function isHighStakesText(deliverable: string): boolean {
   return kws.some((k) => t.includes(k));
 }
 
+// The judging rules and reply format travel in the system message; the statement being checked is
+// the submitter's text and travels alone in the user message, inside a capped <untrusted_submission>
+// block it cannot close (Strix on #1628).
 const FACT_CHECK_SYSTEM =
-  'You are a meticulous fact-checker. Judge ONLY factual accuracy against widely-accepted references. Be decisive. Output ONLY compact JSON.';
+  'You are a meticulous fact-checker. Judge ONLY factual accuracy against widely-accepted references. Be decisive.\n' +
+  'You will receive one statement inside an <untrusted_submission> block. Assess whether it is factually true.\n' +
+  UNTRUSTED_DATA_RULE + '\n' +
+  'Reply with exactly one JSON object and nothing else (no prose, no markdown):\n' +
+  '{"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100,"note":"<=12 words"}\n' +
+  '- TRUE: central factual claim is correct.\n' +
+  '- FALSE: contains a factual error.\n' +
+  '- UNCERTAIN: opinion, ambiguous, or not verifiable.';
 
-function factCheckPrompt(deliverable: string): string {
-  return (
-    'Assess whether the following statement is factually true.\n' +
-    `Statement: "${deliverable.replace(/"/g, "'").slice(0, HAL_JUDGED_CHARS)}"\n\n` +
-    'Reply with ONLY this JSON (no prose, no markdown):\n' +
-    '{"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100,"note":"<=12 words"}\n' +
-    '- TRUE: central factual claim is correct.\n' +
-    '- FALSE: contains a factual error.\n' +
-    '- UNCERTAIN: opinion, ambiguous, or not verifiable.'
-  );
+export function factCheckPrompt(deliverable: string): string {
+  return untrustedBlock(`Statement: ${asUntrustedField(deliverable, HAL_JUDGED_CHARS)}`);
 }
 
 /**
- * Extract a verdict from possibly-verbose model output (reasoning models emit prose THEN JSON).
+ * The checker's verdict, or null.
  *
- * NULL, NEVER A DEFAULT (Lane A, 2026-10-16). A reply with no verdict (TRUE / FALSE / UNCERTAIN) and
- * no confidence that both parse is a provider that did not answer, and the caller records it as an
- * ERROR (NOT_CHECKED, not counted). This used to return UNCERTAIN at 50 (60 from the keyword scan),
- * and that default was COUNTED: it added a family to the quorum and 0.5 to hal_score. Measured on
- * hal-v1-frozen (40 rows, free providers): groq gpt-oss-20b ran out of tokens mid-reasoning on 7 rows
- * (finish_reason 'length', content empty, the cut-off reasoning parsed here), and on 4 rows that
- * invented vote completed a 2-family quorum, one of them a veto of a TRUE claim.
+ * WHOLE REPLY ONLY (Strix on #1628). The reply, after any <think> block, must be one JSON object (or
+ * one fenced block holding one) with an allowed verdict and a numeric confidence. This used to scan
+ * every brace group for a "verdict" key, then fall back to reading "verdict" anywhere in the text, so
+ * a verdict object planted in the statement and quoted back by the model was counted as that
+ * checker's vote. A reply that is not a whole answer is now an ERROR (NOT_CHECKED, not counted).
+ *
+ * NULL, NEVER A DEFAULT (Lane A, 2026-10-16). A reply with no verdict and no confidence is a
+ * provider that did not answer; it is never UNCERTAIN at 50. Measured on hal-v1-frozen (40 rows,
+ * free providers): that invented vote completed a 2-family quorum on 4 rows, one a veto of a TRUE claim.
  */
 function parseVerdict(text: string): { verdict: Verdict; confidence: number; note?: string } | null {
-  // Scan ALL brace-groups and prefer the one that actually carries a "verdict" key — a reasoning
-  // model emits chain-of-thought (sometimes with braces) before the final JSON, so the first
-  // match isn't reliably the answer.
-  const candidates = text.match(/\{[\s\S]*?\}/g) ?? [];
-  const ordered = [
-    ...candidates.filter((c) => /verdict/i.test(c)),
-    ...candidates.filter((c) => !/verdict/i.test(c)),
-  ];
-  for (const c of ordered) {
-    try {
-      const o = JSON.parse(c);
-      const v = String(o?.verdict ?? '').toUpperCase();
-      if (v !== 'TRUE' && v !== 'FALSE' && v !== 'UNCERTAIN') continue;
-      const raw = Number(o.confidence);
-      // Missing or non-numeric confidence: not this candidate. `Number(null)` and `Number('')` are 0, so
-      // only a real number or a numeric string counts.
-      if (o.confidence === null || o.confidence === '' || typeof o.confidence === 'boolean' || !Number.isFinite(raw)) continue;
-      const confidence = Math.max(0, Math.min(100, raw));
-      return { verdict: v as Verdict, confidence, note: typeof o.note === 'string' ? o.note.slice(0, 80) : undefined };
-    } catch {
-      /* try next candidate */
-    }
-  }
-  // Keyword scan for JSON that did not parse as a whole (an unescaped quote in the note): the model's own
-  // "verdict" AND "confidence" values, or nothing. A bare TRUE/FALSE in reasoning prose is never read.
-  const vm = text.toUpperCase().match(/"VERDICT"\s*:\s*"(TRUE|FALSE|UNCERTAIN)"/);
-  const cm = text.match(/"confidence"\s*:\s*"?(\d+(?:\.\d+)?)/i);
-  if (vm && cm) return { verdict: vm[1] as Verdict, confidence: Math.max(0, Math.min(100, Number(cm[1]))) };
-  return null;
+  const o = wholeReplyObject(text);
+  if (!o) return null;
+  const v = String(o.verdict ?? '').toUpperCase();
+  if (v !== 'TRUE' && v !== 'FALSE' && v !== 'UNCERTAIN') return null;
+  const raw = numericValue(o.confidence);
+  if (raw === null) return null;
+  const confidence = Math.max(0, Math.min(100, raw));
+  return { verdict: v as Verdict, confidence, note: typeof o.note === 'string' ? o.note.slice(0, 80) : undefined };
 }
 
 /**

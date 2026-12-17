@@ -25,6 +25,7 @@
  */
 
 import type { EvidenceSnippet } from './retrieval';
+import { asUntrustedField, numericValue, untrustedBlock, UNTRUSTED_DATA_RULE, wholeReplyObject } from '../services/judge-reply';
 import { grokApiKey } from '../providers/xai-key';
 import { PROVIDER_URLS } from '../egress/provider-hosts';
 
@@ -189,24 +190,25 @@ function resolveGrader(): GraderCfg | null {
   return null;
 }
 
+// The grading rules and reply format travel in the system message. The claim and every retrieved
+// snippet travel in the user message inside one capped <untrusted_submission> block: the claim is the
+// submitter's text, and a retrieved page can be one they wrote (Strix on #1628).
 const CRAG_SYSTEM =
   'You are a meticulous evidence grader. You are given a claim and numbered web sources. For EACH ' +
   'source decide, using ONLY that source, whether it SUPPORTS, CONTRADICTS, or does NOT ADDRESS the ' +
-  "claim's core proposition. Then give an overall verdict grounded in the evidence. Output ONLY compact JSON.";
+  "claim's core proposition. Then give an overall verdict grounded in the evidence.\n" +
+  UNTRUSTED_DATA_RULE + '\n' +
+  'Reply with exactly one JSON object and nothing else (no prose, no markdown):\n' +
+  '{"sources":[{"i":1,"stance":"supports|contradicts|neutral"}],' +
+  '"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100}\n' +
+  '- stance is that ONE source vs the claim; verdict is the claim overall given ALL sources.\n' +
+  '- TRUE: evidence confirms the claim. FALSE: evidence contradicts it. UNCERTAIN: not resolvable.';
 
-function cragPrompt(claim: string, sources: EvidenceSnippet[]): string {
+export function cragPrompt(claim: string, sources: EvidenceSnippet[]): string {
   const numbered = sources
-    .map((s, i) => `[${i + 1}] (${s.provenance.domain}) ${s.content.replace(/\s+/g, ' ').slice(0, 900)}`)
+    .map((s, i) => `[${i + 1}] (${asUntrustedField(s.provenance.domain, 120)}) ${asUntrustedField(s.content.replace(/\s+/g, ' '), 900)}`)
     .join('\n');
-  return (
-    `Claim: "${String(claim).replace(/"/g, "'").slice(0, 800)}"\n\n` +
-    `Sources:\n${numbered}\n\n` +
-    'Reply with ONLY this JSON (no prose, no markdown):\n' +
-    '{"sources":[{"i":1,"stance":"supports|contradicts|neutral"}],' +
-    '"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100}\n' +
-    '- stance is that ONE source vs the claim; verdict is the claim overall given ALL sources.\n' +
-    '- TRUE: evidence confirms the claim. FALSE: evidence contradicts it. UNCERTAIN: not resolvable.'
-  );
+  return untrustedBlock(`Claim: ${asUntrustedField(claim, 800)}\n\nSources:\n${numbered}`);
 }
 
 interface GraderOutput {
@@ -253,36 +255,32 @@ async function callGrader(
   }
 }
 
-/** Extract the grader JSON from possibly-verbose output; null when unparseable. */
+/**
+ * The grader's answer, or null. The WHOLE reply must be one JSON object (judge-reply.ts) carrying an
+ * allowed verdict and a numeric confidence. The old parse took the widest brace span in the prose and
+ * defaulted a missing verdict to UNCERTAIN and a missing confidence to 50, so a quoted
+ * `{"sources":[...supports...]}` from a submission could grade a claim Correct (Strix on #1628).
+ * Null sends gradeEvidence to its heuristic fallback, as any grader failure does.
+ */
 export function parseGrader(text: string, nSources: number): GraderOutput | null {
-  const candidates = text.match(/\{[\s\S]*\}/g) ?? [];
-  // Prefer the widest object that carries a verdict key (reasoning models emit prose then JSON).
-  const ordered = [...candidates].sort((a, b) => b.length - a.length);
-  for (const c of ordered) {
-    try {
-      const o = JSON.parse(c);
-      if (o.verdict === undefined && o.sources === undefined) continue;
-      const v = String(o.verdict ?? '').toUpperCase();
-      const verdict = v === 'TRUE' || v === 'FALSE' || v === 'UNCERTAIN' ? (v as GraderOutput['verdict']) : 'UNCERTAIN';
-      let confidence = Number(o.confidence);
-      if (!Number.isFinite(confidence)) confidence = 50;
-      confidence = Math.max(0, Math.min(100, confidence));
-      const stances: SourceStance[] = new Array(nSources).fill('neutral');
-      if (Array.isArray(o.sources)) {
-        for (const row of o.sources) {
-          const idx = Number(row?.i);
-          const st = String(row?.stance ?? '').toLowerCase();
-          if (Number.isInteger(idx) && idx >= 1 && idx <= nSources) {
-            stances[idx - 1] = st === 'supports' || st === 'contradicts' ? (st as SourceStance) : 'neutral';
-          }
-        }
+  const o = wholeReplyObject(text);
+  if (!o) return null;
+  const v = String(o.verdict ?? '').toUpperCase();
+  if (v !== 'TRUE' && v !== 'FALSE' && v !== 'UNCERTAIN') return null;
+  const raw = numericValue(o.confidence);
+  if (raw === null) return null;
+  const confidence = Math.max(0, Math.min(100, raw));
+  const stances: SourceStance[] = new Array(nSources).fill('neutral');
+  if (Array.isArray(o.sources)) {
+    for (const row of o.sources as any[]) {
+      const idx = Number(row?.i);
+      const st = String(row?.stance ?? '').toLowerCase();
+      if (Number.isInteger(idx) && idx >= 1 && idx <= nSources) {
+        stances[idx - 1] = st === 'supports' || st === 'contradicts' ? (st as SourceStance) : 'neutral';
       }
-      return { stances, verdict, confidence };
-    } catch {
-      /* try next candidate */
     }
   }
-  return null;
+  return { stances, verdict: v as GraderOutput['verdict'], confidence };
 }
 
 function clampInt(v: number | string | undefined, def: number, min: number, max: number): number {
