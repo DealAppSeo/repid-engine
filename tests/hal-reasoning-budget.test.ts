@@ -137,7 +137,10 @@ describe('a reply cut off at the cap is never a vote, even when its text holds a
   });
 
   it('the same reply that finished (finish_reason stop) is counted, so only truncation changes', async () => {
-    (global as any).fetch = jest.fn(async (url: string) => (String(url).includes('groq') ? reply(FALSE_AT_STOP, 'stop') : reply({ content: DRAFT }, 'stop')));
+    // The draft's own JSON as a whole reply: prose around it is no vote at all (Strix on #1628), so the
+    // finished twin of a cut-off draft is its JSON alone.
+    const finished = DRAFT.slice(DRAFT.indexOf('{'), DRAFT.indexOf('}') + 1);
+    (global as any).fetch = jest.fn(async (url: string) => (String(url).includes('groq') ? reply(FALSE_AT_STOP, 'stop') : reply({ content: finished }, 'stop')));
     const r = await factCheck('Some claim.', [GROQ_OSS, ZAI_GLM]);
     expect(vote(r, 'zai')).toMatchObject({ verdict: 'FALSE', confidence: 80 });
     expect(r.decision).toBe('vetoed');

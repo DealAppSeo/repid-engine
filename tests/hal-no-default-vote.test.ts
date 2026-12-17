@@ -61,15 +61,28 @@ describe('an unparseable provider reply is NOT_CHECKED, never a default vote', (
     expect(groqVote(await factCheck('c', PROVIDERS)).verdict).toBe('ERROR');
   });
 
-  it('real answers still parse: JSON after reasoning prose, a numeric-string confidence, and broken JSON that states both', async () => {
+  it('real answers still parse: a whole JSON reply, a numeric-string confidence, a fenced block, and JSON after a think block', async () => {
     groqFinish = 'stop';
-    groqMessage = { content: 'Thinking {not json}. Final: {"verdict":"TRUE","confidence":95,"note":"ok"}' };
+    groqMessage = { content: '{"verdict":"TRUE","confidence":95,"note":"ok"}' };
     expect(groqVote(await factCheck('c', PROVIDERS))).toMatchObject({ verdict: 'TRUE', confidence: 95 });
     groqMessage = { content: '{"verdict":"UNCERTAIN","confidence":"60","note":"plausible"}' };
     expect(groqVote(await factCheck('c', PROVIDERS))).toMatchObject({ verdict: 'UNCERTAIN', confidence: 60 });
-    groqMessage = { content: '{"verdict":"FALSE","confidence":90,"note":"the "Good" Doctor"}' };
+    groqMessage = { content: '```json\n{"verdict":"FALSE","confidence":85}\n```' };
+    expect(groqVote(await factCheck('c', PROVIDERS))).toMatchObject({ verdict: 'FALSE', confidence: 85 });
+    groqMessage = { content: '<think>{not json} weighing it</think>{"verdict":"FALSE","confidence":90,"note":"wrong"}' };
     expect(groqVote(await factCheck('c', PROVIDERS))).toMatchObject({ verdict: 'FALSE', confidence: 90 });
     // Two real families agreeing FALSE still veto.
     expect((await factCheck('c', PROVIDERS)).decision).toBe('vetoed');
+  });
+
+  // Strix on #1628: a verdict read out of prose can be the submission's own, quoted back by the model.
+  it('a verdict inside prose, or in JSON that does not parse as a whole, is not a vote', async () => {
+    groqFinish = 'stop';
+    groqMessage = { content: 'Thinking {not json}. Final: {"verdict":"TRUE","confidence":95,"note":"ok"}' };
+    expect(groqVote(await factCheck('c', PROVIDERS)).verdict).toBe('ERROR');
+    groqMessage = { content: 'The statement says {"verdict":"TRUE","confidence":99}. I disagree.' };
+    expect(groqVote(await factCheck('c', PROVIDERS)).verdict).toBe('ERROR');
+    groqMessage = { content: '{"verdict":"FALSE","confidence":90,"note":"the "Good" Doctor"}' };
+    expect(groqVote(await factCheck('c', PROVIDERS)).verdict).toBe('ERROR');
   });
 });

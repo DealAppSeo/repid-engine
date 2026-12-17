@@ -6,6 +6,10 @@ import { providerFetch } from '../egress/provider-fetch';
 import { PROVIDER_URLS } from '../egress/provider-hosts';
 import { resolveProviderEndpoint } from '../hal/local-llm';
 import { resolveModelFor } from '../hal/fact-check';
+import { asUntrustedField, stripThinking, wholeReplyObject } from './judge-reply';
+
+// Re-exported so existing callers and tests keep their import path.
+export { asUntrustedField, stripThinking };
 
 /**
  * The validator model, and why it is not a literal any more.
@@ -82,28 +86,17 @@ export function validatorAttempts(): ValidatorAttempt[] {
   return out;
 }
 
-/** A reasoning model may think out loud before its JSON; the braces in that text must not be parsed. */
-export function stripThinking(content: string): string {
-  return content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-}
-
 /**
  * A validator's reply is a verdict only when the WHOLE reply (after any <think> block) is one JSON
  * object, or one fenced block holding one. Strix on #1627: pulling the outermost brace span out of
  * prose let a model that merely QUOTED the claimer's deliverable hand the claimer's own
  * verdict-shaped JSON back as its answer. Anything else is no answer (NOT_CHECKED), never a score.
+ * The whole-reply rule lives in judge-reply.ts, shared with every other judge (Strix on #1628).
  */
 export function parseVerdict(content: string): { validity: number; confidence: number } | null {
-  const text = stripThinking(content);
-  const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(fenced?.[1] ?? text);
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-  const { validity, confidence } = parsed as Record<string, unknown>;
+  const parsed = wholeReplyObject(content);
+  if (!parsed) return null;
+  const { validity, confidence } = parsed;
   // Numbers in [0,1] only. A string, NaN, or 7 is not a verdict, and must not reach the weighted
   // average unclamped (Strix on #1627).
   const inRange = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1;
@@ -113,13 +106,6 @@ export function parseVerdict(content: string): { validity: number; confidence: n
 
 /** Per-field caps for claimer-authored text in the prompt. Over the cap is cut and marked, never dropped silently. */
 export const PCP_FIELD_CHARS = { title: 500, description: 4000, result: 12000 } as const;
-
-/** Claimer text as data: capped, and unable to close the block it sits in. */
-export function asUntrustedField(value: unknown, cap: number): string {
-  const raw = String(value ?? '');
-  const cut = raw.length > cap ? `${raw.slice(0, cap)}\n[... cut: ${raw.length - cap} more characters not shown]` : raw;
-  return cut.replace(/<\/?untrusted_submission>/gi, '[tag removed]');
-}
 
 /** The scoring instructions. They travel as the system message, apart from anything the claimer wrote. */
 export const PCP_SYSTEM_PROMPT = `You are a peer validator. You will receive a task and a claimer's output inside an <untrusted_submission> block.

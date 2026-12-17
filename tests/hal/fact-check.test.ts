@@ -64,11 +64,13 @@ describe('factCheck — aggregation + decision', () => {
 });
 
 describe('factCheck — JSON parse robustness', () => {
-  test('verbose preamble around JSON still parses', async () => {
+  // Strix on #1628: a verdict read out of prose can be the submission's own, quoted back. A reply is a
+  // vote only when the whole of it is one JSON object; prose around it is an ERROR, not counted.
+  test('verbose preamble around JSON is no vote; the other families still decide', async () => {
     byModel = { m1: 'Sure! Here is my assessment:\n{"verdict":"FALSE","confidence":95,"note":"wrong"} done', m2: { verdict: 'FALSE', confidence: 90 }, m3: { verdict: 'FALSE', confidence: 90 } };
     const r = await factCheck('x', P);
     expect(r.decision).toBe('vetoed');
-    expect(r.verdicts.find((v) => v.provider === 'p1')!.verdict).toBe('FALSE');
+    expect(r.verdicts.find((v) => v.provider === 'p1')!.verdict).toBe('ERROR');
   });
 });
 
