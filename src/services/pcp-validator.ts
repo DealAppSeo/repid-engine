@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { providerFetch } from '../egress/provider-fetch';
 import { PROVIDER_URLS } from '../egress/provider-hosts';
 import { resolveProviderEndpoint } from '../hal/local-llm';
+import { resolveModelFor } from '../hal/fact-check';
 
 /**
  * The validator model, and why it is not a literal any more.
@@ -29,6 +30,62 @@ import { resolveProviderEndpoint } from '../hal/local-llm';
  * days of silent economic damage is not.
  */
 const PCP_MODEL = process.env['PCP_VALIDATOR_MODEL'] ?? 'openai/gpt-oss-20b';
+
+/**
+ * The backup provider, and why a validator needs one.
+ *
+ * Every validator call went to one Groq model on one key. On 2026-12-14 Groq cut the free tier to
+ * 100 requests a day per model (Groq's mail to the owner, 2026-12-01), and HAL fact checks draw on
+ * the same model and key all day: ~350 calls in the 24h to 2026-12-16 12:15Z, against 3 for the
+ * 4 AM run (llm_call_log). So the allowance is usually spent before the run, and the run is luck:
+ * Dec 14 settled on its 7th try, Dec 15 got 0 of 3 answers on every try and failed, Dec 16 settled.
+ *
+ * So a validator whose Groq call fails asks Cerebras once, with the same prompt. Cerebras is the
+ * evidence pick, not a guess: 662 of 680 calls succeeded on this account in the 2 days to
+ * 2026-12-16 (llm_call_log). Its model id is NOT hardcoded (two shipped Cerebras ids have already
+ * died, see fact-check.ts): PCP_FALLBACK_CEREBRAS_MODEL if set, else the live catalog through the
+ * same resolver the HAL quorum uses. No callable id, or no key, means no backup — never a dial into
+ * a dead model. PCP_FALLBACK_ENABLED=false turns the backup off.
+ *
+ * Nothing about scoring changes: the backup's answer is parsed and weighed exactly like Groq's,
+ * and a backup that also fails is still NOT_CHECKED, never a zero.
+ */
+export const pcpFallbackEnabled = () => process.env.PCP_FALLBACK_ENABLED !== 'false';
+
+interface ValidatorAttempt { provider: string; endpoint: string; apiKey: string; model: string; jsonMode: boolean }
+
+export function validatorAttempts(): ValidatorAttempt[] {
+  const out: ValidatorAttempt[] = [];
+  const groqKey = process.env.GROQ_API_KEY;
+  if (groqKey) {
+    out.push({
+      provider: 'groq',
+      endpoint: resolveProviderEndpoint(
+        PROVIDER_URLS.groqChatCompletions,
+        process.env.LOCAL_LLM_BASE_URL || process.env.OPENAI_BASE_URL || '',
+        'openai-compat',
+      ),
+      apiKey: groqKey,
+      model: PCP_MODEL,
+      jsonMode: true,
+    });
+  }
+  const cerebrasKey = process.env.CEREBRAS_API_KEY?.trim();
+  if (pcpFallbackEnabled() && cerebrasKey) {
+    const choice = resolveModelFor('cerebras', 'PCP_FALLBACK_CEREBRAS_MODEL', undefined, new Set());
+    if (choice.model) {
+      out.push({ provider: 'cerebras', endpoint: PROVIDER_URLS.cerebrasChatCompletions, apiKey: cerebrasKey, model: choice.model, jsonMode: false });
+    } else {
+      console.warn(`[runPCP] backup provider cerebras not used: ${choice.reason}`);
+    }
+  }
+  return out;
+}
+
+/** A reasoning model may think out loud before its JSON; the braces in that text must not be parsed. */
+export function stripThinking(content: string): string {
+  return content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
 
 export async function runPCP(taskData: any) {
   // 1. Select Validators
@@ -100,97 +157,106 @@ DESCRIPTION: ${taskData.description}
 CLAIMER OUTPUT:
 ${taskData.result}`;
 
+  const attempts = validatorAttempts();
   const results = await Promise.all(selectedValidators.map(async (agent) => {
-    const call_id = crypto.randomUUID();
-    const t0 = Date.now();
-    try {
-      // route to free tier logic
-      const apiKey = process.env.GROQ_API_KEY;
-      if (!apiKey) throw new Error('No GROQ_API_KEY');
-      
-      const endpoint = resolveProviderEndpoint(
-        PROVIDER_URLS.groqChatCompletions,
-        process.env.LOCAL_LLM_BASE_URL || process.env.OPENAI_BASE_URL || '',
-        'openai-compat',
-      );
-      const res = await providerFetch(endpoint, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${apiKey}`
-        },
-        body: JSON.stringify({
-          model: PCP_MODEL,
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.1,
-          response_format: { type: 'json_object' }
-        })
-      });
-      
-      const latency = Date.now() - t0;
-      if (res.ok === false) {
-        const body = await res.text().catch(() => '');
-        throw new Error(`Groq HTTP ${res.status}: ${body}`);
-      }
-      
-      const json = await res.json();
-      const tokensIn = json.usage?.prompt_tokens || 0;
-      const tokensOut = json.usage?.completion_tokens || 0;
-      const cost_usd = calculateCost('groq', PCP_MODEL, tokensIn, tokensOut);
-      
-      logLlmCall({
-        call_id,
-        provider: 'groq',
-        tier: '0a',
-        model: PCP_MODEL,
-        prompt_tokens: tokensIn,
-        completion_tokens: tokensOut,
-        cost_usd,
-        latency_ms: latency,
-        status: 'success',
-        agent_id: agent.id,
-        task_hint: 'pcp_validation'
-      }).catch(err => console.error('[runPCP] logLlmCall error:', err));
-
-      const content = json.choices?.[0]?.message?.content || '{}';
-      let parsed;
+    let content: string | null = null;
+    let lastError = attempts.length === 0 ? 'No GROQ_API_KEY' : '';
+    // Groq first; the backup only when Groq did not answer. One try each, in order.
+    for (const attempt of attempts) {
+      const call_id = crypto.randomUUID();
+      const t0 = Date.now();
       try {
-        const jsonMatch = content.match(/\{[\s\S]*\}/);
-        parsed = JSON.parse(jsonMatch ? jsonMatch[0] : content);
-      } catch (e) {
-        // Unparseable output is a validator that did not answer, not one that
-        // answered "worthless". Marked NOT_CHECKED and dropped from the aggregate.
-        return { name: agent.agent_name, validity: 0, confidence: 0, responded: false };
+        const res = await providerFetch(attempt.endpoint, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Authorization': `Bearer ${attempt.apiKey}`
+          },
+          body: JSON.stringify({
+            model: attempt.model,
+            messages: [{ role: 'user', content: prompt }],
+            temperature: 0.1,
+            ...(attempt.jsonMode ? { response_format: { type: 'json_object' } } : {}),
+          })
+        });
+
+        const latency = Date.now() - t0;
+        if (res.ok === false) {
+          const body = await res.text().catch(() => '');
+          const label = attempt.provider === 'groq' ? 'Groq' : attempt.provider;
+          throw new Error(`${label} HTTP ${res.status}: ${body}`);
+        }
+
+        const json = await res.json();
+        const tokensIn = json.usage?.prompt_tokens || 0;
+        const tokensOut = json.usage?.completion_tokens || 0;
+        const cost_usd = calculateCost(attempt.provider, attempt.model, tokensIn, tokensOut);
+
+        logLlmCall({
+          call_id,
+          provider: attempt.provider,
+          tier: '0a',
+          model: attempt.model,
+          prompt_tokens: tokensIn,
+          completion_tokens: tokensOut,
+          cost_usd,
+          latency_ms: latency,
+          status: 'success',
+          agent_id: agent.id,
+          task_hint: 'pcp_validation'
+        }).catch(err => console.error('[runPCP] logLlmCall error:', err));
+
+        if (attempt.provider !== 'groq') {
+          console.warn(`[runPCP] Validator ${agent.agent_name} answered through backup provider ${attempt.provider} (${attempt.model})`);
+        }
+        content = json.choices?.[0]?.message?.content || '{}';
+        break;
+      } catch (e: any) {
+        lastError = e.message || String(e);
+        console.error(`[runPCP] Validator ${agent.agent_name} failed on ${attempt.provider}:`, e);
+        logLlmCall({
+          call_id,
+          provider: attempt.provider,
+          tier: '0a',
+          model: attempt.model,
+          prompt_tokens: 0,
+          completion_tokens: 0,
+          cost_usd: 0,
+          latency_ms: Date.now() - t0,
+          status: 'failed',
+          error_message: lastError,
+          agent_id: agent.id,
+          task_hint: 'pcp_validation'
+        }).catch(err => console.error('[runPCP] logLlmCall error:', err));
       }
-      return {
-        name: agent.agent_name,
-        validity: Number(parsed.validity) || 0,
-        confidence: Number(parsed.confidence) || 0,
-        responded: true
-      };
-    } catch (e: any) {
-      console.error(`[runPCP] Validator ${agent.agent_name} failed:`, e);
-      logLlmCall({
-        call_id,
-        provider: 'groq',
-        tier: '0a',
-        model: PCP_MODEL,
-        prompt_tokens: 0,
-        completion_tokens: 0,
-        cost_usd: 0,
-        latency_ms: Date.now() - t0,
-        status: 'failed',
-        error_message: e.message || String(e),
-        agent_id: agent.id,
-        task_hint: 'pcp_validation'
-      }).catch(err => console.error('[runPCP] logLlmCall error:', err));
+    }
+
+    if (content === null) {
       // An unreachable validator is NOT_CHECKED. Returning validity 0 here is what
       // charged providers for work nobody assessed: with all three validators erroring,
       // sumConfidence was 0, finalScore fell to 0, the handler read FAIL, and the
       // contract disputed as `provider_at_fault`. Measured: every daily living-proof
       // run from 2026-08-17 to 2026-08-28 died exactly this way.
+      if (attempts.length === 0) console.error(`[runPCP] Validator ${agent.agent_name} failed: ${lastError}`);
       return { name: agent.agent_name, validity: 0, confidence: 0, responded: false };
     }
+
+    let parsed;
+    try {
+      const text = stripThinking(content);
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      parsed = JSON.parse(jsonMatch ? jsonMatch[0] : text);
+    } catch (e) {
+      // Unparseable output is a validator that did not answer, not one that
+      // answered "worthless". Marked NOT_CHECKED and dropped from the aggregate.
+      return { name: agent.agent_name, validity: 0, confidence: 0, responded: false };
+    }
+    return {
+      name: agent.agent_name,
+      validity: Number(parsed.validity) || 0,
+      confidence: Number(parsed.confidence) || 0,
+      responded: true
+    };
   }));
 
   // 3. Aggregate — OVER RESPONDERS ONLY.
