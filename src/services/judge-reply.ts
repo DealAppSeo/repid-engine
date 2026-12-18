@@ -42,11 +42,30 @@ export function numericValue(v: unknown): number | null {
 /** The tag that fences text written by the party being judged. */
 export const UNTRUSTED_TAG = 'untrusted_submission';
 
-/** Text written by the party being judged, as data: capped, marked where cut, and unable to close its block. */
+/**
+ * Code points that render as nothing: \p{Cf} (zero-width space and joiners, word joiner, BOM, soft
+ * hyphen, bidi marks), plus the invisibles outside Cf that small-gain-cap.ts lists: the combining
+ * grapheme joiner, variation selectors, Hangul fillers and Mongolian free variation selectors.
+ */
+const INVISIBLE = /[\p{Cf}\u034F\uFE00-\uFE0F\u{E0100}-\u{E01EF}\u115F\u1160\u3164\uFFA0\u180B-\u180F]/gu;
+/** C0 controls and DEL, except tab and line feed, which judged text may carry. Carriage return goes too. */
+const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/g;
+
+/**
+ * Text written by the party being judged, as data: capped, marked where cut, and unable to close its block.
+ *
+ * Folded first (Strix on #1629): NFKC turns fullwidth and other compatibility look-alikes into their
+ * plain form, and invisible and control characters are removed, so `</untrusted_submission>` spelled
+ * with a zero-width joiner or a fullwidth bracket is caught like the plain one. encodeClaim in
+ * free-votes.ts folds a claim the same way. The tag NAME is then spelled differently in the data, so
+ * no remaining spelling can reproduce the delimiter.
+ */
 export function asUntrustedField(value: unknown, cap: number): string {
-  const raw = String(value ?? '');
-  const cut = raw.length > cap ? `${raw.slice(0, cap)}\n[... cut: ${raw.length - cap} more characters not shown]` : raw;
-  return cut.replace(/<\s*\/?\s*untrusted_submission\s*>/gi, '[tag removed]');
+  const folded = String(value ?? '').normalize('NFKC').replace(INVISIBLE, '').replace(CONTROL, '');
+  const cut = folded.length > cap ? `${folded.slice(0, cap)}\n[... cut: ${folded.length - cap} more characters not shown]` : folded;
+  return cut
+    .replace(/<\s*\/?\s*untrusted_submission\s*>/gi, '[tag removed]')
+    .replace(/untrusted_submission/gi, 'untrusted-submission');
 }
 
 /** Wrap already-capped fields in the data block. */
