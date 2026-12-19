@@ -1,7 +1,8 @@
+import { offerPaid, questionBinding, takeDecision } from '../billing/paid-consent';
 import { Router, Request, Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { trustedClientIp } from '../middleware/client-ip';
-import { routeRequest, RouteRequest, RouteDecision, resolveTier1Key, keylessProviders, resolveAdapterKey, envKeyedTier1, resolvePin, PinRefusedError, tier0aChainNames, slmChainNames } from '../providers/router';
+import { routeRequest, RouteRequest, RouteDecision, resolveTier1Key, keylessProviders, resolveAdapterKey, envKeyedTier1, resolvePin, PinRefusedError, tier1ChainNames, tier0aChainNames, slmChainNames } from '../providers/router';
 import { resolveFamilyOrUnverified } from './v1/openai-compat';
 import { hasValidEnvApiKey } from '../middleware/env-api-key';
 import { budgetLimitFrom, createSharedBudget } from '../middleware/shared-budget';
@@ -39,11 +40,10 @@ const llmLimiter = rateLimit({
  * for a crowd of rotating IPs. And `tier1_only` + any `user_paid_keys` skipped the meter entirely, while
  * the router still fell back to our key for the providers the caller did NOT bring.
  *
- * Now, for a caller this route did not verify a key for:
- *   - no own keys: routed `tier0_only` (the premise, enforced), and each run takes one unit of a shared
- *     budget across all keyless callers. Spent → 429 with a named `reason`, never a silent pass.
- *   - own keys (BYOK): every Tier-1 adapter it did not bring a key for is excluded, so it can spend only
- *     its own key. Not budgeted: that is its own money.
+ * D-216: initial website requests always use the free pool. A caller key,
+ * a daily allowance and an Auto preference are not consent. A single-use
+ * decision covers the retry. Keep authenticated service-to-service model
+ * pins separate from the website (no browser session or provider keys).
  *
  *   LLM_ANON_GLOBAL_PER_MIN  keyless runs per minute, all callers   (default 30; 'off' or 0 disables)
  *   LLM_ANON_GLOBAL_DAILY    keyless runs per UTC day, all callers  (default 500; 'off' or 0 disables)
@@ -229,12 +229,40 @@ function refusePin(res: Response, e: Error): void {
 llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Response): Promise<void> => {
   const call_id = crypto.randomUUID();
   try {
-    const { prompt, tier_preference = 'auto', task_hint, user_paid_keys, max_tokens, temperature, agent_id, idempotency_key, model } = req.body;
+    const { prompt, tier_preference = 'auto', task_hint, max_tokens, temperature, agent_id,
+      idempotency_key, model, paid_provider, paid_consent, consent_session } = req.body;
+    const suppliedKeys = req.body.user_paid_keys;
+    delete req.body.user_paid_keys;
+    delete req.body.consent_session;
+    delete req.body.paid_consent;
+    const binding = questionBinding(consent_session, [
+      req.headers.authorization, req.headers['x-agent-gate-token'], agent_id, prompt,
+      task_hint, tier_preference, model, max_tokens, temperature, idempotency_key, paid_provider,
+    ]);
+    const approval = takeDecision(binding, paid_consent);
+    if (paid_consent !== undefined && !approval) {
+      res.status(403).json({ error: 'paid_consent_invalid' });
+      return;
+    }
+    if (approval === 'declined') {
+      res.status(403).json({ error: 'paid_declined' });
+      return;
+    }
+    // Old Auto clients may send every vault key up front. Discard them.
+    // Only the approved provider's own key can enter a paid BYOK retry.
+    const bringsOwnKeys = approval?.payer === 'user';
+    const key = bringsOwnKeys ? suppliedKeys?.[approval.provider] : undefined;
+    if (bringsOwnKeys && (typeof key !== 'string' || !key.trim())) {
+      res.status(403).json({ error: 'approved_provider_key_required' });
+      return;
+    }
+    const user_paid_keys = bringsOwnKeys ? { [approval.provider]: key } : undefined;
     const badField = badSamplingFields(max_tokens, temperature);
     if (badField) { res.status(400).json({ error: 'invalid_request', message: badField }); return; }
     // Only our own operator key may spend our paid provider keys. An agent key is not "funded":
     // POST /api/v1/agents/register issues one to anyone who asks.
     const operatorKeyed = hasValidEnvApiKey(req.headers);
+    const operatorPin = operatorKeyed && model != null && consent_session === undefined && !suppliedKeys;
     // A prompt no free provider will take draws a size or rate refusal from each one in turn.
     // Refuse it here, once, instead of spending eight attempts and the shared limits on it.
     if (!operatorKeyed && promptTooLong(prompt)) {
@@ -248,7 +276,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     if (model != null) {
       try {
         if (typeof model !== 'string') throw new PinRefusedError('model must be a string naming a registered model');
-        resolvePin(model);
+        resolvePin(model, { freeOnly: !operatorPin });
       } catch (e) {
         if (!(e instanceof PinRefusedError)) throw e;
         refusePin(res, e);
@@ -256,12 +284,8 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       }
     }
 
-    // T0.5 agent gate (spec §9.1): anonymous callers get a small daily
-    // taste of hosted runs; a verified-email gate token raises the cap.
-    // BYOK callers pay their own way — runs that bring user_paid_keys
-    // with a paid-tier preference are not metered by the gate.
-    const bringsOwnKeys = tier_preference === 'tier1_only' && user_paid_keys && Object.keys(user_paid_keys).length > 0;
-    if (gateEnabled() && !bringsOwnKeys) {
+    // The original, free-first request was already metered.
+    if (gateEnabled() && !approval) {
       const gateIp = trustedClientIp(req);
       const meter = meterRun(gateIp, req.headers['x-agent-gate-token']);
       res.setHeader('x-taste-remaining', String(meter.remaining));
@@ -353,49 +377,20 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // KEYLESS CALLERS (see anonLlmBudget above). Keyed = an agent key validated in the block above
     // (resolvedAgentId), or a shared env key. Anything else is anonymous.
     const keyed = Boolean(resolvedAgentId) || hasValidEnvApiKey(req.headers);
-    let effectiveTier = tier_preference;
+    const effectiveTier = operatorPin ? tier_preference : bringsOwnKeys ? 'tier1_only' : 'tier0_only';
     // An agent-keyed caller reaches a tier-1 provider only on a key it sent, never on ours.
-    let anonExclusions: string[] = keyed && !operatorKeyed ? envKeyedTier1(user_paid_keys as Record<string, string> | undefined) : [];
-    if (!keyed) {
-      if (bringsOwnKeys) {
-        anonExclusions = envKeyedTier1(user_paid_keys as Record<string, string> | undefined);
-      } else {
-        effectiveTier = 'tier0_only';
-        // A keyless pin may only be served FREE (review of #1432): otherwise it moves a paid
-        // tier-0 call on our env key ahead of the free providers the chain would use first.
-        // Refused before the shared budget is spent.
-        if (model != null) {
-          try {
-            resolvePin(model, { freeOnly: true });
-          } catch (e) {
-            if (!(e instanceof PinRefusedError)) throw e;
-            refusePin(res, e);
-            return;
-          }
-        }
-        const refused = anonLlmBudget.take(
-          budgetLimitFrom(process.env['LLM_ANON_GLOBAL_PER_MIN'], LLM_ANON_DEFAULT_PER_MIN),
-          budgetLimitFrom(process.env['LLM_ANON_GLOBAL_DAILY'], LLM_ANON_DEFAULT_DAILY),
-        );
-        if (refused) {
-          res.status(429).json({
-            error: refused === 'global_daily_budget_spent' ? 'free_tier_exhausted' : 'free_tier_busy',
-            reason: refused,
-            message:
-              refused === 'global_daily_budget_spent'
-                ? 'The shared free budget for keyless runs is spent for today (UTC). It resets at midnight UTC; bring your own key for unmetered runs.'
-                : 'The shared free budget for keyless runs is spent for this minute. Retry in a minute, or bring your own key.',
-          });
-          return;
-        }
-      }
-    } else if (!operatorKeyed && !bringsOwnKeys && model != null) {
-      // Same rule for an agent key as for no key: a pin is served free or refused.
-      try {
-        resolvePin(model, { freeOnly: true });
-      } catch (e) {
-        if (!(e instanceof PinRefusedError)) throw e;
-        refusePin(res, e);
+    const anonExclusions = operatorPin ? [] : envKeyedTier1(user_paid_keys);
+    if (!keyed && !approval) {
+      const refused = anonLlmBudget.take(
+        budgetLimitFrom(process.env['LLM_ANON_GLOBAL_PER_MIN'], LLM_ANON_DEFAULT_PER_MIN),
+        budgetLimitFrom(process.env['LLM_ANON_GLOBAL_DAILY'], LLM_ANON_DEFAULT_DAILY),
+      );
+      if (refused) {
+        res.status(429).json({
+          error: refused === 'global_daily_budget_spent' ? 'free_tier_exhausted' : 'free_tier_busy',
+          reason: refused,
+          message: 'The shared free budget is spent. Try again later.',
+        });
         return;
       }
     }
@@ -409,13 +404,8 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       temperature,
       // Only when pinned, so an unpinned RouteRequest is exactly what it was. The router
       // re-applies free-only to the keyless pin, so the rule does not rest on the check above.
-      ...(model != null ? { model_override: model, ...(!operatorKeyed && !bringsOwnKeys ? { pin_free_only: true } : {}) } : {})
+      ...(model != null ? { model_override: model, pin_free_only: !operatorPin } : {})
     };
-
-    // Redact from req.body immediately to ensure downstream error loggers never see it
-    if (req.body.user_paid_keys) {
-      req.body.user_paid_keys = '[REDACTED]';
-    }
 
     let attempts = 0;
     const routingStartedAt = Date.now();
@@ -424,17 +414,16 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     // one of three attempts — a live smoke call 503'd having made exactly ONE
     // real provider call. Seeding the exclusion list makes every attempt a real
     // provider call. The bound itself is in routing-attempts.ts.
-    // Every caller but our own operator key stays on the free pool. `tier0_only` alone does not
-    // do that: the tier-0 chain ends in providers billed to our own keys, and the small-model
-    // chain runs on our keys too. Every chain the router can pick from is filtered here.
-    // The one exception is the daily paid fallback (billing/paid-fallback.ts). The paid tail is
-    // excluded for every such request to begin with, and is let back in only after the free
-    // providers gave no answer and a hold was taken from today's allowance (see the 503 branch).
-    const freePoolCaller = !operatorKeyed && !bringsOwnKeys;
-    const paidForKeyless = freePoolCaller ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];
-    let paidTailOpen = false; // the paid tail is back in this request's chain
-    let paidHeld = false;     // this request has taken its hold from today's allowance
-    let excludeProviders: string[] = [...new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions, ...paidForKeyless])];
+    // A tier alone doesn't distinguish a free adapter from a paid tier-0
+    // provider. Only an already approved retry may start on a paid adapter.
+    const chain = [...tier0aChainNames(), ...slmChainNames()];
+    const paidProviders = notFreeForKeyless(chain, operationalCostClass);
+    const unavailable = [...keylessProviders(user_paid_keys), ...anonExclusions];
+    const excludedByConsent = approval
+      ? [...chain, ...tier1ChainNames()].filter(name => name !== approval.provider)
+      : operatorPin ? [] : paidProviders;
+    const excludeProviders = [...new Set([...unavailable, ...excludedByConsent])];
+    let paidHeld = false;
     if (excludeProviders.length) {
       console.warn(
         `[llm/complete] ${excludeProviders.length} provider(s) have NO key and were excluded before selection: ` +
@@ -491,30 +480,34 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       });
 
       if (!adapter || decision.reason === 'all_exhausted') {
-        // Only the paid tail comes back. A provider with no key, or one closed to this caller for another reason, stays out.
-        const stillOut = new Set([...keylessProviders(user_paid_keys as Record<string, string> | undefined), ...anonExclusions]);
-        const comesBack = paidForKeyless.filter((p) => !stillOut.has(p));
-        // Letting the tail back in charges nothing. The hold is taken further down, only if the
-        // router then really picks a provider on our key.
-        if (!paidTailOpen && comesBack.length > 0 && paidFallbackOpen()) {
-          paidTailOpen = true;
-          excludeProviders = excludeProviders.filter((p) => !comesBack.includes(p));
-          continue;
+        // Exhaustion can produce an offer, never an automatic paid call.
+        if (!approval && tier_preference !== 'tier0_only' && !model && binding) {
+          const own = paid_provider === 'openai' || paid_provider === 'anthropic';
+          const candidates = own ? [paid_provider] : paid_provider == null && paidFallbackOpen()
+            ? paidProviders.filter(name => !unavailable.includes(name)) : [];
+          for (const provider of candidates) {
+            const offer = offerPaid(binding, provider, getDefaultModelForProvider(provider),
+              own ? 'user' : 'host', prompt, max_tokens);
+            if (offer) {
+              res.setHeader('Cache-Control', 'no-store');
+              res.status(402).json({ error: 'paid_consent_required', offer });
+              return;
+            }
+          }
         }
         res.status(503).json({ error: 'All available providers exhausted', router_decision: forClient(decision), ...modelFields(decision, null, null) });
         return;
       }
 
-      // A call on our key for a free-pool caller is about to be made: take this request's hold now,
-      // in the same step as the limit check. Refused means today's allowance went while this request
-      // was on its way here.
-      const onCallersKey = adapter.tier === 1 && Boolean((user_paid_keys as Record<string, string> | undefined)?.[adapter.name]);
-      if (paidTailOpen && !paidHeld && billedToUs(adapter.name) && !onCallersKey) {
-        if (!reservePaidFallback()) {
-          res.status(503).json({ error: 'All available providers exhausted', router_decision: forClient(decision), ...modelFields(decision, null, null) });
-          return;
-        }
-        paidHeld = true;
+      // Final boundary, even if the router ignored exclusions or changed its mind.
+      const billable = adapter.tier === 1 || billedToUs(adapter.name);
+      const authorized = approval
+        ? approval.provider === adapter.name && (adapter.tier === 1) === bringsOwnKeys &&
+          approval.expires_at > Date.now() && (!pinnedModel || pinnedModel === approval.model)
+        : !billable || (operatorPin && decision.reason === 'pinned');
+      if (!authorized) {
+        res.status(403).json({ error: 'provider_not_authorized' });
+        return;
       }
 
       // Same resolver the pre-filter uses — one definition, so they cannot drift.
@@ -547,15 +540,22 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         continue;
       }
 
+      if (approval?.payer === 'host') {
+        if (!reservePaidFallback()) {
+          res.status(503).json({ error: 'paid_allowance_unavailable' });
+          return;
+        }
+        paidHeld = true;
+      }
       const startTime = Date.now();
       try {
         const result = await adapter.complete({
           prompt,
-          maxTokens: max_tokens,
+          maxTokens: approval?.max_tokens ?? max_tokens,
           temperature,
           apiKey,
           // Only when a pin was honoured, so an unpinned adapter call is exactly what it was.
-          ...(pinnedModel ? { model: pinnedModel } : {})
+          ...(approval ? { model: approval.model } : pinnedModel ? { model: pinnedModel } : {})
         });
 
         // Cost stays on the REQUESTED id (`result.model`), as before: a served dated snapshot
@@ -570,7 +570,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         markSuccess(adapter.name);
         incrementSpend(adapter.name, cost_usd).catch(console.error);
         // Counted only when this request holds a reservation and the call ran on our key, not one the caller sent.
-        if (paidHeld && billedToUs(adapter.name) && !onCallersKey) recordPaidFallback(cost_usd);
+        if (paidHeld) recordPaidFallback(cost_usd);
 
         void logToolCall({
           agentName: 'llm-broker',
@@ -753,10 +753,15 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
           cost_usd: 0,
           latency_ms: latencyMs,
           status,
-          error_message: error.message,
+          error_message: approval ? 'paid_attempt_failed' : error.message,
           task_hint,
           agent_id: (resolvedAgentId && isUuid(resolvedAgentId)) ? resolvedAgentId : undefined
         });
+        if (approval) {
+          // A timeout can still cost money. Record it but never retry it.
+          res.status(503).json({ error: 'paid_attempt_failed' });
+          return;
+        }
       }
     }
 
