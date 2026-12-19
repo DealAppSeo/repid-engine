@@ -43,11 +43,11 @@ describe('LLM Route', () => {
     expect(res.body.provider).toBe('groq');
   });
 
-  it('Tier 0 rate-limited falls to alternate', async () => {
+  it('Tier 0 rate-limited falls to another free adapter', async () => {
     const groqAdapter = new GroqAdapter();
-    const geminiAdapter = new AnthropicAdapter(); // just for mock types
-    geminiAdapter.name = 'gemini';
-    geminiAdapter.tier = 0;
+    const cerebrasAdapter = new AnthropicAdapter(); // just for mock types
+    cerebrasAdapter.name = 'cerebras';
+    cerebrasAdapter.tier = 0;
 
     let routeCalls = 0;
     jest.spyOn(router, 'routeRequest').mockImplementation(async () => {
@@ -55,28 +55,28 @@ describe('LLM Route', () => {
       if (routeCalls === 1) {
         return { adapter: groqAdapter, decision: { chosen_provider: 'groq', chosen_tier: '0a', reason: 'priority_healthy', tried: [] } };
       }
-      return { adapter: geminiAdapter, decision: { chosen_provider: 'gemini', chosen_tier: '0a', reason: 'fallback_after_failure', tried: ['groq'] } };
+      return { adapter: cerebrasAdapter, decision: { chosen_provider: 'cerebras', chosen_tier: '0a', reason: 'fallback_after_failure', tried: ['groq'] } };
     });
 
     jest.spyOn(groqAdapter, 'complete').mockRejectedValue(new RateLimitError('Rate limited'));
-    jest.spyOn(geminiAdapter, 'complete').mockResolvedValue({
+    jest.spyOn(cerebrasAdapter, 'complete').mockResolvedValue({
       answer: '4',
       tokensIn: 5,
       tokensOut: 1,
       latencyMs: 100,
-      provider: 'gemini',
+      provider: 'cerebras',
       model: 'test-model'
     });
 
     process.env.GROQ_API_KEY = 'test-key';
-    process.env.GEMINI_API_KEY = 'test-key';
+    process.env.CEREBRAS_API_KEY = 'test-key';
 
     const res = await request(app)
       .post('/v1/llm/complete')
       .send({ prompt: '2+2' });
     
     expect(res.status).toBe(200);
-    expect(res.body.provider).toBe('gemini');
+    expect(res.body.provider).toBe('cerebras');
     expect(routeCalls).toBe(2);
   });
 });

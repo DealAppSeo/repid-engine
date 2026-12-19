@@ -1,6 +1,3 @@
-import { readFileSync } from 'fs';
-import { join } from 'path';
-
 const pages: string[] = [];
 jest.mock('../src/services/operator-pager', () => ({ pageOperator: (_s: string, reason: string) => { pages.push(reason); } }));
 
@@ -68,17 +65,11 @@ describe('the daily paid fallback for free-pool callers', () => {
     expect(pages[1]).toContain('daily limit is spent');
   });
 
-  it('the route keeps the paid tail out until the free pool gave no answer and a hold was taken', () => {
-    const src = readFileSync(join(__dirname, '../src/routes/route.ts'), 'utf8');
-    expect(src).toContain('const freePoolCaller = !operatorKeyed && !bringsOwnKeys;');
-    expect(src).toContain('const paidForKeyless = freePoolCaller ? notFreeForKeyless([...tier0aChainNames(), ...slmChainNames()], operationalCostClass) : [];');
-    expect(src).toContain('if (!paidTailOpen && comesBack.length > 0 && paidFallbackOpen()) {');
-    // the hold is taken after the router picked a provider on our key and before the call
-    const hold = src.indexOf('if (paidTailOpen && !paidHeld && billedToUs(adapter.name) && !onCallersKey) {');
-    expect(hold).toBeGreaterThan(src.indexOf('} = await routeRequest(routeReq, excludeProviders);'));
-    expect(hold).toBeLessThan(src.indexOf('const apiKey = resolveAdapterKey('));
-    expect(src.match(/reservePaidFallback\(\)/g)).toHaveLength(1);
-    expect(src).toContain('const onCallersKey = adapter.tier === 1 && Boolean(');
-    expect(src).toContain('if (paidHeld && billedToUs(adapter.name) && !onCallersKey) recordPaidFallback(cost_usd);');
+  // HTTP-level authorization and reservation order live in paid-consent.test.ts.
+  it('cannot open a paid offer with less than a full hold left', () => {
+    process.env.LLM_PAID_FALLBACK_DAILY_USD = String(RESERVE_USD * 1.5);
+    expect(reservePaidFallback(T0)).toBe(true);
+    expect(paidFallbackOpen(T0)).toBe(false);
+    expect(reservePaidFallback(T0)).toBe(false);
   });
 });
