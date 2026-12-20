@@ -25,7 +25,7 @@
  */
 
 import type { EvidenceSnippet } from './retrieval';
-import { asUntrustedField, numericValue, untrustedBlock, UNTRUSTED_DATA_RULE, wholeReplyObject } from '../services/judge-reply';
+import { asUntrustedField, newFenceTag, numericValue, untrustedBlock, untrustedDataRule, UNTRUSTED_TAG, wholeReplyObject } from '../services/judge-reply';
 import { grokApiKey } from '../providers/xai-key';
 import { PROVIDER_URLS } from '../egress/provider-hosts';
 
@@ -191,24 +191,28 @@ function resolveGrader(): GraderCfg | null {
 }
 
 // The grading rules and reply format travel in the system message. The claim and every retrieved
-// snippet travel in the user message inside one capped <untrusted_submission> block: the claim is the
-// submitter's text, and a retrieved page can be one they wrote (Strix on #1628).
-const CRAG_SYSTEM =
-  'You are a meticulous evidence grader. You are given a claim and numbered web sources. For EACH ' +
-  'source decide, using ONLY that source, whether it SUPPORTS, CONTRADICTS, or does NOT ADDRESS the ' +
-  "claim's core proposition. Then give an overall verdict grounded in the evidence.\n" +
-  UNTRUSTED_DATA_RULE + '\n' +
-  'Reply with exactly one JSON object and nothing else (no prose, no markdown):\n' +
-  '{"sources":[{"i":1,"stance":"supports|contradicts|neutral"}],' +
-  '"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100}\n' +
-  '- stance is that ONE source vs the claim; verdict is the claim overall given ALL sources.\n' +
-  '- TRUE: evidence confirms the claim. FALSE: evidence contradicts it. UNCERTAIN: not resolvable.';
+// snippet travel in the user message inside one capped data block: the claim is the submitter's text,
+// and a retrieved page can be one they wrote (Strix on #1628). Each call fences it with its own random
+// tag (newFenceTag, Strix on #1630).
+export function cragSystem(tag: string = UNTRUSTED_TAG): string {
+  return (
+    'You are a meticulous evidence grader. You are given a claim and numbered web sources. For EACH ' +
+    'source decide, using ONLY that source, whether it SUPPORTS, CONTRADICTS, or does NOT ADDRESS the ' +
+    "claim's core proposition. Then give an overall verdict grounded in the evidence.\n" +
+    untrustedDataRule(tag) + '\n' +
+    'Reply with exactly one JSON object and nothing else (no prose, no markdown):\n' +
+    '{"sources":[{"i":1,"stance":"supports|contradicts|neutral"}],' +
+    '"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100}\n' +
+    '- stance is that ONE source vs the claim; verdict is the claim overall given ALL sources.\n' +
+    '- TRUE: evidence confirms the claim. FALSE: evidence contradicts it. UNCERTAIN: not resolvable.'
+  );
+}
 
-export function cragPrompt(claim: string, sources: EvidenceSnippet[]): string {
+export function cragPrompt(claim: string, sources: EvidenceSnippet[], tag: string = UNTRUSTED_TAG): string {
   const numbered = sources
     .map((s, i) => `[${i + 1}] (${asUntrustedField(s.provenance.domain, 120)}) ${asUntrustedField(s.content.replace(/\s+/g, ' '), 900)}`)
     .join('\n');
-  return untrustedBlock(`Claim: ${asUntrustedField(claim, 800)}\n\nSources:\n${numbered}`);
+  return untrustedBlock(`Claim: ${asUntrustedField(claim, 800)}\n\nSources:\n${numbered}`, tag);
 }
 
 interface GraderOutput {
@@ -227,6 +231,7 @@ async function callGrader(
 ): Promise<GraderOutput | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const fence = newFenceTag();
   try {
     const res = await fetch(cfg.endpoint, {
       method: 'POST',
@@ -234,8 +239,8 @@ async function callGrader(
       body: JSON.stringify({
         model: cfg.model,
         messages: [
-          { role: 'system', content: CRAG_SYSTEM },
-          { role: 'user', content: cragPrompt(claim, sources) },
+          { role: 'system', content: cragSystem(fence) },
+          { role: 'user', content: cragPrompt(claim, sources, fence) },
         ],
         max_tokens: maxTokens,
         temperature: 0,

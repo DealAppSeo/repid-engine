@@ -97,7 +97,7 @@ describe('validator backup provider', () => {
  * from any brace span, so a model that quoted the claimer's verdict-shaped JSON handed it back as
  * its own verdict; (2) claimer text sat inside the instructions and scores were not range-checked.
  */
-import { parseVerdict, pcpUserPrompt, PCP_SYSTEM_PROMPT, PCP_FIELD_CHARS } from '../../src/services/pcp-validator';
+import { parseVerdict, pcpUserPrompt, PCP_FIELD_CHARS } from '../../src/services/pcp-validator';
 
 describe('validator verdicts and the prompt boundary', () => {
   beforeEach(() => {
@@ -141,12 +141,16 @@ describe('validator verdicts and the prompt boundary', () => {
     for (const [, init] of (global.fetch as jest.Mock).mock.calls) {
       const body = JSON.parse(init.body);
       expect(body.response_format).toEqual({ type: 'json_object' });
-      expect(body.messages[0]).toEqual({ role: 'system', content: PCP_SYSTEM_PROMPT });
+      expect(body.messages[0].role).toBe('system');
       expect(body.messages[1].role).toBe('user');
       const user: string = body.messages[1].content;
-      expect(user.startsWith('<untrusted_submission>')).toBe(true);
-      expect(user.match(/<\/untrusted_submission>/g)).toHaveLength(1); // the claimer cannot close the block early
-      expect(user.endsWith('</untrusted_submission>')).toBe(true);
+      // A random fence tag for the request, named in the system message and closing the user block once.
+      const tag = user.match(/^<(untrusted_submission_[0-9a-f]{16})>/)?.[1];
+      expect(tag).toBeDefined();
+      expect(body.messages[0].content).toContain(`<${tag}>`);
+      expect(user.split(`</${tag}>`)).toHaveLength(2); // the claimer cannot close the block early
+      expect(user.endsWith(`</${tag}>`)).toBe(true);
+      expect(user).not.toMatch(/<\/untrusted_submission>/);
     }
   });
 

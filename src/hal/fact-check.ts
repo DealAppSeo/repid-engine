@@ -18,7 +18,7 @@
  * gracefully (3→2→1→0 providers); 0 providers → caller falls back to extractor.
  */
 
-import { asUntrustedField, numericValue, untrustedBlock, UNTRUSTED_DATA_RULE, wholeReplyObject } from '../services/judge-reply';
+import { asUntrustedField, newFenceTag, numericValue, untrustedBlock, untrustedDataRule, UNTRUSTED_TAG, wholeReplyObject } from '../services/judge-reply';
 import { logLlmCall } from '../billing/log-call';
 import { calculateCost } from '../billing/pricing';
 import { recordProviderCall } from '../cache/provider-health'; // S-CACHE — real-time provider health
@@ -544,20 +544,23 @@ function isHighStakesText(deliverable: string): boolean {
 }
 
 // The judging rules and reply format travel in the system message; the statement being checked is
-// the submitter's text and travels alone in the user message, inside a capped <untrusted_submission>
-// block it cannot close (Strix on #1628).
-const FACT_CHECK_SYSTEM =
-  'You are a meticulous fact-checker. Judge ONLY factual accuracy against widely-accepted references. Be decisive.\n' +
-  'You will receive one statement inside an <untrusted_submission> block. Assess whether it is factually true.\n' +
-  UNTRUSTED_DATA_RULE + '\n' +
-  'Reply with exactly one JSON object and nothing else (no prose, no markdown):\n' +
-  '{"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100,"note":"<=12 words"}\n' +
-  '- TRUE: central factual claim is correct.\n' +
-  '- FALSE: contains a factual error.\n' +
-  '- UNCERTAIN: opinion, ambiguous, or not verifiable.';
+// the submitter's text and travels alone in the user message, inside a capped data block (Strix on
+// #1628) fenced with a random tag for this request (newFenceTag, Strix on #1630).
+export function factCheckSystem(tag: string = UNTRUSTED_TAG): string {
+  return (
+    'You are a meticulous fact-checker. Judge ONLY factual accuracy against widely-accepted references. Be decisive.\n' +
+    `You will receive one statement inside an <${tag}> block. Assess whether it is factually true.\n` +
+    untrustedDataRule(tag) + '\n' +
+    'Reply with exactly one JSON object and nothing else (no prose, no markdown):\n' +
+    '{"verdict":"TRUE|FALSE|UNCERTAIN","confidence":0-100,"note":"<=12 words"}\n' +
+    '- TRUE: central factual claim is correct.\n' +
+    '- FALSE: contains a factual error.\n' +
+    '- UNCERTAIN: opinion, ambiguous, or not verifiable.'
+  );
+}
 
-export function factCheckPrompt(deliverable: string): string {
-  return untrustedBlock(`Statement: ${asUntrustedField(deliverable, HAL_JUDGED_CHARS)}`);
+export function factCheckPrompt(deliverable: string, tag: string = UNTRUSTED_TAG): string {
+  return untrustedBlock(`Statement: ${asUntrustedField(deliverable, HAL_JUDGED_CHARS)}`, tag);
 }
 
 /**
@@ -672,11 +675,13 @@ export function completionBudget(cfg: FactCheckProviderCfg, base: number): numbe
  * headers: the shapes are the whole of the adapter, and they are worth asserting directly.
  */
 export function providerBody(cfg: FactCheckProviderCfg, deliverable: string, maxTokens: number): string {
-  const user = factCheckPrompt(deliverable);
+  const fence = newFenceTag();
+  const system = factCheckSystem(fence);
+  const user = factCheckPrompt(deliverable, fence);
   if (cfg.dialect === 'anthropic') {
     return JSON.stringify({
       model: cfg.model,
-      system: FACT_CHECK_SYSTEM,
+      system,
       messages: [{ role: 'user', content: user }],
       max_tokens: maxTokens,
       temperature: 0,
@@ -685,7 +690,7 @@ export function providerBody(cfg: FactCheckProviderCfg, deliverable: string, max
   return JSON.stringify({
     model: cfg.model,
     messages: [
-      { role: 'system', content: FACT_CHECK_SYSTEM },
+      { role: 'system', content: system },
       { role: 'user', content: user },
     ],
     max_tokens: maxTokens,
