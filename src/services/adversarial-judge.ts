@@ -1,5 +1,5 @@
 import { db } from '../db';
-import { asUntrustedField, untrustedBlock, UNTRUSTED_DATA_RULE, wholeReplyObject } from './judge-reply';
+import { asUntrustedField, newFenceTag, untrustedBlock, untrustedDataRule, UNTRUSTED_TAG, wholeReplyObject } from './judge-reply';
 import { logLlmCall } from '../billing/log-call';
 import { calculateCost } from '../billing/pricing';
 import crypto from 'crypto';
@@ -294,16 +294,19 @@ async function recordProviderHealth(row: {
  */
 export const ADVERSARIAL_FIELD_CHARS = { title: 500, description: 4000, result: 12000 } as const;
 
-export const ADVERSARIAL_SYSTEM_PROMPT = `You are a critical adversarial judge. A subordinate agent has submitted a task response, shown inside an <untrusted_submission> block.
+export function adversarialSystemPrompt(tag: string = UNTRUSTED_TAG): string {
+  return `You are a critical adversarial judge. A subordinate agent has submitted a task response, shown inside an <${tag}> block.
 Your goal is to actively find flaws, hallucinations, or unfulfilled requirements. Evaluate strictly.
-${UNTRUSTED_DATA_RULE}
+${untrustedDataRule(tag)}
 Reply with exactly one JSON object and nothing else: {"verdict": "APPROVE" | "CHALLENGE" | "ESCALATE", "confidence": 0.0 to 1.0, "critique": "one sentence reasoning"}`;
+}
 
-export function adversarialUserPrompt(taskData: any): string {
+export function adversarialUserPrompt(taskData: any, tag: string = UNTRUSTED_TAG): string {
   return untrustedBlock(
     `TASK: ${asUntrustedField(taskData?.title, ADVERSARIAL_FIELD_CHARS.title)}\n` +
       `DESCRIPTION: ${asUntrustedField(taskData?.description, ADVERSARIAL_FIELD_CHARS.description)}\n` +
       `AGENT OUTPUT:\n${asUntrustedField(taskData?.result, ADVERSARIAL_FIELD_CHARS.result)}`,
+    tag,
   );
 }
 
@@ -339,8 +342,10 @@ export function parseJudgeReply(raw: string):
 }
 
 export async function runAdversarialJudge(taskData: any): Promise<AdversarialJudgeResult> {
-  const system = ADVERSARIAL_SYSTEM_PROMPT;
-  const user = adversarialUserPrompt(taskData);
+  // One random fence tag for this judging run (Strix on #1630).
+  const fence = newFenceTag();
+  const system = adversarialSystemPrompt(fence);
+  const user = adversarialUserPrompt(taskData, fence);
 
   const skipFamily = claimerFamily(taskData);
   const attempts: JudgeAttempt[] = [];
