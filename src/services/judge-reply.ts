@@ -61,8 +61,13 @@ const CONTROL = /[\u0000-\u0008\u000B-\u001F\u007F]/g;
  * no remaining spelling can reproduce the delimiter.
  */
 export function asUntrustedField(value: unknown, cap: number): string {
-  const folded = String(value ?? '').normalize('NFKC').replace(INVISIBLE, '').replace(CONTROL, '');
-  const cut = folded.length > cap ? `${folded.slice(0, cap)}\n[... cut: ${folded.length - cap} more characters not shown]` : folded;
+  // The cap counts RAW characters, then only the kept prefix is folded (Strix on #1630). NFKC can turn
+  // one code point into eighteen characters, so capping the folded text let a short claim push its
+  // tail out of the judged window while the HAL receipt (claim_chars_judged, a raw count) still
+  // attested that the whole claim was judged.
+  const raw = String(value ?? '');
+  const folded = raw.slice(0, cap).normalize('NFKC').replace(INVISIBLE, '').replace(CONTROL, '');
+  const cut = raw.length > cap ? `${folded}\n[... cut: ${raw.length - cap} more characters not shown]` : folded;
   return cut
     .replace(/<\s*\/?\s*untrusted_submission\s*>/gi, '[tag removed]')
     .replace(/untrusted_submission/gi, 'untrusted-submission');
