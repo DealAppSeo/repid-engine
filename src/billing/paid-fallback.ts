@@ -6,13 +6,9 @@
  *
  * OFF unless LLM_PAID_FALLBACK_DAILY_USD is a number above 0.
  *
- * How a request gets to a paid provider: the route always starts a free-pool caller on the free
- * providers only. When those gave no answer and paidFallbackOpen() says there is allowance left,
- * the paid tail is let back into the chain. Nothing is charged for that. The charge is
- * reservePaidFallback(), called once per request at the moment the router has actually picked a
- * provider on our key and the call is about to be made: a request the tail could not serve
- * (nothing healthy, capped, pinned elsewhere) therefore never costs anything. It takes a fixed
- * hold in the same synchronous step that checks the limit, so requests arriving together cannot
+ * D-216: an allowance permits an OFFER only. The route consumes a per-question
+ * approval first, then calls reservePaidFallback just before its single hosted
+ * provider attempt. A fixed hold prevents concurrent calls from letting callers
  * each pass the check and overspend. The hold is never given back: a
  * paid call that fails can still be billed to us, so it must still close the limit. After a paid
  * answer, recordPaidFallback() adds only the cost above the hold.
@@ -56,14 +52,14 @@ function add(usd: number, cap: number): void {
 export function paidFallbackOpen(now = Date.now()): boolean {
   roll(now);
   const cap = paidFallbackCapUsd();
-  return cap > 0 && spentUsd < cap;
+  return cap > 0 && spentUsd + RESERVE_USD <= cap;
 }
 
 /** Take one request's hold from today's allowance. False: switched off, or spent. Never throws. */
 export function reservePaidFallback(now = Date.now()): boolean {
   roll(now);
   const cap = paidFallbackCapUsd();
-  if (cap <= 0 || spentUsd >= cap) return false;
+  if (!paidFallbackOpen(now)) return false;
   if (spentUsd === 0) pageOperator('degraded', `paid-fallback ${day}: the free pool did not answer, so a request was let through to providers on our keys. Daily limit $${cap}.`);
   add(RESERVE_USD, cap);
   return true;

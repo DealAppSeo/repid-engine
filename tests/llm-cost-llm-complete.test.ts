@@ -92,17 +92,19 @@ describe('keyless callers stay on the free tier', () => {
     expect(routeReqOf().tier_preference).toBe('tier0_only');
   });
 
-  it('a keyless BYOK run (tier1_only + its own openai key) cannot reach a Tier-1 provider on OUR key', async () => {
+  it('an unsolicited BYOK key cannot enable tier 1 or bypass the free pool', async () => {
     await post({ prompt: 'hi', tier_preference: 'tier1_only', user_paid_keys: { openai: 'caller-own-key' } });
-    expect(routeReqOf().tier_preference).toBe('tier1_only');
+    expect(routeReqOf().tier_preference).toBe('tier0_only');
+    expect(routeReqOf().user_paid_keys).toBeUndefined();
+    expect(excludedOf()).toContain('openai');
     const excluded = excludedOf();
     for (const name of envKeyedTier1({ openai: 'caller-own-key' })) expect(excluded).toContain(name);
     expect(envKeyedTier1({ openai: 'caller-own-key' })).not.toContain('openai');
   });
 
-  it('a caller with a valid env key keeps its tier preference (unchanged behaviour)', async () => {
+  it('an API key alone does not approve an Auto payment', async () => {
     await post({ prompt: 'hi', tier_preference: 'auto' }, '198.51.100.1', { Authorization: 'Bearer envshared' });
-    expect(routeReqOf().tier_preference).toBe('auto');
+    expect(routeReqOf().tier_preference).toBe('tier0_only');
   });
 });
 
@@ -130,11 +132,11 @@ describe('the shared keyless budget (rotating IPs)', () => {
     expect(res.body).toMatchObject({ error: 'free_tier_exhausted', reason: 'global_daily_budget_spent' });
   });
 
-  it('keyed callers and keyless BYOK runs do not spend it; normal traffic is unaffected', async () => {
+  it('keyed callers are exempt but merely adding a paid key no longer bypasses the free meter', async () => {
     process.env.LLM_ANON_GLOBAL_PER_MIN = '1';
     expect((await post({ prompt: 'hi' }, '203.0.113.20', { Authorization: 'Bearer envshared' })).status).toBe(200);
     expect((await post({ prompt: 'hi', tier_preference: 'tier1_only', user_paid_keys: { openai: 'own' } }, '203.0.113.21')).status).toBe(200);
-    expect((await post({ prompt: 'hi' }, '203.0.113.22')).status).toBe(200); // the one keyless unit
+    expect((await post({ prompt: 'hi' }, '203.0.113.22')).status).toBe(429); // the earlier free attempt used the unit
     expect((await post({ prompt: 'hi' }, '203.0.113.23')).status).toBe(429);
   });
 });
