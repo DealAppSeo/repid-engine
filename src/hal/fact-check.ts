@@ -112,6 +112,11 @@ export interface FactCheckProviderCfg {
    */
   selection?: ModelChoice;
   /**
+   * The same model family on another host, asked only when this voter errors. It votes IN PLACE of this
+   * one, so a family still gets one vote and a healthy voter costs no extra call.
+   */
+  standIn?: FactCheckProviderCfg;
+  /**
    * Which wire format this endpoint speaks. Absent ⇒ 'openai', so every existing entry and every
    * caller-supplied literal array is unchanged.
    *
@@ -1097,8 +1102,9 @@ export async function factCheck(
   // buildFactCheckProvidersWith:796), so flagUnmapped never ran and the field was theater. Now the
   // single resolution point ALWAYS runs the collector on `p.model`; the pre-tagged `.family` is still
   // honored for classification, but the unmapped set is authoritative regardless of entry path.
+  const voters = activeProviders.flatMap((p) => (p.standIn ? [p, p.standIn] : [p]));
   const familyByName = new Map(
-    activeProviders.map((p) => {
+    voters.map((p) => {
       const resolved = familyOfResolved(p.model, flagUnmapped); // always runs the collector
       return [p.name, p.family ?? resolved];
     }),
@@ -1113,13 +1119,21 @@ export async function factCheck(
         `family-independence is registry-accurate.`,
     );
   }
-  const callOne = (p: FactCheckProviderCfg) => queryProvider(p, deliverable, maxTokens, quorumId, opts.agentId);
+  // The failed vote stays in the result beside the stand-in's, so provider_health still names the outage.
+  const stoodInFor: ProviderVerdict[] = [];
+  const callOne = async (p: FactCheckProviderCfg, signal?: AbortSignal, late?: ProviderVerdict): Promise<ProviderVerdict> => {
+    const v = await queryProvider(p, deliverable, maxTokens, quorumId, opts.agentId, signal, late);
+    if (!p.standIn || v.verdict !== 'ERROR' || signal?.aborted) return v;
+    const s = await queryProvider(p.standIn, deliverable, maxTokens, quorumId, opts.agentId, signal, late);
+    if (!s.late) stoodInFor.push(v);
+    return s;
+  };
   const settle = async (ps: FactCheckProviderCfg[]): Promise<ProviderVerdict[]> => {
-    const s = await Promise.allSettled(ps.map(callOne));
+    const s = await Promise.allSettled(ps.map((p) => callOne(p)));
     return s.map((r, i) => r.status === 'fulfilled' ? r.value
       : { provider: ps[i]!.name, model: ps[i]!.model, verdict: 'ERROR' as Verdict, confidence: 0, error: String((r as PromiseRejectedResult).reason), latency_ms: 0 });
   };
-  const endpointByName = new Map(activeProviders.map((p) => [p.name, p.endpoint]));
+  const endpointByName = new Map(voters.map((p) => [p.name, p.endpoint]));
   const hostOf = (name: string): string => {
     const ep = endpointByName.get(name);
     if (!ep) return name; // unknown endpoint counts as its own host — never collapse an unknown
@@ -1161,7 +1175,7 @@ export async function factCheck(
         promise: Promise.resolve({ index: i, verdict: late }),
         lateVerdict: late,
       };
-      state.promise = queryProvider(p, deliverable, maxTokens, quorumId, opts.agentId, controllers[i]!.signal, late)
+      state.promise = callOne(p, controllers[i]!.signal, late)
         .then((verdict) => ({ index: i, verdict }))
         .catch((reason) => ({
           index: i,
@@ -1241,6 +1255,8 @@ export async function factCheck(
     verdicts = allResult.verdicts;
     attempted = activeProviders.length;
   }
+  verdicts = [...verdicts, ...stoodInFor];
+  attempted += stoodInFor.length;
 
   verdicts.forEach(v => {
     if (v.verdict === 'ERROR') {
@@ -2309,12 +2325,15 @@ export function buildFactCheckProvidersWith(enabled: FactCheckProviderEnable): F
   //     switches to e.g. a Llama model MUST account for the collapse with groq's llama family
   //     themselves — the label will no longer match the weights. Prefer a Nemotron id.
   //
-  // MODEL IS DOCUMENTATION-SOURCED, NOT MEASURED. No NVIDIA key is reachable from a dev sandbox, so
-  // the default id below is from NVIDIA's published catalog, unverified against a live call. Treat a
-  // green build as NOT_CHECKED on this string; the first real verification is post-deploy against
-  // `provider_health` with Sean's key. Override with HAL_S2_NVIDIA_NIM_MODEL. A non-responding NIM
-  // returns an ERROR verdict and is EXCLUDED from aggregation (never scored as a zero) — same path
-  // as every other provider, so a dead model degrades the quorum, it does not bias it.
+  // MODEL IS MEASURED (2026-12-22), and it replaces one that was not: the earlier default,
+  // nemotron-4-340b-instruct, came from a docs page and is not in this gateway's live /v1/models list.
+  // Nemotron 3 Ultra, on 40 hal-v1-frozen rows @ 18663b1a5e4a with this file's own prompt and 512-token
+  // budget: answered 35, 34 right, p50 2.5 s (2 ran out of tokens, 2 were rate limited, 1 HTTP 502).
+  // SLOW UNDER LOAD: with 5 checks at once the median check took 15 s, so turn it on for a Cerebras
+  // outage, not as a standing voter.
+  // The smaller nemotron-3.5-lightning spends the whole 512 tokens thinking and rarely answers: do not
+  // switch to it without raising the budget. Override with HAL_S2_NVIDIA_NIM_MODEL. A NIM that does not
+  // answer returns an ERROR verdict and is left out of aggregation, never scored as a zero.
   //
   // KEY NAME. The canonical name is NVIDIA_NIM_API_KEY and that IS the name now saved
   // [MEASURED 2026-09-09, names only, from the operator's own rename: `.env.master` holds exactly
@@ -2331,7 +2350,7 @@ export function buildFactCheckProvidersWith(enabled: FactCheckProviderEnable): F
     add(
       { name: 'nvidia-nim', endpoint: PROVIDER_URLS.nvidiaNimChatCompletions, apiKey: nim, family: 'nvidia', tier: 'escalation' },
       'HAL_S2_NVIDIA_NIM_MODEL',
-      'nvidia/nemotron-4-340b-instruct',
+      'nvidia/nemotron-3-ultra-550b-a55b',
     );
   }
   // OpenRouter — LAST backfill resort (aggregator). Its family derives from the configured model, so the
@@ -2446,6 +2465,21 @@ export function buildFactCheckProvidersWith(enabled: FactCheckProviderEnable): F
       'cerebras',
       pinUnusable,
     );
+    // GROQ'S STAND-IN. Groq's free tier runs out early in the day, and with it went the second family most
+    // checks need. This key serves the same family, so it answers when groq does not.
+    // It is NOT a second host: with it, two families can share one Cerebras outage, and `independent_hosts`
+    // says so. Skipped when groq is pinned to another family, or when Cerebras already votes in this one.
+    // Screened on 40 hal-v1-frozen rows @ 18663b1a5e4a: answered 40, 38 right.
+    // HAL_S2_ENABLE_CEREBRAS_GPT_OSS=false drops it.
+    const groq = out.find((p) => p.name === 'groq');
+    if (groq && process.env.HAL_S2_ENABLE_CEREBRAS_GPT_OSS !== 'false') {
+      const name = 'cerebras-gpt-oss';
+      const { model } = resolveModelFor(name, 'HAL_S2_CEREBRAS_GPT_OSS_MODEL', 'gpt-oss-120b', new Set(), 'cerebras');
+      const family = model && familyOfResolved(model);
+      if (model && family === groq.family && !out.some((p) => p.name === 'cerebras' && p.family === family)) {
+        groq.standIn = { name, endpoint: PROVIDER_URLS.cerebrasChatCompletions, apiKey: c, model, family };
+      }
+    }
   }
   // GLOO — opt-in, and NOT auto-backfilled. OpenAI-compatible, plain-key bearer, so it needs no
   // adapter of its own; it is the same {endpoint, apiKey, model} shape as every entry above.
@@ -2586,6 +2620,7 @@ export function buildFactCheckProvidersWith(enabled: FactCheckProviderEnable): F
         continue;
       }
       p.endpoint = resolveProviderEndpoint(p.endpoint, localBase, 'openai-compat');
+      delete p.standIn; // same gateway, so no second host to ask, and its own endpoint is a cloud one
       kept.push(p);
     }
     out.length = 0;
