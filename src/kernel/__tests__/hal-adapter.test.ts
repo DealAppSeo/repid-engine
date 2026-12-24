@@ -74,6 +74,14 @@ describe('halEvidenceFromFactCheck — the mapping, fail-closed', () => {
     expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: undefined })).verdict).toBe('ABSTAIN');
   });
 
+  it('clean only because a web lookup upgraded it → ABSTAIN; a lookup that changed nothing, or vetoed, stands', () => {
+    const looked = (decision: 'clean' | 'vetoed', pre: string, refined: boolean) =>
+      halEvidenceFromFactCheck(fcr({ decision, retrieval: { pre_retrieval_decision: pre, refined } as never })).verdict;
+    for (const pre of ['flagged', 'vetoed', 'abstain']) expect(looked('clean', pre, true)).toBe('ABSTAIN');
+    expect(looked('clean', 'clean', false)).toBe('PASS');
+    expect(looked('vetoed', 'clean', true)).toBe('VETO');
+  });
+
   it('clean but DEGRADED → ABSTAIN', () => {
     expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 2, degraded: true })).verdict).toBe('ABSTAIN');
   });

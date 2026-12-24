@@ -138,7 +138,11 @@ export function halEvidenceFromFactCheck(result: unknown, trace?: (t: HalAdapter
   // (labelled by provider) would satisfy the gate's own count too. fact-check.ts reports how many
   // distinct families said TRUE; fewer than two is a thin quorum, and so is a result that does not say.
   const agreeing = decision !== 'clean' ? families : typeof r.true_families === 'number' ? r.true_families : 0;
-  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded;
+  // A `clean` the WEB LOOKUP made (HAL_RETRIEVAL_ENABLED upgrades a flagged claim that two websites
+  // support) is not the families' answer: whoever writes a post can also write two websites. It is
+  // NOT_CHECKED here. The other direction stands: a lookup may still turn a `clean` into a veto.
+  const lookedUp = decision === 'clean' && !!r.retrieval && (r.retrieval.refined !== false || r.retrieval.pre_retrieval_decision !== 'clean');
+  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded && !lookedUp;
   trace?.({ decision, families_used: families, providers_used: providers, degraded, quorum_sufficient: quorumSufficient });
 
   // VETO is unconditional: factCheck only emits 'vetoed' with a real quorum, and the strongest
