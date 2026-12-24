@@ -28,6 +28,7 @@ import type { EvidenceSnippet } from './retrieval';
 import { asUntrustedField, newFenceTag, numericValue, untrustedBlock, untrustedDataRule, UNTRUSTED_TAG, wholeReplyObject } from '../services/judge-reply';
 import { grokApiKey } from '../providers/xai-key';
 import { PROVIDER_URLS } from '../egress/provider-hosts';
+import { assertPromptEgressAllowed } from '../selfhost/egress-guard';
 
 export type CragGrade = 'Correct' | 'Ambiguous' | 'Incorrect';
 
@@ -233,6 +234,7 @@ async function callGrader(
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const fence = newFenceTag();
   try {
+    assertPromptEgressAllowed(cfg.endpoint, 'prompt'); // DATA-LOCALITY BOUNDARY, as in fact-check.ts
     const res = await fetch(cfg.endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${cfg.apiKey}` },

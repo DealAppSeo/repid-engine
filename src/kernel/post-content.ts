@@ -7,8 +7,9 @@
  *
  * THE KERNEL STILL NEVER SEES THEM. takePostContent removes `post_args` before the request is parsed;
  * the kernel, the receipt and the ledger get the hash, as before. The text goes to the HAL quorum's
- * model providers and nowhere else: it is not stored, not logged, and never echoed in an answer. (HAL
- * logs a short, redacted copy of a provider's own error message, which could quote a word or two back.)
+ * model providers and, only where HAL_RETRIEVAL_ENABLED is on, to HAL's web-search providers: it is not
+ * stored, not logged, and never echoed in an answer. (HAL logs a short, redacted copy of a provider's
+ * own error message, which could quote a word or two back.)
  *
  * WHAT WAS CHECKED IS WHAT WAS HASHED. `post_args` must hash to the request's own `args_hash`, or the
  * call is refused: otherwise a caller could have a harmless sentence checked and post another one. And
