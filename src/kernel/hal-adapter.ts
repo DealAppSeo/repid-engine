@@ -148,7 +148,10 @@ export function halEvidenceFromFactCheck(result: unknown, trace?: (t: HalAdapter
   const lifted =
     decision === 'clean' &&
     ((!!lookup && (lookup.refined !== false || lookup.pre_retrieval_decision !== 'clean')) || (!!facts && facts.decision_before !== 'clean'));
-  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded && !lifted;
+  // Nor is one overruled by a single stronger model (HAL_ESCALATE_GROK can lift a veto that most families
+  // voted for, and leaves the family counts as they were): more families must say TRUE than FALSE.
+  const outvoted = decision === 'clean' && agreeing <= (typeof r.false_families === 'number' ? r.false_families : Infinity);
+  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded && !lifted && !outvoted;
   trace?.({ decision, families_used: families, providers_used: providers, degraded, quorum_sufficient: quorumSufficient });
 
   // VETO is unconditional: factCheck only emits 'vetoed' with a real quorum, and the strongest

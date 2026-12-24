@@ -21,6 +21,7 @@ function fcr(over: Partial<FactCheckResult> = {}): FactCheckResult {
     providers_used: 3,
     families_used: 3,
     true_families: 3,
+    false_families: 0,
     families: ['groq', 'gemini', 'deepseek'],
     agreement: 1,
     degraded: false,
@@ -89,6 +90,15 @@ describe('halEvidenceFromFactCheck — the mapping, fail-closed', () => {
     expect(gated('clean', 'vetoed', 'corroborated')).toBe('ABSTAIN');
     expect(gated('clean', 'clean', 'corroborated')).toBe('PASS');
     expect(gated('vetoed', 'clean', 'contradicted')).toBe('VETO');
+  });
+
+  it('clean although as many families said FALSE as TRUE → ABSTAIN (one stronger model lifted the veto)', () => {
+    const split = (t: number, f: number | undefined) =>
+      halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 5, true_families: t, false_families: f })).verdict;
+    expect(split(2, 3)).toBe('ABSTAIN');
+    expect(split(2, 2)).toBe('ABSTAIN');
+    expect(split(3, 1)).toBe('PASS');
+    expect(split(3, undefined)).toBe('ABSTAIN'); // does not say: not a pass
   });
 
   it('clean but DEGRADED → ABSTAIN', () => {
