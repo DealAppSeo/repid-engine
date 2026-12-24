@@ -15,11 +15,14 @@ const PROVIDERS: FactCheckProviderCfg[] = ['alpha', 'beta', 'gamma'].map((n) => 
 const TEXT = 'Gold has the chemical symbol Au; select it -- not Ag.';
 const post = (args: unknown, over = {}) => postRequest({ args_hash: hashArgs(args), post_args: args, ...over });
 
+/** What went to a model provider, and what went anywhere else (the engine's own call log, over the database client). */
 let sent: string[] = [];
+let elsewhere: string[] = [];
 function answer(by: Record<string, 'TRUE' | 'FALSE' | 'UNCERTAIN'>): void {
   sent = [];
-  (global as any).fetch = jest.fn(async (url: string, init: { body: string }) => {
-    sent.push(init.body);
+  elsewhere = [];
+  (global as any).fetch = jest.fn(async (url: string, init?: { body?: unknown }) => {
+    (PROVIDERS.some((p) => String(url).startsWith(p.endpoint)) ? sent : elsewhere).push(String(init?.body ?? ''));
     const name = Object.keys(by).find((k) => String(url).includes(k));
     if (!name) throw new Error('ECONNREFUSED simulated');
     return { ok: true, status: 200, text: async () => '', json: async () => ({ choices: [{ message: { content: JSON.stringify({ verdict: by[name], confidence: 95 }) } }] }) } as any;
@@ -48,6 +51,7 @@ describe('a post sent with its text gets a real answer', () => {
     expect(sent.length).toBeGreaterThan(0);
     expect(sent.every((b) => b.includes('chemical symbol Au'))).toBe(true);
     expect(JSON.stringify(res.body)).not.toContain('chemical symbol');
+    expect(elsewhere.join()).not.toContain('chemical symbol');
     expect(receipts).toBe(0);
   });
   it('judged false → DENY(hal_vetoed)', async () => {
