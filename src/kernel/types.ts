@@ -101,7 +101,11 @@ export type ReasonCode =
   | 'impl_reference_mismatch'
   | 'capability_not_checked'
   | 'registry_empty'
-  | 'impl_class_mismatch';
+  | 'impl_class_mismatch'
+  // earned standing (enforcement only, flag-gated: see repid-standing.ts)
+  | 'repid_too_low'
+  | 'repid_spend_limit'
+  | 'repid_not_checked';
 
 export interface Reason {
   code: ReasonCode;
@@ -279,6 +283,16 @@ export type AuthorizationState =
   | { state: 'consumed' }
   | { state: 'not_checked'; detail: string };
 
+/**
+ * The agent's earned RepID, read by the gate (never supplied by the caller). `not_enforced` is the
+ * flag-OFF default (KERNEL_REPID_ENABLED unset): decide() records nothing, so receipts are unchanged.
+ * It can only add a refusal: no value of it raises a limit or passes a check the owner's policy failed.
+ */
+export type RepidState =
+  | { state: 'ok'; score: number; tier: string; may_act: boolean; /** null: the asset is not known to be USDC. */ max_spend_raw: string | null }
+  | { state: 'not_checked'; detail: string }
+  | { state: 'not_enforced' };
+
 export interface DecideInput {
   request: KernelRequest;
   /** Unix seconds. Injected so the decision is reproducible. */
@@ -292,6 +306,8 @@ export interface DecideInput {
    * so every existing caller and the flag-OFF path are byte-unchanged.
    */
   capability?: CapabilityState;
+  /** The agent's standing, when KERNEL_REPID_ENABLED armed it. Absent and `not_enforced` record nothing. */
+  repid_standing?: RepidState;
   /** Optional: absent and `unused` record nothing, so a first use is byte-unchanged. */
   authorization?: AuthorizationState;
 }
@@ -497,6 +513,8 @@ export type OwnerResolver = (agent: { agent_id: string; agent_name: string }) =>
 
 export type HalCheck = (request: KernelRequest) => Promise<HalEvidence>;
 
+export type RepidLookup = (request: KernelRequest) => Promise<RepidState>;
+
 export interface GateDeps {
   ledger: KernelLedger;
   resolveOwner: OwnerResolver;
@@ -511,6 +529,8 @@ export interface GateDeps {
    * check, never register — registration is boot-only.
    */
   capabilityRegistry?: ReadonlyCapabilityRegistry;
+  /** The agent's earned standing. Wired ONLY under KERNEL_REPID_ENABLED; absent → `not_enforced`. */
+  repidLookup?: RepidLookup;
   /** Chain reads for ERC-1271 / ERC-6492 smart-wallet owners. Absent → the default Base Sepolia client. */
   chain?: import('../services/wallet-signature').SignatureChain;
   env?: ReceiptEnv;

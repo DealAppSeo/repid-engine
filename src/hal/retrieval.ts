@@ -21,6 +21,7 @@
  *  - Keys are read from process.env (loaded from ../.env.master at boot) and NEVER printed.
  */
 import crypto from 'crypto';
+import { assertPromptEgressAllowed } from '../selfhost/egress-guard';
 
 /** Provenance travels with every snippet — the CRAG grader enforces it (drops sources missing it). */
 export interface EvidenceProvenance {
@@ -71,6 +72,9 @@ async function safeFetchJson(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    // DATA-LOCALITY BOUNDARY (ONLY_ATTESTATIONS_LEAVE): the search query IS the claim's text. Throws →
+    // caught below → no evidence. No-op when the flag is off or the search host is local.
+    assertPromptEgressAllowed(url, 'prompt');
     const res = await fetch(url, { ...init, signal: controller.signal });
     if (!res.ok) return null;
     return await res.json().catch(() => null);

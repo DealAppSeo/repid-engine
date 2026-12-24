@@ -19,7 +19,8 @@
  * not restricted. See boundAgentOf.
  *
  * Mounted AFTER authMiddleware. The global SQL-keyword sanitizer in index.ts runs first on POST
- * bodies and rejects `;` and `--`; a tool name containing either never reaches this file.
+ * bodies and rejects `;` and `--`; a tool name containing either never reaches this file. `post_args` on
+ * /decide is exempt (it is prose), because nothing here builds SQL from it or stores it.
  *
  * A CLIENT THAT OBEYS /decide IS CO-OPERATING. The kernel enforces where it WRAPS the tool
  * (`runUnderKernel`); a remote caller that is told DENY and proceeds anyway is not stopped by this
@@ -34,10 +35,12 @@ import { resolveAccountableRoot } from '../services/accountable-root';
 import { db } from '../db';
 import { dryDecision, reserveDecision } from '../kernel/gate';
 import { makeKernelHalCheck } from '../kernel/hal-adapter';
+import { takePostContent } from '../kernel/post-content';
+import { makeRepidLookup } from '../kernel/repid-standing';
 import { ownerEvidenceFromRoot, parseSignedPolicy, policyHash, verifyOwnerPolicy } from '../kernel/policy';
 import { PolicyNonceError, StoreLedger, createJsonlStore, createSupabaseStore } from '../kernel/store';
 import { indexKernelReceiptToDb } from '../kernel/receipt-db-index';
-import type { GateDeps, KernelReceipt, KernelSink, OwnerResolver, ReceiptSigner } from '../kernel/types';
+import type { GateDeps, HalCheck, KernelReceipt, KernelSink, OwnerResolver, ReceiptSigner } from '../kernel/types';
 import { KERNEL_RECEIPT_SIGNATURE_DOMAIN, kernelReceiptSigningKey, trustedKernelReceiptSigners } from '../kernel/receipt-signing';
 import { createCapabilityRegistry, logCapabilityRegistryEmpty, type CapabilityRegistry } from '../kernel/capability-registry';
 import { toSixClaimStatement, type InTotoStatement } from '../kernel/six-claims';
@@ -46,6 +49,8 @@ export type KernelRouteDeps = Pick<GateDeps, 'ledger' | 'resolveOwner'> &
   Partial<Omit<GateDeps, 'ledger' | 'resolveOwner'>> & {
     /** POST /decide RESERVES a spend it allows (reserveDecision, RT-4) instead of previewing it. Set by KERNEL_LEDGER_BACKEND=supabase. */
     decideReserves?: boolean;
+    /** HAL over the text of one post. Set by KERNEL_HAL_ENABLED; absent, `post_args` is an unknown field (400). */
+    halCheckFor?: (text: string) => HalCheck;
   };
 
 const accountableRootOwner: OwnerResolver = async (agent) => ownerEvidenceFromRoot(await resolveAccountableRoot(agent.agent_id));
@@ -67,13 +72,25 @@ function sixClaimsOrNull(r: KernelReceipt): InTotoStatement | null {
  * `true` is a decision for whoever owns production (Sean), not this code. Read as a literal
  * `process.env['NAME']` so the env-registry scan (known-env-vars.generated.ts) picks it up.
  *
- * NOTE on the HTTP surface: the kernel request carries only `args_hash`, never content, so even
- * with the flag ON the HTTP /decide path has no deliverable to check and HAL abstains → the post
- * stays NOT_CHECKED. The adapter produces a live PASS/FLAG/VETO only where a caller wraps a real
- * post tool with the deliverable in hand (see makeKernelHalCheck's resolveDeliverable).
+ * NOTE on the HTTP surface: the kernel request carries only `args_hash`, never content. With the flag
+ * ON a caller may send the post's arguments beside it as `post_args` (kernel/post-content.ts): they are
+ * checked against the hash, read by HAL, and dropped. Without them HAL abstains and the post stays
+ * NOT_CHECKED. With the flag OFF `post_args` is an unknown field, a 400, as it always was.
  */
 function kernelHalEnabled(): boolean {
   return (process.env['KERNEL_HAL_ENABLED'] ?? '').trim().toLowerCase() === 'true';
+}
+
+/**
+ * KERNEL_REPID_ENABLED — makes the gate read the agent's earned RepID (kernel/repid-standing.ts).
+ *
+ * DEFAULT OFF, and off is byte-identical to today: no lookup is wired and no RepID row is recorded. ON,
+ * a call the owner's policy allows is ALSO refused when the agent's tier does not act unattended, or
+ * when a spend is above the tier's allowance in `repid_permissions`; a score that cannot be read
+ * blocks. It can only tighten. Flipping it is a decision for whoever owns production (Sean).
+ */
+function kernelRepidEnabled(): boolean {
+  return (process.env['KERNEL_REPID_ENABLED'] ?? '').trim().toLowerCase() === 'true';
 }
 
 /**
@@ -164,7 +181,11 @@ export function defaultDeps(): KernelRouteDeps {
     },
     // Flag OFF ⇒ key absent ⇒ gate reads `hal_not_checked` (today's behavior, unchanged).
     // Flag ON ⇒ the real HAL adapter is consulted for a post. See kernelHalEnabled() above.
-    ...(kernelHalEnabled() ? { halCheck: makeKernelHalCheck() } : {}),
+    ...(kernelHalEnabled()
+      ? { halCheck: makeKernelHalCheck(), halCheckFor: (text: string) => makeKernelHalCheck({ resolveDeliverable: () => text }) }
+      : {}),
+    // Flag OFF ⇒ key absent ⇒ no RepID row, receipt byte-unchanged. ON ⇒ the standing can only refuse.
+    ...(kernelRepidEnabled() ? { repidLookup: makeRepidLookup(db) } : {}),
     // Flag OFF ⇒ key absent ⇒ no `capability` check, receipt byte-unchanged.
     // Flag ON ⇒ the kernel capability registry governs every class (fail-closed). Empty ⇒ registry_empty.
     ...(kernelCapabilityRegistryEnabled() ? { capabilityRegistry: kernelCapabilityRegistry() } : {}),
@@ -273,7 +294,13 @@ export function createKernelRouter(deps: KernelRouteDeps = defaultDeps()): Route
       return;
     }
     try {
-      const out = deps.decideReserves ? await reserveDecision(req.body, deps) : await dryDecision(req.body, deps);
+      const post = deps.halCheckFor ? takePostContent(req.body) : ({ state: 'absent', body: req.body } as const);
+      if (post.state === 'refused') {
+        res.status(400).json({ verdict: 'DENY', blocking: true, persisted: false, reasons: [{ code: 'malformed_request', detail: post.detail }] });
+        return;
+      }
+      const d: KernelRouteDeps = post.state === 'ok' ? { ...deps, halCheck: deps.halCheckFor!(post.text) } : deps;
+      const out = d.decideReserves ? await reserveDecision(post.body, d) : await dryDecision(post.body, d);
       if ('malformed' in out) {
         res.status(400).json({ verdict: 'DENY', blocking: true, persisted: false, reasons: out.malformed });
         return;

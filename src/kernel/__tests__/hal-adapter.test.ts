@@ -20,6 +20,8 @@ function fcr(over: Partial<FactCheckResult> = {}): FactCheckResult {
     verdicts: [],
     providers_used: 3,
     families_used: 3,
+    true_families: 3,
+    false_families: 0,
     families: ['groq', 'gemini', 'deepseek'],
     agreement: 1,
     degraded: false,
@@ -64,6 +66,39 @@ describe('halEvidenceFromFactCheck — the mapping, fail-closed', () => {
   it('clean with only ONE family → ABSTAIN (a single family can neither veto nor clear)', () => {
     const ev = halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 1, families: ['groq'], providers_used: 1 }));
     expect(ev.verdict).toBe('ABSTAIN');
+  });
+
+  it('clean where only ONE family said TRUE (true_families: 1) → ABSTAIN, whatever the attendance', () => {
+    expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: 1 })).verdict).toBe('ABSTAIN');
+    expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: 2 })).verdict).toBe('PASS');
+    // A result that does not say how many agreed is not a pass either.
+    expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: undefined })).verdict).toBe('ABSTAIN');
+  });
+
+  it('clean only because a web lookup upgraded it → ABSTAIN; a lookup that changed nothing, or vetoed, stands', () => {
+    const looked = (decision: 'clean' | 'vetoed', pre: string, refined: boolean) =>
+      halEvidenceFromFactCheck(fcr({ decision, retrieval: { pre_retrieval_decision: pre, refined } as never })).verdict;
+    for (const pre of ['flagged', 'vetoed', 'abstain']) expect(looked('clean', pre, true)).toBe('ABSTAIN');
+    expect(looked('clean', 'clean', false)).toBe('PASS');
+    expect(looked('vetoed', 'clean', true)).toBe('VETO');
+  });
+
+  it('clean only because our facts table lifted a flag or a veto → ABSTAIN; agreeing with the families stands', () => {
+    const gated = (decision: 'clean' | 'vetoed', before: 'clean' | 'flagged' | 'vetoed', verdict: 'corroborated' | 'contradicted') =>
+      halEvidenceFromFactCheck(fcr({ decision, ground_truth_gate: { verdict, decision_before: before, decision_after: decision } })).verdict;
+    expect(gated('clean', 'flagged', 'corroborated')).toBe('ABSTAIN');
+    expect(gated('clean', 'vetoed', 'corroborated')).toBe('ABSTAIN');
+    expect(gated('clean', 'clean', 'corroborated')).toBe('PASS');
+    expect(gated('vetoed', 'clean', 'contradicted')).toBe('VETO');
+  });
+
+  it('clean although as many families said FALSE as TRUE → ABSTAIN (one stronger model lifted the veto)', () => {
+    const split = (t: number, f: number | undefined) =>
+      halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 5, true_families: t, false_families: f })).verdict;
+    expect(split(2, 3)).toBe('ABSTAIN');
+    expect(split(2, 2)).toBe('ABSTAIN');
+    expect(split(3, 1)).toBe('PASS');
+    expect(split(3, undefined)).toBe('ABSTAIN'); // does not say: not a pass
   });
 
   it('clean but DEGRADED → ABSTAIN', () => {

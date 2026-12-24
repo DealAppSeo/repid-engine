@@ -27,7 +27,7 @@
  */
 import { keccak256, toUtf8Bytes } from 'ethers';
 import { canonicalJson } from '../services/owner-authorization';
-import { CALLER_ASSERTED_CLASS_NOTE, CAPABILITY_ENFORCED_CHECK, CUMULATIVE_TOTAL_NOTE, RECEIPT_UNSIGNED_NOTE, REQUIRED_CHECKS, TOTAL_CAP_SCOPE_NOTE, UNVERIFIED_CLASS_CHECKS, parseAmountRaw } from './decide';
+import { CALLER_ASSERTED_CLASS_NOTE, CAPABILITY_ENFORCED_CHECK, CUMULATIVE_TOTAL_NOTE, RECEIPT_UNSIGNED_NOTE, REPID_ENFORCED_CHECK, REQUIRED_CHECKS, TOTAL_CAP_SCOPE_NOTE, UNVERIFIED_CLASS_CHECKS, parseAmountRaw, repidRequiredChecks } from './decide';
 import { KERNEL_RECEIPT_SIGNATURE_DOMAIN, kernelReceiptSigningKey, signerFromPublicKey, trustedKernelReceiptSigners, verifyEd25519 } from './receipt-signing';
 import type {
   ChainTip,
@@ -528,6 +528,12 @@ export function validateReceipt(receipt: unknown, ctx: ValidateContext = {}): Re
     const enforced = d.checks.some((c) => c.name === CAPABILITY_ENFORCED_CHECK);
     if (enforced && d.checks.find((c) => c.name === 'capability')?.outcome !== 'PASS') {
       add('allow_missing_required_check', 'decision.checks.capability', 'an enforced ALLOW must rest on a PASS capability check');
+    }
+    // The same for RepID: the marker says the standing was enforced, so its rows must be there and PASS.
+    if (d.checks.some((c) => c.name === REPID_ENFORCED_CHECK)) {
+      for (const name of repidRequiredChecks(cls)) {
+        if (d.checks.find((c) => c.name === name)?.outcome !== 'PASS') add('allow_missing_required_check', `decision.checks.${name}`, 'an ALLOW under RepID enforcement must rest on a PASS standing');
+      }
     }
   } else if (d.reasons.length === 0) {
     add('refusal_without_reason', 'decision.reasons', 'a DENY or NOT_CHECKED must say why');
