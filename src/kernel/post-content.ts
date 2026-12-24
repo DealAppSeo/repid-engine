@@ -44,6 +44,8 @@ export function renderPostArgs(args: unknown): string {
   };
   const walk = (value: unknown, path: string, depth: number): void => {
     if (depth > MAX_DEPTH || path.length > MAX_POST_CONTENT_CHARS) throw new PostTooLargeError();
+    // 1e999 parses to Infinity, which is hashed as null: HAL would read one thing and the hash name another.
+    if (typeof value === 'number' && !Number.isFinite(value)) throw new Error('not a JSON number');
     if (value === null || typeof value !== 'object') {
       emit(path, String(value));
       return;

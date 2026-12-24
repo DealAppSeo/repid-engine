@@ -129,6 +129,11 @@ describe('what was checked is what was hashed', () => {
     expect(() => renderPostArgs({ ['k'.repeat(1_000)]: many })).toThrow();
     expect(reads).toBeLessThan(50);
   });
+  it('a number too big for JSON is refused: it hashes as null, and HAL would read Infinity', () => {
+    const post_args = JSON.parse('{"text":"a","n":1e999}');
+    expect(hashArgs(post_args)).toBe(hashArgs({ text: 'a', n: null }));
+    expect(takePostContent({ tool: { class: 'post' }, args_hash: hashArgs(post_args), post_args }).state).toBe('refused');
+  });
   it('arguments nested past the stack are refused, not thrown', () => {
     let deep: unknown = 'x';
     for (let i = 0; i < 200_000; i++) deep = [deep];
