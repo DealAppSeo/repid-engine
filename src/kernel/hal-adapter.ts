@@ -54,6 +54,9 @@
  * are type-only imports, erased at compile time.
  */
 import type { FactCheckOpts, FactCheckProviderCfg, FactCheckResult } from '../hal/fact-check';
+import { scanForInjection } from '../hal/injection-guard'; // pure: no imports of its own, no env
+import { asUntrustedField } from '../services/judge-reply'; // pure too
+import { MAX_POST_CONTENT_CHARS } from './post-content';
 import type { HalCheck, HalEvidence, KernelRequest } from './types';
 
 /**
@@ -133,8 +136,8 @@ export function halEvidenceFromFactCheck(result: unknown, trace?: (t: HalAdapter
   // A `clean` needs the AGREEMENT to be disjoint, not just the attendance: two hosts of one model
   // family saying TRUE while a third family is UNCERTAIN is `clean` with families_used 2, and its votes
   // (labelled by provider) would satisfy the gate's own count too. fact-check.ts reports how many
-  // distinct families said TRUE; when it does, fewer than two is a thin quorum.
-  const agreeing = decision === 'clean' && typeof r.true_families === 'number' ? r.true_families : families;
+  // distinct families said TRUE; fewer than two is a thin quorum, and so is a result that does not say.
+  const agreeing = decision !== 'clean' ? families : typeof r.true_families === 'number' ? r.true_families : 0;
   const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded;
   trace?.({ decision, families_used: families, providers_used: providers, degraded, quorum_sufficient: quorumSufficient });
 
@@ -191,6 +194,13 @@ export function makeKernelHalCheck(opts: KernelHalCheckOpts = {}): HalCheck {
       // No content reached the kernel (only a hash). NOT a pass — the post is not cleared.
       return abstain('hal-fact-check/no-deliverable');
     }
+    // The text is the agent's, and the agent wants a PASS. The prompt already fences it off
+    // (fact-check.ts providerBody); text that also reads as instructions to the checker is not cleared.
+    // /hal/evaluate only reports this scan by default. Here a pass lets something through, so one match blocks.
+    // Scanned as the checkers will see it, so an invisible character inside a word does not hide it.
+    if (scanForInjection(asUntrustedField(deliverable, MAX_POST_CONTENT_CHARS)).decision !== 'allow') return abstain(VERDICT_METHOD);
+    // The checkers are shown this much and no more, so a verdict on longer text is not a verdict on the post.
+    if (deliverable.length > MAX_POST_CONTENT_CHARS) return abstain(VERDICT_METHOD);
     // Lazy-require the heavy quorum module ONLY on the flag-on path (see the load-time note above).
     const hal = opts.factCheck ? null : (require('../hal/fact-check') as typeof import('../hal/fact-check'));
     const factCheckFn: FactCheckFn = opts.factCheck ?? hal!.factCheck;

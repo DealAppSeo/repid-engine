@@ -17,24 +17,45 @@
  */
 import { hashArgs } from './receipt';
 
-/** The same ceiling /hal/evaluate puts on a text. Longer is refused, never cut: HAL must read all of it. */
-export const MAX_POST_CONTENT_CHARS = 8_000;
+/**
+ * As much text as HAL's checkers are shown: fact-check.ts cuts a statement at HAL_JUDGED_CHARS (a test
+ * pins the two together). A longer post is refused, never cut, or a true opening could carry an unread
+ * ending to an ALLOW.
+ */
+export const MAX_POST_CONTENT_CHARS = 1_200;
+/** Deeper than any real post. Bounds the walk where nesting adds no text (empty names). */
+const MAX_DEPTH = 32;
 const PLAIN_BODY_KEYS = new Set(['text', 'content', 'body', 'message']);
 
-function collect(value: unknown, path: string, out: Array<[string, string]>): void {
-  if (value === null || value === undefined || typeof value === 'boolean') {
-    if (path) out.push([path, String(value)]);
-  } else if (typeof value === 'object') {
-    for (const [k, v] of Object.entries(value)) collect(v, path ? `${path}.${k}` : k, out);
-  } else out.push([path, String(value)]);
-}
+export class PostTooLargeError extends Error {}
 
-/** One plain text field reads as itself; anything richer reads as `field: value` lines. */
+/** One plain text field reads as itself; anything richer reads as `field: value` lines. Throws PostTooLargeError. */
 export function renderPostArgs(args: unknown): string {
   const leaves: Array<[string, string]> = [];
-  collect(args, '', leaves);
+  // THE BUDGET IS SPENT WHILE WALKING, not measured afterwards: a long name is repeated in front of every
+  // value under it, so a small request could otherwise be expanded into hundreds of megabytes first.
+  let used = 0;
+  const emit = (path: string, value: string): void => {
+    used += path.length + value.length;
+    if (used > MAX_POST_CONTENT_CHARS) throw new PostTooLargeError();
+    leaves.push([path, value]);
+  };
+  const walk = (value: unknown, path: string, depth: number): void => {
+    if (depth > MAX_DEPTH || path.length > MAX_POST_CONTENT_CHARS) throw new PostTooLargeError();
+    if (value === null || typeof value !== 'object') {
+      emit(path, String(value));
+      return;
+    }
+    const keys = Object.keys(value);
+    // An empty {} or [] still has a name, and the name is text somebody will read.
+    if (keys.length === 0) emit(path, '');
+    for (const k of keys) walk((value as Record<string, unknown>)[k], path ? `${path}.${k}` : k, depth + 1);
+  };
+  walk(args, '', 0);
   if (leaves.length === 1 && (leaves[0]![0] === '' || PLAIN_BODY_KEYS.has(leaves[0]![0]))) return leaves[0]![1];
-  return leaves.map(([k, v]) => (k ? `${k}: ${v}` : v)).join('\n');
+  const text = leaves.map(([k, v]) => (k ? `${k}: ${v}` : v)).join('\n');
+  if (text.length > MAX_POST_CONTENT_CHARS) throw new PostTooLargeError(); // the separators count too
+  return text;
 }
 
 export type PostContent =
@@ -48,11 +69,10 @@ export function takePostContent(raw: unknown): PostContent {
   const { post_args: args, ...body } = raw as Record<string, unknown>;
   if ((body['tool'] as { class?: unknown } | null | undefined)?.class !== 'post') return { state: 'refused', detail: 'post_args is only for a post' };
   try {
+    const text = renderPostArgs(args); // first: it is bounded, and it bounds what is then hashed
     if (typeof body['args_hash'] !== 'string' || hashArgs(args) !== body['args_hash'].toLowerCase()) return { state: 'refused', detail: 'post_args does not hash to args_hash' };
-    const text = renderPostArgs(args);
-    if (text.length > MAX_POST_CONTENT_CHARS) return { state: 'refused', detail: `post_args is over ${MAX_POST_CONTENT_CHARS} characters of text` };
     return { state: 'ok', body, text };
-  } catch {
-    return { state: 'refused', detail: 'post_args could not be read' }; // e.g. nested past the stack
+  } catch (e) {
+    return { state: 'refused', detail: e instanceof PostTooLargeError ? `post_args is over the ${MAX_POST_CONTENT_CHARS} characters HAL reads` : 'post_args could not be read' };
   }
 }

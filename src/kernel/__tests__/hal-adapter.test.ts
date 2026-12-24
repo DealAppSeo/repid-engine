@@ -20,6 +20,7 @@ function fcr(over: Partial<FactCheckResult> = {}): FactCheckResult {
     verdicts: [],
     providers_used: 3,
     families_used: 3,
+    true_families: 3,
     families: ['groq', 'gemini', 'deepseek'],
     agreement: 1,
     degraded: false,
@@ -69,6 +70,8 @@ describe('halEvidenceFromFactCheck — the mapping, fail-closed', () => {
   it('clean where only ONE family said TRUE (true_families: 1) → ABSTAIN, whatever the attendance', () => {
     expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: 1 })).verdict).toBe('ABSTAIN');
     expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: 2 })).verdict).toBe('PASS');
+    // A result that does not say how many agreed is not a pass either.
+    expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: undefined })).verdict).toBe('ABSTAIN');
   });
 
   it('clean but DEGRADED → ABSTAIN', () => {
