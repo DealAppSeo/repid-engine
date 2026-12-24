@@ -405,6 +405,10 @@ app.use((req, res, next) => {
   // The handler builds no SQL from them and stores none of them. See src/routes/pai-corrections.ts.
   if (req.path.startsWith('/api/v1/pai/')) return next();
   const SKIP_SANITIZER_KEYS = new Set(['description', 'success_criteria', 'expected_output', 'notes', 'title', 'constitution_text', 'interest', 'linkedin', 'github', 'notes_text']);
+  // The trust gate: `post_args` is the text of a post, so it holds ';' and "select" as a matter of
+  // course. HAL reads it; it reaches no query and is not stored (src/kernel/post-content.ts). Only that
+  // field, only on that route: every other field of a decision is still scanned.
+  if (req.path === '/api/v1/kernel/decide') SKIP_SANITIZER_KEYS.add('post_args');
   const sanitizeObj = (obj: any) => {
     for (const key in obj) {
       if (SKIP_SANITIZER_KEYS.has(key)) continue;

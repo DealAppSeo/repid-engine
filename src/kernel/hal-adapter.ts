@@ -80,9 +80,9 @@ function abstain(method: string, votes: HalEvidence['votes'] = []): HalEvidence 
 
 /**
  * Map each counted (non-ERROR, non-late) provider verdict to a kernel vote. An ERROR provider did
- * not respond, so it is not a vote. The `family` label is the responding PROVIDER's name: the
- * kernel never gates on it (the gate reads `verdict`, which already reflects HAL's family-aware
- * quorum), so this file deliberately does NOT re-derive model families — that truth lives in one
+ * not respond, so it is not a vote. The `family` label is the responding PROVIDER's name, so the
+ * gate's own count of these labels (gate.ts passIsBacked) counts HOSTS, not model families. The
+ * family rule is therefore applied to `true_families` in halEvidenceFromFactCheck, and this file deliberately does NOT re-derive model families — that truth lives in one
  * place, `fact-check.ts::familyOf`, and importing it here is what the load-time note above forbids.
  */
 function votesFrom(result: Partial<FactCheckResult>): HalEvidence['votes'] {
@@ -130,7 +130,12 @@ export function halEvidenceFromFactCheck(result: unknown, trace?: (t: HalAdapter
     return abstain(VERDICT_METHOD, votes);
   }
 
-  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && !degraded;
+  // A `clean` needs the AGREEMENT to be disjoint, not just the attendance: two hosts of one model
+  // family saying TRUE while a third family is UNCERTAIN is `clean` with families_used 2, and its votes
+  // (labelled by provider) would satisfy the gate's own count too. fact-check.ts reports how many
+  // distinct families said TRUE; when it does, fewer than two is a thin quorum.
+  const agreeing = decision === 'clean' && typeof r.true_families === 'number' ? r.true_families : families;
+  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded;
   trace?.({ decision, families_used: families, providers_used: providers, degraded, quorum_sufficient: quorumSufficient });
 
   // VETO is unconditional: factCheck only emits 'vetoed' with a real quorum, and the strongest
@@ -164,9 +169,9 @@ export interface KernelHalCheckOpts {
   /**
    * How to obtain the content to fact-check from a kernel request.
    *
-   * THE KERNEL REQUEST CARRIES ONLY `args_hash`, NEVER CONTENT (types.ts) — so over the HTTP kernel
-   * route there is nothing to check and the default returns null, which makes HAL ABSTAIN and the
-   * post stay blocked (NOT_CHECKED). A caller that wraps a real post tool with the deliverable in
+   * THE KERNEL REQUEST CARRIES ONLY `args_hash`, NEVER CONTENT (types.ts) — so the default returns
+   * null, which makes HAL ABSTAIN and the post stay blocked (NOT_CHECKED). Over HTTP the route
+   * supplies a resolver when the caller sent `post_args` (post-content.ts). A caller that wraps a real post tool with the deliverable in
    * hand supplies this resolver and gets a live verdict. A resolver is never allowed to turn "no
    * content" into a pass: a null/empty deliverable is ABSTAIN.
    */

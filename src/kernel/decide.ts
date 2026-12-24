@@ -217,6 +217,15 @@ export const UNVERIFIED_CLASS_CHECKS: Readonly<Record<'read' | 'other', readonly
  */
 export const CAPABILITY_ENFORCED_CHECK = 'capability_enforced';
 
+/**
+ * The same idea for RepID (KERNEL_REPID_ENABLED): the marker is recorded whenever the standing was
+ * enforced, and receipt.ts then refuses an ALLOW without these rows. OFF records none of them.
+ */
+export const REPID_ENFORCED_CHECK = 'repid_enforced';
+export function repidRequiredChecks(cls: ToolClass): readonly string[] {
+  return cls === 'spend' ? ['repid_standing', 'repid_spend_limit'] : ['repid_standing'];
+}
+
 /** Standing statements about what no kernel decision establishes in the MVP. */
 export const CUMULATIVE_TOTAL_NOTE = 'cumulative_total (no atomic reservation)';
 /**
@@ -517,7 +526,35 @@ export function decide(input: DecideInput): DecisionLeg {
     });
   }
 
-  // 6.6 the one-use authorization (P0-TK-04/05, P0-I3-16). Recorded only when it is NOT usable, so a
+  // 6.6 earned standing (RepID) — present ONLY under enforcement. It sits BESIDE the owner's limits and
+  // can only refuse: nothing here feeds `effective`, so a high score never buys more than the owner signed.
+  const repid = input.repid;
+  const repidOn = !!repid && repid.state !== 'not_enforced';
+  if (repidOn) record(REPID_ENFORCED_CHECK, 'PASS', 'repid-standing');
+  if (repid?.state === 'not_checked') {
+    record('repid_standing', 'NOT_CHECKED', 'repid-standing', { code: 'repid_not_checked', detail: repid.detail });
+    if (cls === 'spend') skip('repid_spend_limit', 'RepID not checked');
+  } else if (repid?.state === 'ok') {
+    record('repid_standing', repid.may_act ? 'PASS' : 'FAIL', 'repid-standing', repid.may_act ? undefined : {
+      code: 'repid_too_low',
+      detail: `RepID ${repid.score} is ${repid.tier}: at this tier every consequential action goes to a person`,
+    });
+    if (cls === 'spend') {
+      const amt = parseAmountRaw(request.amount_raw);
+      if (!amt.ok) skip('repid_spend_limit', 'amount invalid');
+      else if (repid.max_spend_raw === null) {
+        record('repid_spend_limit', 'NOT_CHECKED', 'repid-standing', { code: 'repid_not_checked', detail: 'the RepID allowance is in USDC and this asset is not known to be USDC' });
+      } else {
+        const within = amt.value <= safeBig(repid.max_spend_raw);
+        record('repid_spend_limit', within ? 'PASS' : 'FAIL', 'repid-standing', within ? undefined : {
+          code: 'repid_spend_limit',
+          detail: `amount ${amt.value} exceeds what ${repid.tier} may spend unattended (${repid.max_spend_raw})`,
+        });
+      }
+    }
+  }
+
+  // 6.7 the one-use authorization (P0-TK-04/05, P0-I3-16). Recorded only when it is NOT usable, so a
   // first use is byte-unchanged; the ALLOW decision row itself is the consumption (store.ts).
   const auth = input.authorization;
   if (auth?.state === 'consumed') {
@@ -539,6 +576,7 @@ export function decide(input: DecideInput): DecisionLeg {
     ? [
         ...REQUIRED_CHECKS[cls],
         ...(capabilityRequired ? ['capability'] : []),
+        ...(repidOn ? repidRequiredChecks(cls) : []),
         ...(classUnverified ? UNVERIFIED_CLASS_CHECKS[cls as 'read' | 'other'] : []),
         ...(classUnverified && halRow ? ['hal_verdict'] : []),
       ]

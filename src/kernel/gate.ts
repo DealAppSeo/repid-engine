@@ -43,6 +43,7 @@ import type {
   OwnerEvidence,
   PolicyEvidence,
   Reason,
+  RepidState,
   RunOptions,
   SpentEvidence,
 } from './types';
@@ -68,6 +69,7 @@ export interface Assessment {
   spent: SpentEvidence;
   hal: HalState;
   capability: CapabilityState;
+  repid: RepidState;
   /**
    * Under capability enforcement, the REGISTERED implementation the screen resolved and the gate must
    * run — reference-equal to the caller's declared closure, verified in `assess` (Draft 3). Null when
@@ -220,6 +222,24 @@ function gatherCapability(
 }
 
 /**
+ * The agent's earned standing. Not asked for a `read` whose class the registry vouches for: every tier
+ * may read. A caller-asserted `read` could be anything, so it is held to the standing of an action,
+ * the way UNVERIFIED_CLASS_CHECKS holds it to the owner's spend authority.
+ */
+async function gatherRepid(deps: GateDeps, req: KernelRequest): Promise<RepidState> {
+  if (!deps.repidLookup) return { state: 'not_enforced' };
+  if (req.tool.class === 'read' && deps.capabilityRegistry) return { state: 'not_enforced' };
+  const unreadable: RepidState = { state: 'not_checked', detail: 'the RepID score could not be read' };
+  try {
+    const s = await deps.repidLookup(req);
+    // Once wired, the lookup cannot switch itself off: only a readable standing or a refusal comes back.
+    return s?.state === 'ok' || s?.state === 'not_checked' ? s : unreadable;
+  } catch {
+    return unreadable;
+  }
+}
+
+/**
  * Everything up to and including decide(). No writes, no tool. Shared by the gate and the dry route.
  *
  * `candidate` is the EXECUTING closure, threaded through so the capability screen can verify, by
@@ -232,17 +252,18 @@ export async function assess(request: KernelRequest, deps: GateDeps, candidate?:
   const now = (deps.now ?? Date.now)();
 
   // Independent reads. Each one's failure is its own NOT_CHECKED, never another one's.
-  const [owner, policy] = await Promise.all([
+  const [owner, policy, repid] = await Promise.all([
     gatherOwner(deps, request),
     loadPolicyEvidence(deps.policySource ?? { latest: (subject) => deps.ledger.latestPolicy(subject) }, request.agent.agent_id, deps.chain),
+    gatherRepid(deps, request),
   ]);
   const spent = await gatherSpent(deps, request, policy, now);
   const worthAsking = owner.status === 'resolved' && policy.state === 'loaded' && policy.signature === 'VERIFIED';
   const hal = await gatherHal(deps, request, worthAsking);
   const { capability, run: capabilityRun } = gatherCapability(deps, request, policy, candidate);
 
-  const decision = decide({ request, now_s: Math.floor(now / 1000), owner, policy, spent, hal, capability });
-  return { request, owner, policy, spent, hal, capability, capabilityRun, decision, now };
+  const decision = decide({ request, now_s: Math.floor(now / 1000), owner, policy, spent, hal, capability, repid });
+  return { request, owner, policy, spent, hal, capability, repid, capabilityRun, decision, now };
 }
 
 /**
@@ -265,7 +286,7 @@ function decideUnderLock(a: Assessment, view: LedgerView | undefined): DecisionL
       }
     }
   }
-  return decide({ request, now_s: Math.floor(a.now / 1000), owner: a.owner, policy, spent, hal: a.hal, capability: a.capability, authorization });
+  return decide({ request, now_s: Math.floor(a.now / 1000), owner: a.owner, policy, spent, hal: a.hal, capability: a.capability, repid: a.repid, authorization });
 }
 
 /** Objects, arrays, and functions. Null and scalars are not opaque. */
