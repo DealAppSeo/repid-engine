@@ -66,6 +66,11 @@ describe('halEvidenceFromFactCheck — the mapping, fail-closed', () => {
     expect(ev.verdict).toBe('ABSTAIN');
   });
 
+  it('clean where only ONE family said TRUE (true_families: 1) → ABSTAIN, whatever the attendance', () => {
+    expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: 1 })).verdict).toBe('ABSTAIN');
+    expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 3, true_families: 2 })).verdict).toBe('PASS');
+  });
+
   it('clean but DEGRADED → ABSTAIN', () => {
     expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 2, degraded: true })).verdict).toBe('ABSTAIN');
   });

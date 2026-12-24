@@ -119,6 +119,18 @@ describe('GAP 1: the real HAL quorum, mapped through the adapter, into the kerne
     expect(tool).toHaveBeenCalledTimes(0);
   });
 
+  it('two HOSTS of one model family saying TRUE while a third is unsure is one opinion → not a pass, the post never runs', async () => {
+    const oneFamily: FactCheckProviderCfg[] = [{ ...THREE[0]!, family: 'same' }, { ...THREE[1]!, family: 'same' }, THREE[2]!];
+    const answers = { groq: { kind: 'ok', verdict: 'TRUE' }, cerebras: { kind: 'ok', verdict: 'TRUE' }, fireworks: { kind: 'ok', verdict: 'UNCERTAIN' } } as const;
+    mockFetch({ ...answers });
+    const thin = await runPost(realHalCheck(oneFamily));
+    expect(thin.out.verdict).toBe('NOT_CHECKED');
+    expect(thin.tool).toHaveBeenCalledTimes(0);
+    // The control: the same three answers from three different families do clear it.
+    mockFetch({ ...answers });
+    expect((await runPost(realHalCheck(THREE))).out.verdict).toBe('ALLOW');
+  });
+
   it('total provider outage → NOT_CHECKED, the post never runs', async () => {
     mockFetch({ groq: { kind: 'down' }, cerebras: { kind: 'down' } });
     const { out, tool } = await runPost(realHalCheck(TWO));
