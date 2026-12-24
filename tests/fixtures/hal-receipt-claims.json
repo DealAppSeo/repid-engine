@@ -23,7 +23,7 @@
       "near_miss": "CI passed.",
       "decision": "flagged", "families": ["llama", "gemini"],
       "votes": [["groq", "llama-3.3-70b", "UNCERTAIN"], ["gemini", "gemini-2.5-flash", "TRUE"]],
-      "expect": { "verdict": "SUPPORTED", "reason": "quorum_flagged" }
+      "expect": { "verdict": "NOT_CHECKED", "reason": "flagged_not_confirmed" }
     },
     {
       "id": "per-line-1",

@@ -8,11 +8,17 @@
  * under its own domain, so a HAL receipt signature can never be replayed as a kernel receipt or the
  * other way round.
  *
- * Verdicts are the eval ruler's (scripts/hal-eval/metrics.ts, scoring v3), so a receipt and an F1
- * row can never disagree about one item:
+ * Verdicts follow the eval ruler (scripts/hal-eval/metrics.ts, scoring v3) with one deliberate
+ * difference, on `flagged`:
  *   CONTRADICTED  fact-check mode, >= 2 families, decision vetoed, and at least one checker voted FALSE
- *   SUPPORTED     fact-check mode, >= 2 families, decision clean or flagged (`decision` stays visible)
+ *   SUPPORTED     fact-check mode, >= 2 families, decision clean
  *   NOT_CHECKED   everything else, ALWAYS with a reason code. Never a pass, never a zero-score fail.
+ *
+ * The difference: the ruler scores a `flagged` row on two or more families as a negative answer
+ * ("not a hallucination"), so it counts with the supported claims there. A receipt does not. `flagged`
+ * means HAL did not confirm the claim (a split, one FALSE vote, every checker UNCERTAIN), and a
+ * signature must not say SUPPORTED for it. It reads NOT_CHECKED `flagged_not_confirmed`; `decision`
+ * and `votes` stay in the receipt. So an F1 row and a receipt CAN differ on a flagged item.
  *
  * Off by default. withVerdictReceiptId attaches it only when HAL_SIGNED_RECEIPT_ENABLED is exactly
  * `true`; with the flag on and no KERNEL_RECEIPT_SIGNING_KEY it attaches an unsigned body marked
@@ -103,7 +109,7 @@ function votesOf(v: HalVerdictLike): ReceiptVote[] {
     .sort((a, b) => (a.provider + a.model).localeCompare(b.provider + b.model));
 }
 
-/** The three-way verdict and its reason, on the eval ruler's rules (scoring v3). */
+/** The three-way verdict and its reason: the eval ruler's rules (scoring v3), stricter on `flagged` (see the header). */
 export function receiptVerdictOf(v: HalVerdictLike, votes: ReceiptVote[], familiesUsed: number): { verdict: ReceiptVerdict; reason: string } {
   if (v.mode !== 'fact-check') return { verdict: 'NOT_CHECKED', reason: `not_fact_check_mode:${v.mode ?? 'unknown'}` };
   if (votes.length === 0 || votes.every((x) => x.verdict === 'ERROR')) {
@@ -117,7 +123,8 @@ export function receiptVerdictOf(v: HalVerdictLike, votes: ReceiptVote[], famili
       ? { verdict: 'CONTRADICTED', reason: 'quorum_veto' }
       : { verdict: 'NOT_CHECKED', reason: 'veto_without_false_vote' };
   }
-  if (v.decision === 'clean' || v.decision === 'flagged') return { verdict: 'SUPPORTED', reason: `quorum_${v.decision}` };
+  if (v.decision === 'clean') return { verdict: 'SUPPORTED', reason: 'quorum_clean' };
+  if (v.decision === 'flagged') return { verdict: 'NOT_CHECKED', reason: 'flagged_not_confirmed' };
   return { verdict: 'NOT_CHECKED', reason: `unknown_decision:${v.decision}` };
 }
 
