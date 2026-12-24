@@ -82,6 +82,15 @@ describe('halEvidenceFromFactCheck — the mapping, fail-closed', () => {
     expect(looked('vetoed', 'clean', true)).toBe('VETO');
   });
 
+  it('clean only because our facts table lifted a flag or a veto → ABSTAIN; agreeing with the families stands', () => {
+    const gated = (decision: 'clean' | 'vetoed', before: 'clean' | 'flagged' | 'vetoed', verdict: 'corroborated' | 'contradicted') =>
+      halEvidenceFromFactCheck(fcr({ decision, ground_truth_gate: { verdict, decision_before: before, decision_after: decision } })).verdict;
+    expect(gated('clean', 'flagged', 'corroborated')).toBe('ABSTAIN');
+    expect(gated('clean', 'vetoed', 'corroborated')).toBe('ABSTAIN');
+    expect(gated('clean', 'clean', 'corroborated')).toBe('PASS');
+    expect(gated('vetoed', 'clean', 'contradicted')).toBe('VETO');
+  });
+
   it('clean but DEGRADED → ABSTAIN', () => {
     expect(halEvidenceFromFactCheck(fcr({ decision: 'clean', families_used: 2, degraded: true })).verdict).toBe('ABSTAIN');
   });

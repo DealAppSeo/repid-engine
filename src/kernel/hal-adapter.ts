@@ -138,11 +138,17 @@ export function halEvidenceFromFactCheck(result: unknown, trace?: (t: HalAdapter
   // (labelled by provider) would satisfy the gate's own count too. fact-check.ts reports how many
   // distinct families said TRUE; fewer than two is a thin quorum, and so is a result that does not say.
   const agreeing = decision !== 'clean' ? families : typeof r.true_families === 'number' ? r.true_families : 0;
-  // A `clean` the WEB LOOKUP made (HAL_RETRIEVAL_ENABLED upgrades a flagged claim that two websites
-  // support) is not the families' answer: whoever writes a post can also write two websites. It is
-  // NOT_CHECKED here. The other direction stands: a lookup may still turn a `clean` into a veto.
-  const lookedUp = decision === 'clean' && !!r.retrieval && (r.retrieval.refined !== false || r.retrieval.pre_retrieval_decision !== 'clean');
-  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded && !lookedUp;
+  // A `clean` that something OTHER than the families made is not the families' answer, so it is
+  // NOT_CHECKED here. HAL has two such steps: the web lookup (HAL_RETRIEVAL_ENABLED lifts a flagged claim
+  // that two websites support, and whoever writes a post can also write two websites), and our own facts
+  // table (on by default; it lifts a veto when it recognises one fact, which says nothing about the rest
+  // of a post). The other direction stands: either step may still turn a `clean` into a veto.
+  const lookup = r.retrieval;
+  const facts = r.ground_truth_gate;
+  const lifted =
+    decision === 'clean' &&
+    ((!!lookup && (lookup.refined !== false || lookup.pre_retrieval_decision !== 'clean')) || (!!facts && facts.decision_before !== 'clean'));
+  const quorumSufficient = families >= MIN_DISJOINT_FAMILIES && agreeing >= MIN_DISJOINT_FAMILIES && !degraded && !lifted;
   trace?.({ decision, families_used: families, providers_used: providers, degraded, quorum_sufficient: quorumSufficient });
 
   // VETO is unconditional: factCheck only emits 'vetoed' with a real quorum, and the strongest
