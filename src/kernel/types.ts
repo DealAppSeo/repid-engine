@@ -307,7 +307,7 @@ export interface DecideInput {
    */
   capability?: CapabilityState;
   /** The agent's standing, when KERNEL_REPID_ENABLED armed it. Absent and `not_enforced` record nothing. */
-  repid?: RepidState;
+  repid_standing?: RepidState;
   /** Optional: absent and `unused` record nothing, so a first use is byte-unchanged. */
   authorization?: AuthorizationState;
 }

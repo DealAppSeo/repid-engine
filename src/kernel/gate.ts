@@ -262,7 +262,7 @@ export async function assess(request: KernelRequest, deps: GateDeps, candidate?:
   const hal = await gatherHal(deps, request, worthAsking);
   const { capability, run: capabilityRun } = gatherCapability(deps, request, policy, candidate);
 
-  const decision = decide({ request, now_s: Math.floor(now / 1000), owner, policy, spent, hal, capability, repid });
+  const decision = decide({ request, now_s: Math.floor(now / 1000), owner, policy, spent, hal, capability, repid_standing: repid });
   return { request, owner, policy, spent, hal, capability, repid, capabilityRun, decision, now };
 }
 
@@ -286,7 +286,7 @@ function decideUnderLock(a: Assessment, view: LedgerView | undefined): DecisionL
       }
     }
   }
-  return decide({ request, now_s: Math.floor(a.now / 1000), owner: a.owner, policy, spent, hal: a.hal, capability: a.capability, repid: a.repid, authorization });
+  return decide({ request, now_s: Math.floor(a.now / 1000), owner: a.owner, policy, spent, hal: a.hal, capability: a.capability, repid_standing: a.repid, authorization });
 }
 
 /** Objects, arrays, and functions. Null and scalars are not opaque. */

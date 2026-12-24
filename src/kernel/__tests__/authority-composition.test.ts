@@ -11,18 +11,20 @@
  *   C. A missing or unreadable input is never an ALLOW (DENY or NOT_CHECKED only).
  *   D. RepID, tier and stake are NOT authority inputs. The request parser rejects them, and if one
  *      is smuggled onto the decide() input object it changes nothing. RepID can therefore never
- *      raise authority above the owner's grant — it is not wired in at all.
+ *      raise authority above the owner's grant.
+ *   E. RepID ELIGIBILITY (KERNEL_REPID_ENABLED, off by default) is the second term of min(owner grant,
+ *      RepID eligibility, safety floor). It arrives only as evidence the gate read (`repid_standing`),
+ *      and adding it can turn an ALLOW into a refusal, never a refusal into an ALLOW.
  *
  * What these tests do NOT establish (say so, do not imply it):
- *   - RepID-based ELIGIBILITY (the "domain RepID eligibility" term of min(owner grant, RepID
- *     eligibility, safety floor)) is ABSENT from the kernel: it cannot lower authority either.
- *     That term is unbuilt, not passed.
+ *   - DOMAIN RepID: the eligibility term reads one overall score, not a score per domain. A
+ *     per-domain term is unbuilt, not passed. With the flag off there is no eligibility term at all.
  *   - Child ⊆ parent capability attenuation across a DELEGATION chain: the kernel has no
  *     delegation surface (gate.ts: "There is no delegation or passthrough hole"); the parser
  *     refuses a `delegation`/`parent` field. B covers attenuation of one owner policy only.
  */
 import { decide, parseKernelRequest } from '../decide';
-import type { DecideInput, KernelRequest, OwnerPolicy } from '../types';
+import type { DecideInput, KernelRequest, OwnerPolicy, RepidState } from '../types';
 import { AGENT_ID, NOW_S, PAYEE, postRequest, spendRequest } from './fixtures';
 
 const OWNER = '0x000000000000000000000000000000000000bEEF';
@@ -225,6 +227,31 @@ describe('kernel authority composition (overnight item 3)', () => {
       const okOut = decide({ ...ok, ...smuggle } as unknown as DecideInput);
       expect(okOut).toEqual(decide(ok));
       expect(okOut.limits.effective_per_tx_raw).toBe('1000');
+    });
+  });
+
+  describe('E. RepID eligibility only ever removes authority', () => {
+    const standing = (may_act: boolean, max_spend_raw: string | null): RepidState => ({ state: 'ok', score: 1, tier: 'T', may_act, max_spend_raw });
+    const standings: RepidState[] = [
+      standing(true, '1' + '0'.repeat(30)), standing(true, '10'), standing(true, '9'), standing(true, '0'), standing(true, null),
+      standing(false, '1' + '0'.repeat(30)), { state: 'not_checked', detail: 'down' },
+    ];
+    const policies = [policy(), policy({ per_tx_raw: '5' }), policy({ actions: ['tool'] }), policy({ payees: [] }), policy({ expires_at: NOW_S })];
+    const requests = [req(spendRequest({ amount_raw: 10 })), req(spendRequest({ amount_raw: 3 })), req(postRequest())];
+
+    it('over a grid: an ALLOW with it is an ALLOW without it, and the owner limits it reports do not move', () => {
+      let lowered = 0;
+      let kept = 0;
+      for (const p of policies) for (const r of requests) for (const repid_standing of standings) {
+        const without = decide(input(p, r));
+        const withIt = decide(input(p, r, { repid_standing }));
+        expect(withIt.limits).toEqual(without.limits);
+        if (withIt.verdict === 'ALLOW') { kept++; expect(without.verdict).toBe('ALLOW'); }
+        else if (without.verdict === 'ALLOW') lowered++;
+      }
+      // Non-vacuity: it refuses some calls the owner allowed, and leaves others alone.
+      expect(lowered).toBeGreaterThan(0);
+      expect(kept).toBeGreaterThan(0);
     });
   });
 });

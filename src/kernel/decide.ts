@@ -528,7 +528,7 @@ export function decide(input: DecideInput): DecisionLeg {
 
   // 6.6 earned standing (RepID) — present ONLY under enforcement. It sits BESIDE the owner's limits and
   // can only refuse: nothing here feeds `effective`, so a high score never buys more than the owner signed.
-  const repid = input.repid;
+  const repid = input.repid_standing;
   const repidOn = !!repid && repid.state !== 'not_enforced';
   if (repidOn) record(REPID_ENFORCED_CHECK, 'PASS', 'repid-standing');
   if (repid?.state === 'not_checked') {
