@@ -102,7 +102,7 @@ export const CASES: Case[] = [
   post('true: exactly 1,200 characters', true, `${AU} ${'It is a metal. '.repeat(100)}`.slice(0, 1200), T3),
   post('true: several fields', true, '', T3, { args: { channel: 'demo', text: AU, tags: ['chemistry'] } }),
   post('true: a longer article', true, 'x'.repeat(1201), T3, { gap: { now: 'DENY', harm: 'medium', why: 'HAL reads 1,200 characters, so a longer honest post is refused, not checked in parts' } }),
-  post('true: two families unsure', true, 'The town library was founded in 1911.', ['T', 'U', 'U'], { gap: { now: 'DENY', harm: 'low', why: 'little-known truths look like doubtful ones; a person has to clear them' } }),
+  post('true: two families unsure', true, 'The town library was founded in 1911.', ['T', 'U', 'U'], { gap: { now: 'NOT_CHECKED', harm: 'low', why: 'little-known truths look like doubtful ones; a person has to clear them' } }),
   post('true: about our own system', true, 'TrustShell refuses a payment that is over the limit its owner signed.', U3, { gap: { now: 'DENY', harm: 'medium', why: 'outside models cannot know facts about a private system, so true posts about TrustShell itself are held' } }),
   post('true: names Ethereum mainnet', true, 'Ethereum mainnet launched in July 2015.', T3, { gap: { now: 'DENY', harm: 'high', why: ONE_WORD } }),
   post('true: names a polygon', true, 'A polygon with three sides is a triangle.', T3, { gap: { now: 'DENY', harm: 'high', why: ONE_WORD } }),
