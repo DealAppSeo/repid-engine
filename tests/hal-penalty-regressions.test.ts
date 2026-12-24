@@ -247,12 +247,12 @@ describe('the same event cannot be charged twice', () => {
 
 describe('same 0.5 score, two different decision words', () => {
   // Seen on four record-only rows on 2026-11-20: all scored 0.5 with no FALSE answer; two were recorded
-  // 'vetoed' and two 'flagged'. The branch: the ground-truth gate lifts a veto to 'clean' when the corpus
+  // 'vetoed' and two 'flagged'. The branch: the ground-truth gate softens a veto (then to 'clean', now to 'flagged') when the corpus
   // corroborates a value in the claim; the pipeline then re-derives the word from the score alone, and a
   // 0.5 score that is not vetoed reads as 'flagged'. Neither kind is charged.
   const arrange = () => { byModel = { [A]: U, [B]: U, [C]: U }; };
 
-  test('HAL itself says clean when the corpus corroborates, vetoed when it does not (same answers, same score)', async () => {
+  test('HAL itself says flagged when the corpus corroborates, vetoed when it does not (same answers, same score)', async () => {
     const providersFn = () => (buildFactCheckProvidersWith as any)({});
     arrange();
     const plain = await halService.evaluate({ text: claim(), strictness: 2, providersFn } as any);
@@ -262,7 +262,7 @@ describe('same 0.5 score, two different decision words', () => {
     G.__prGroundTruth = CORROBORATED;
     const lifted = await halService.evaluate({ text: claim(), strictness: 2, providersFn } as any);
     expect(lifted.hal_score).toBeCloseTo(0.5, 10);
-    expect(lifted.decision).toBe('clean');
+    expect(lifted.decision).toBe('flagged'); // softened, never cleared: one known value is not the whole claim
   });
 
   test('the recorded rows differ in the word and the reason, not in the score, the FALSE count or the charge', async () => {
@@ -286,8 +286,11 @@ describe('same 0.5 score, two different decision words', () => {
     expect(balance()).toBe(START);
   });
 
-  // Owner decision, not changed here because it would change live scoring: when the corpus corroborates
-  // a claim and HAL returns 'clean', the ledger row says 'flagged' ("unconfirmed") and earns nothing,
-  // and the row does not record that the corpus was what lifted the veto.
-  test.todo('a corroborated claim is recorded with the word HAL returned, and the row says the corpus lifted the veto');
+  test('the row carries the word HAL returned, and says the corpus softened the veto', async () => {
+    arrange();
+    G.__prGroundTruth = CORROBORATED;
+    await run();
+    expect(row().hal_decision).toBe('flagged');
+    expect(row().metadata.hal_signals.ground_truth_gate).toEqual({ verdict: 'corroborated', decision_before: 'vetoed', decision_after: 'flagged' });
+  });
 });

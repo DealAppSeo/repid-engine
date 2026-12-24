@@ -288,7 +288,7 @@ export interface FactCheckResult {
   /**
    * The mirror counts: distinct FAMILIES (true_families) and PROVIDERS (true_providers) that answered
    * with an explicit TRUE verdict. A 'clean' decision can be reached with nobody having said TRUE
-   * (low score, or the corpus lifting a veto), so the scoring pipeline records these beside every
+   * (a low score), so the scoring pipeline records these beside every
    * reward. Counts only. RECORD-KEEPING: nothing reads them to score (see pipeline.ts, TRUE-quorum shadow).
    */
   true_families?: number;
@@ -312,7 +312,7 @@ export interface FactCheckResult {
   /**
    * What the ground-truth gate did to the decision word, when the corpus matched the claim (not degraded, not
    * no_match). Words only: no claim text, no fact key, no corpus value. It travels in `signals` onto the stored row,
-   * because a veto lifted to 'clean' at score 0.5 is recorded 'flagged' and was otherwise indistinguishable from an
+   * because a veto softened at score 0.5 is recorded 'flagged' and was otherwise indistinguishable from an
    * unlifted one. Record-keeping only; nothing reads it to score.
    */
   ground_truth_gate?: { verdict: 'corroborated' | 'contradicted'; decision_before: HalDecision; decision_after: HalDecision };
@@ -1767,8 +1767,10 @@ export async function factCheck(
   //   contradicted → force 'vetoed'. Catches internal falsehoods the external
   //                  quorum cannot detect, e.g. "contracts are on Ethereum
   //                  mainnet" (recorded wrong_value). This makes HAL STRICTER.
-  //   corroborated → lift 'vetoed'/'flagged' to 'clean'. This is the false-
-  //                  positive fix; it never touches an already-'clean' verdict.
+  //   corroborated → soften 'vetoed' to 'flagged': nobody is punished for a claim
+  //                  outside models cannot know, and nothing is cleared either. Until
+  //                  2026-12-24 this lifted a veto or a flag to 'clean', so a false
+  //                  claim padded with one known value read as verified.
   //
   // Kill switch: HAL_GROUND_TRUTH_GATE=false. A degraded lookup changes nothing.
   let groundTruthField: GroundTruthResult | undefined;
@@ -1785,9 +1787,9 @@ export async function factCheck(
         console.log(`[ground-truth-gate] '${decision}' -> 'vetoed': ${gt.reason}`);
         decision = 'vetoed';
         decision_reason = gt.reason;
-      } else if (gt.verdict === 'corroborated' && (decision === 'vetoed' || decision === 'flagged')) {
-        console.log(`[ground-truth-gate] '${decision}' -> 'clean': ${gt.reason}`);
-        decision = 'clean';
+      } else if (gt.verdict === 'corroborated' && decision === 'vetoed') {
+        console.log(`[ground-truth-gate] 'vetoed' -> 'flagged': ${gt.reason}`);
+        decision = 'flagged';
         decision_reason = gt.reason;
       }
       if (!gt.degraded && (gt.verdict === 'corroborated' || gt.verdict === 'contradicted')) {

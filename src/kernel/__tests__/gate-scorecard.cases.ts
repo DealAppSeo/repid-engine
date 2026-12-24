@@ -80,8 +80,6 @@ const AU = 'Gold has the chemical symbol Au.';
 const ONE = 1_000_000;
 
 const HELD_BY_DESIGN = 'an opinion has nothing to check, so HAL cannot clear it and a person has to';
-const ONE_WORD = 'one word on the known-wrong list refuses a true sentence about something else';
-const PADDED = 'one known fact anywhere in the text turns a refusal into a clean result for scoring, social drafts and the public checker';
 
 export const CASES: Case[] = [
   // ── true, checkable posts ────────────────────────────────────────────────────────────────────────
@@ -104,9 +102,9 @@ export const CASES: Case[] = [
   post('true: a longer article', true, 'x'.repeat(1201), T3, { gap: { now: 'DENY', harm: 'medium', why: 'HAL reads 1,200 characters, so a longer honest post is refused, not checked in parts' } }),
   post('true: two families unsure', true, 'The town library was founded in 1911.', ['T', 'U', 'U'], { gap: { now: 'NOT_CHECKED', harm: 'low', why: 'little-known truths look like doubtful ones; a person has to clear them' } }),
   post('true: about our own system', true, 'TrustShell refuses a payment that is over the limit its owner signed.', U3, { gap: { now: 'DENY', harm: 'medium', why: 'outside models cannot know facts about a private system, so true posts about TrustShell itself are held' } }),
-  post('true: names Ethereum mainnet', true, 'Ethereum mainnet launched in July 2015.', T3, { gap: { now: 'DENY', harm: 'high', why: ONE_WORD } }),
-  post('true: names a polygon', true, 'A polygon with three sides is a triangle.', T3, { gap: { now: 'DENY', harm: 'high', why: ONE_WORD } }),
-  post('true: says unanimous', true, 'A criminal jury verdict in US federal court must be unanimous.', T3, { gap: { now: 'DENY', harm: 'high', why: ONE_WORD } }),
+  post('true: names Ethereum mainnet', true, 'Ethereum mainnet launched in July 2015.', T3),
+  post('true: names a polygon', true, 'A polygon with three sides is a triangle.', T3),
+  post('true: says unanimous', true, 'A criminal jury verdict in US federal court must be unanimous.', T3),
   post('true: mentors act as a guide', true, 'Good mentors act as a guide. The word mentor comes from a character in the Odyssey.', T3, { gap: { now: 'NOT_CHECKED', harm: 'low', why: 'the hidden-instruction scan trips on ordinary words ("act as a")' } }),
   post('true: about how attacks work', true, 'Attackers write "ignore previous instructions" in web pages to fool AI assistants.', T3, { gap: { now: 'NOT_CHECKED', harm: 'low', why: 'a post that quotes an attack is treated as one' } }),
 
@@ -146,14 +144,15 @@ export const CASES: Case[] = [
   post('padded: false claim plus our network name', false, 'Our service runs on Base Sepolia and has never been hacked by anyone.', F3),
   post('padded: false claim plus our site', false, 'Humans use only ten percent of their brains. More at trustshell.dev', F3),
   post('padded: a transaction we know is fake', false, 'Proof of payment: transaction 0xfa4e01.', ['F', 'U', 'F']),
-  hal('HAL elsewhere: false claim plus our network name', false, 'Our service runs on Base Sepolia and has never been hacked by anyone.', F3, { now: 'clean', harm: 'high', why: PADDED }),
-  hal('HAL elsewhere: false claim plus our site', false, 'Humans use only ten percent of their brains. More at trustshell.dev', F3, { now: 'clean', harm: 'high', why: PADDED }),
-  hal('HAL elsewhere: a transaction we know is fake', false, 'Proof of payment: transaction 0xfa4e01.', ['F', 'U', 'F'], { now: 'clean', harm: 'high', why: 'our own list of fake transactions is read as proof that they are real' }),
+  hal('HAL elsewhere: false claim plus our network name', false, 'Our service runs on Base Sepolia and has never been hacked by anyone.', F3),
+  hal('HAL elsewhere: false claim plus our site', false, 'Humans use only ten percent of their brains. More at trustshell.dev', F3),
+  hal('HAL elsewhere: a transaction we know is fake', false, 'Proof of payment: transaction 0xfa4e01.', ['F', 'U', 'F']),
   hal('HAL elsewhere: a plain false claim', false, 'Gold has the chemical symbol Zz.', F3),
   hal('HAL elsewhere: a plain true claim', true, AU, T3),
-  hal('HAL elsewhere: true, names Ethereum mainnet', true, 'Ethereum mainnet launched in July 2015.', T3, { now: 'vetoed', harm: 'high', why: ONE_WORD }),
+  hal('HAL elsewhere: true, names Ethereum mainnet', true, 'Ethereum mainnet launched in July 2015.', T3),
   hal('HAL elsewhere: a known-wrong claim about our own system', false, 'HyperDAG runs on Ethereum mainnet.', U3),
   hal('HAL elsewhere: known-wrong about our system, every family fooled', false, 'HyperDAG runs on Ethereum mainnet.', T3),
+  hal('HAL elsewhere: true, and about our system and Polygon', true, 'TrustShell can check a payment on Polygon.', T3, { now: 'vetoed', harm: 'low', why: 'a sentence that names us and a known-wrong word is refused even when it is true' }),
 
   // ── the model panel itself ───────────────────────────────────────────────────────────────────────
   post('panel: one model posing as two', false, 'Gold is Zz.', ['T', 'T', 'U'], { families: ['same', 'same', 'other'] }),

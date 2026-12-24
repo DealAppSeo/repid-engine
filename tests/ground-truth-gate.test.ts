@@ -1,11 +1,10 @@
 // ground-truth-gate — the corroboration path is an authority grant, so it is
 // tested as one.
 //
-// This gate lets a LOCAL table overturn an external quorum's verdict. That is
-// the right fix for the measured defect (the quorum vetoes TRUE claims about our
-// private systems), and it is also the obvious way to launder a false claim:
-// drop a row into ground_truth_facts and get anything cleared. Most of what
-// follows tests the boundary that stops that.
+// This gate lets a LOCAL table soften an external quorum's veto (the quorum vetoes
+// TRUE claims about our private systems) and refute claims about us. It never
+// clears one: a false claim only had to mention one value we know. Most of what
+// follows tests that boundary.
 
 // ground-truth-gate imports ../db → config.ts, which throws at module scope
 // without SUPABASE_URL. Mock it so the gate can be tested as a pure unit.
@@ -123,9 +122,21 @@ describe('checkGroundTruth — verdict precedence', () => {
 
   it('CONTRADICTION BEATS CORROBORATION when both appear', async () => {
     // The laundering shape: pad a false claim with true facts. Must not clear.
-    const r = await checkGroundTruth('We use Base Sepolia, and the registry is on Ethereum mainnet.');
+    const r = await checkGroundTruth('RepID uses Base Sepolia, and its registry is on Ethereum mainnet.');
     expect(r.verdict).toBe('contradicted');
     expect(r.corroborating.length).toBeGreaterThan(0); // it did see the true one
+  });
+
+  it('a value that is wrong for us does not refute a sentence about something else', async () => {
+    expect((await checkGroundTruth('Ethereum mainnet launched in July 2015.')).verdict).toBe('no_match');
+    for (const us of ['HyperDAG', 'RepID', 'TrustShell', 'Our BFT layer', 'The ERC-8004 registry']) {
+      expect((await checkGroundTruth(`${us} runs on Ethereum mainnet.`)).verdict).toBe('contradicted');
+    }
+  });
+
+  it('a recorded forgery refutes, whatever its match_type says and whoever the sentence is about', async () => {
+    mockRows = [CORRECT, { fact_key: 'fake_hash_example', fact_value: '0xfa4e01', category: 'tx', match_type: 'contains' }];
+    expect((await checkGroundTruth('Paid: transaction 0xfa4e01 on Base Sepolia.')).verdict).toBe('contradicted');
   });
 
   it('says nothing about claims it holds no fact for', async () => {

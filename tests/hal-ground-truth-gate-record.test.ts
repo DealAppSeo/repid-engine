@@ -2,8 +2,8 @@
  * The stored signals say when the ground-truth gate matched a claim and what it did to the decision word.
  *
  * Why: with every model UNCERTAIN the score is 0.5 and the decision is 'vetoed'. When the corpus corroborates
- * a value in the claim, the gate lifts that to 'clean', and the scoring pipeline (which re-derives the word
- * from the score) records 'flagged'. Until now nothing on the row said the gate was involved, so a 'flagged'
+ * a value in the claim, the gate softens that to 'flagged' (it used to say 'clean'; the scoring pipeline, which
+ * re-derives the word from the score, recorded 'flagged' either way). Before this field nothing on the row said the gate was involved, so a 'flagged'
  * row at 0.5 could not be told from the records alone.
  *
  * Two groups, on purpose:
@@ -131,7 +131,7 @@ const allTrue = () => { byModel = { [A]: T, [B]: T, [C]: T }; };
 // word = the recorded decision; charged = the delta that lands; gate = what the new field must say (null = absent).
 const CASES: Array<{ name: string; arrange: () => void; word: 'vetoed' | 'flagged' | 'clean'; caught: boolean; charged: 'none' | 'as-computed'; gate: null | [string, string, string] }> = [
   { name: 'all UNCERTAIN, corpus says nothing', arrange: () => { allUncertain(); }, word: 'vetoed', caught: false, charged: 'none', gate: null },
-  { name: 'all UNCERTAIN, corpus corroborates', arrange: () => { allUncertain(); G.__gtGroundTruth = gt('corroborated'); }, word: 'flagged', caught: false, charged: 'as-computed', gate: ['corroborated', 'vetoed', 'clean'] },
+  { name: 'all UNCERTAIN, corpus corroborates', arrange: () => { allUncertain(); G.__gtGroundTruth = gt('corroborated'); }, word: 'flagged', caught: false, charged: 'as-computed', gate: ['corroborated', 'vetoed', 'flagged'] },
   { name: 'all UNCERTAIN, corpus contradicts', arrange: () => { allUncertain(); G.__gtGroundTruth = gt('contradicted'); }, word: 'vetoed', caught: true, charged: 'as-computed', gate: ['contradicted', 'vetoed', 'vetoed'] },
   { name: 'all UNCERTAIN, corpus lookup degraded', arrange: () => { allUncertain(); G.__gtGroundTruth = gt('corroborated', true); }, word: 'vetoed', caught: false, charged: 'none', gate: null },
   { name: 'all TRUE, corpus says nothing', arrange: () => { allTrue(); }, word: 'clean', caught: false, charged: 'as-computed', gate: null },
@@ -209,7 +209,7 @@ describe('THE RECORD: signals say what the ground-truth gate did', () => {
     expect(vetoed.hal_score).toBe(flagged.hal_score);
     expect([vetoed.hal_decision, flagged.hal_decision]).toEqual(['vetoed', 'flagged']);
     expect(vetoed.metadata.hal_signals.ground_truth_gate).toBeUndefined();
-    expect(flagged.metadata.hal_signals.ground_truth_gate).toEqual({ verdict: 'corroborated', decision_before: 'vetoed', decision_after: 'clean' });
+    expect(flagged.metadata.hal_signals.ground_truth_gate).toEqual({ verdict: 'corroborated', decision_before: 'vetoed', decision_after: 'flagged' });
   });
 
   test('the new field holds no fact key, no corpus value and no claim text', async () => {
