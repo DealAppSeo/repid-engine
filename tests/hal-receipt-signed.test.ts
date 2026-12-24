@@ -123,6 +123,8 @@ describe('NOT_CHECKED is never a pass or a zero-score fail', () => {
     ['abstain', { ...base, decision: 'abstain', mode: 'fact-check', provider_responses: ok }, 'abstain'],
     ['one family', { ...base, decision: 'vetoed', mode: 'fact-check', signals: { families_used: 1 }, provider_responses: ok }, 'under_quorum:1_families'],
     ['veto nobody voted FALSE for', { ...base, decision: 'vetoed', mode: 'fact-check', provider_responses: [{ provider: 'p', model: 'm', verdict: 'UNCERTAIN' }] }, 'veto_without_false_vote'],
+    ['flagged, two families split TRUE and FALSE', { ...base, decision: 'flagged', mode: 'fact-check', signals: { families_used: 2 }, provider_responses: [{ provider: 'p', model: 'm', verdict: 'TRUE' }, ...ok] }, 'flagged_not_confirmed'],
+    ['flagged, two families both UNCERTAIN', { ...base, decision: 'flagged', mode: 'fact-check', signals: { families_used: 2 }, provider_responses: [{ provider: 'p', model: 'm', verdict: 'UNCERTAIN' }, { provider: 'q', model: 'm', verdict: 'UNCERTAIN' }] }, 'flagged_not_confirmed'],
   ])('%s', (_n, v, reason) => {
     const r = buildHalReceipt('x', v as any);
     expect(r.verdict).toBe('NOT_CHECKED');
@@ -148,21 +150,25 @@ describe('NOT_CHECKED is never a pass or a zero-score fail', () => {
   });
 });
 
-describe('receipt verdict and the eval ruler agree on every shape', () => {
+describe('receipt verdict follows the eval ruler, except that flagged is never SUPPORTED', () => {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const { isNotCheckedV3, predictedHallucination } = require('../scripts/hal-eval/metrics');
   const modes = ['fact-check', 'extractor-fallback'];
   const decisions = ['clean', 'flagged', 'vetoed', 'abstain'];
   const voteSets = [[], ['ERROR'], ['TRUE', 'TRUE'], ['FALSE', 'UNCERTAIN'], ['UNCERTAIN', 'UNCERTAIN'], ['FALSE', 'ERROR']];
-  it('NOT_CHECKED iff isNotCheckedV3; CONTRADICTED iff checked and vetoed', () => {
+  it('NOT_CHECKED iff isNotCheckedV3 or flagged; CONTRADICTED iff checked and vetoed; SUPPORTED iff checked and clean', () => {
     let n = 0;
     for (const mode of modes) for (const decision of decisions) for (const vs of voteSets) for (const fam of [0, 1, 2, 3]) {
       const v = { decision, hal_score: 0.5, mode, strictness: 2, signals: { families_used: fam }, provider_responses: vs.map((verdict, i) => ({ provider: `p${i}`, model: 'm', verdict })) };
       const r = buildHalReceipt('x', v);
       const votes = vs.reduce<Record<string, number>>((a, k) => ((a[k] = (a[k] ?? 0) + 1), a), {});
       const nc = isNotCheckedV3({ verdict: decision, mode, votes, familiesUsed: fam }) || vs.length === 0 || vs.every((x) => x === 'ERROR');
-      expect([decision, mode, vs.join('+'), fam, r.verdict === 'NOT_CHECKED']).toEqual([decision, mode, vs.join('+'), fam, nc]);
-      if (!nc) expect(r.verdict).toBe(predictedHallucination(decision) ? 'CONTRADICTED' : 'SUPPORTED');
+      // The one deliberate difference: the ruler scores a checked 'flagged' row as a negative answer.
+      // HAL did not confirm that claim, so a signed receipt will not call it SUPPORTED.
+      const heldForReview = !nc && decision === 'flagged';
+      expect([decision, mode, vs.join('+'), fam, r.verdict === 'NOT_CHECKED']).toEqual([decision, mode, vs.join('+'), fam, nc || heldForReview]);
+      if (heldForReview) expect(r.reason).toBe('flagged_not_confirmed');
+      else if (!nc) expect(r.verdict).toBe(predictedHallucination(decision) ? 'CONTRADICTED' : 'SUPPORTED');
       n++;
     }
     expect(n).toBe(192);
