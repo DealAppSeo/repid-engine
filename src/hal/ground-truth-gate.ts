@@ -28,16 +28,23 @@
 // **nothing in the codebase read it**. The identifier appeared only in generated
 // database.types.ts. This module makes that table an authority on our own facts.
 //
-// It is deliberately TWO-SIDED, which is what keeps it from being a whitelist:
+// It is deliberately TWO-SIDED:
 //
-//   match_type 'exact' / 'contains'  → the recorded CORRECT value. A hit
-//                                      corroborates the claim.
+//   match_type 'exact' / 'contains'  → the recorded CORRECT value. A hit says the
+//                                      claim is about something we know. It does
+//                                      NOT say the claim is true: one known value
+//                                      says nothing about the rest of a sentence.
+//                                      The caller softens a veto to 'flagged' on
+//                                      it and never clears anything (2026-12-24).
 //   match_type 'wrong_value'         → a recorded KNOWN-WRONG value ("Ethereum
-//                                      mainnet", "2019"). A hit refutes it.
+//                                      mainnet"). A hit refutes a claim that is
+//                                      about OUR systems (namesOurSystems): the
+//                                      value is wrong for us, not wrong in general.
+//   fact_key 'fake_…'                → a recorded forgery (a fake transaction
+//                                      hash). A hit refutes any claim.
 //
-// So the corpus can veto as well as clear, and it catches internal falsehoods
-// the external quorum has no way to detect. Contradiction always beats
-// corroboration.
+// So the corpus can veto, and it catches internal falsehoods the external quorum
+// has no way to detect. Contradiction always beats corroboration.
 //
 // SAFETY PROPERTIES, each of which exists because its absence is a real failure:
 //
@@ -127,6 +134,15 @@ export function containsValue(haystack: string, needle: string): boolean {
   return new RegExp(`(^|[^a-z0-9])${escaped}(?![a-z0-9])`, 'i').test(haystack);
 }
 
+/**
+ * Is this text about our own systems? A wrong value is recorded as wrong FOR US ("Ethereum mainnet" is
+ * not where our contracts live), so it can only refute a sentence that is about us. Without this,
+ * "Ethereum mainnet launched in 2015" and "a triangle is a polygon" were vetoed.
+ */
+export function namesOurSystems(text: string): boolean {
+  return /(hyperdag|repid|trinity|trustshell|trustrails|anfis|(^|[^a-z0-9])(bft|erc-?8004)(?![a-z0-9]))/i.test(text);
+}
+
 interface FactRow {
   fact_key: string;
   fact_value: string | null;
@@ -200,6 +216,7 @@ export async function checkGroundTruth(text: string): Promise<GroundTruthResult>
 
   const corroborating: GroundTruthHit[] = [];
   const contradicting: GroundTruthHit[] = [];
+  const aboutUs = namesOurSystems(text);
 
   for (const r of rows) {
     const value = (r.fact_value ?? '').trim();
@@ -213,8 +230,10 @@ export async function checkGroundTruth(text: string): Promise<GroundTruthResult>
       match_type: r.match_type ?? 'exact',
     };
 
-    if (r.match_type === 'wrong_value') contradicting.push(hit);
-    else corroborating.push(hit);
+    // A forgery is stored under a fake_ key with match_type 'contains', which used to read as a CORRECT value.
+    if (r.fact_key.startsWith('fake_')) contradicting.push(hit);
+    else if (r.match_type !== 'wrong_value') corroborating.push(hit);
+    else if (aboutUs) contradicting.push(hit);
   }
 
   // Contradiction beats corroboration, always. A claim that states the right
@@ -237,9 +256,9 @@ export async function checkGroundTruth(text: string): Promise<GroundTruthResult>
       corroborating,
       contradicting,
       reason:
-        `Trinity's own ground-truth corpus confirms ${corroborating.length} value(s) in this claim: ` +
+        `Trinity's own ground-truth corpus recognises ${corroborating.length} value(s) in this claim: ` +
         `${corroborating.map((h) => `${h.fact_key}="${h.fact_value}"`).join(', ')}. ` +
-        `An external quorum cannot verify claims about a private system; this corpus can.`,
+        `That does not show the whole claim is true. An external quorum cannot verify claims about a private system, so a person should.`,
       degraded: false,
     };
   }

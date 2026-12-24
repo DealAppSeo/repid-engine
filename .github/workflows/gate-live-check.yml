@@ -1,0 +1,26 @@
+name: gate-live-check
+
+# A person presses the button; nothing schedules it. It asks the live trust gate a few questions about a
+# made-up agent and prints a table in the run's summary. See scripts/eval/gate-live-check.mjs for what it
+# does and does not touch.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ask:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Ask the live gate
+        env:
+          REPID_API_KEY: ${{ secrets.REPID_API_KEY }}
+        run: node scripts/eval/gate-live-check.mjs
