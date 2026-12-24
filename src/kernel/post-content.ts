@@ -32,12 +32,14 @@ export class PostTooLargeError extends Error {}
 /** One plain text field reads as itself; anything richer reads as `field: value` lines. Throws PostTooLargeError. */
 export function renderPostArgs(args: unknown): string {
   const leaves: Array<[string, string]> = [];
-  // THE BUDGET IS SPENT WHILE WALKING, not measured afterwards: a long name is repeated in front of every
-  // value under it, so a small request could otherwise be expanded into hundreds of megabytes first.
+  // THE BUDGET IS SPENT WHILE WALKING, not only measured afterwards: a long name is repeated in front of
+  // every value under it, so a small request could otherwise be expanded into hundreds of megabytes first.
+  // Twice the ceiling, because a lone body field's own name is counted here and then not shown; the exact
+  // ceiling is applied below, to the very text the checkers get.
   let used = 0;
   const emit = (path: string, value: string): void => {
     used += path.length + value.length;
-    if (used > MAX_POST_CONTENT_CHARS) throw new PostTooLargeError();
+    if (used > 2 * MAX_POST_CONTENT_CHARS) throw new PostTooLargeError();
     leaves.push([path, value]);
   };
   const walk = (value: unknown, path: string, depth: number): void => {
@@ -52,8 +54,8 @@ export function renderPostArgs(args: unknown): string {
     for (const k of keys) walk((value as Record<string, unknown>)[k], path ? `${path}.${k}` : k, depth + 1);
   };
   walk(args, '', 0);
-  if (leaves.length === 1 && (leaves[0]![0] === '' || PLAIN_BODY_KEYS.has(leaves[0]![0]))) return leaves[0]![1];
-  const text = leaves.map(([k, v]) => (k ? `${k}: ${v}` : v)).join('\n');
+  const plain = leaves.length === 1 && (leaves[0]![0] === '' || PLAIN_BODY_KEYS.has(leaves[0]![0]));
+  const text = plain ? leaves[0]![1] : leaves.map(([k, v]) => (k ? `${k}: ${v}` : v)).join('\n');
   if (text.length > MAX_POST_CONTENT_CHARS) throw new PostTooLargeError(); // the separators count too
   return text;
 }

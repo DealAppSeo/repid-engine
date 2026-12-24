@@ -118,6 +118,7 @@ describe('what was checked is what was hashed', () => {
     answer({ alpha: 'TRUE', beta: 'TRUE', gamma: 'TRUE' });
     expect((await ask(post({ text: fits }))).res.body.verdict).toBe('ALLOW');
     expect(sent.every((b) => b.includes('xZ') && !b.includes('more characters not shown'))).toBe(true);
+    expect(() => renderPostArgs({ text: `${fits}!` })).toThrow(); // one more is refused
     // In process, a tool that hands HAL a longer text gets no pass either.
     const ev = await makeKernelHalCheck({ providers: PROVIDERS, resolveDeliverable: () => `${fits}!` })(postRequest() as never);
     expect(ev.verdict).toBe('ABSTAIN');
