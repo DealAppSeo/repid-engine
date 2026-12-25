@@ -100,18 +100,36 @@ jobs:
           [ -f scripts/ci/risk-class.cjs ] && [ -f scripts/ci/risk-class-rules.json ] \
             || not_checked "The base branch \`$GITHUB_BASE_REF\` has no risk-class rules or classifier, so there is nothing trustworthy to classify against."
 
-          # Paths as DATA from the API. Never a checkout of the PR. -q paginates explicitly because
+          # Paths as DATA from the API. Never a checkout of the PR. Paging is explicit because
           # --paginate can stop silently after the first page and a truncated file list would
           # under-report the class, which fails in the unsafe direction.
+          #
+          # BOTH PATHS OF A RENAME, which is the whole reason this is not just `.filename`.
+          # The advisory sibling passes `git diff --no-renames` and says why: "a file moved out of
+          # a MAJOR path lists BOTH the old and the new path." Swapping git for the API dropped
+          # that, and a rename then evaded rule 1 outright: move scripts/ci/risk-class.cjs to
+          # scripts/ci/anything-else.cjs and the API reports filename=the new, UNPROTECTED name
+          # while previous_filename=the protected one. Reading only `filename` classed that as
+          # ordinary code. Emitting both mirrors --no-renames, so a file cannot be carried out of
+          # a protected path by renaming it. [Field confirmed on a real rename: the API returns
+          # status renamed with filename and previous_filename together.]
+          #
+          # Paging counts FILES, not lines: a renamed file contributes two lines, so a line count
+          # would overshoot per_page and mis-decide when to stop.
           : > "$FILES"
           page=1
           while :; do
-            if ! gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename' > "$RUNNER_TEMP/page" 2>"$ERR"; then
+            if ! gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" > "$RUNNER_TEMP/page.json" 2>"$ERR"; then
               not_checked "The GitHub API would not list this PR's changed files, so the class is unknown. Error: \`$(head -c 300 "$ERR")\`"
             fi
-            [ -s "$RUNNER_TEMP/page" ] || break
-            cat "$RUNNER_TEMP/page" >> "$FILES"
-            [ "$(wc -l < "$RUNNER_TEMP/page")" -lt 100 ] && break
+            if ! n=$(jq 'length' "$RUNNER_TEMP/page.json" 2>"$ERR"); then
+              not_checked "The API's file list for this PR did not parse, so the class is unknown. Error: \`$(head -c 300 "$ERR")\`"
+            fi
+            [ "$n" -eq 0 ] && break
+            if ! jq -r '.[] | .filename, (.previous_filename // empty)' "$RUNNER_TEMP/page.json" >> "$FILES" 2>"$ERR"; then
+              not_checked "The API's file list for this PR could not be read, so the class is unknown. Error: \`$(head -c 300 "$ERR")\`"
+            fi
+            [ "$n" -lt 100 ] && break
             page=$((page + 1))
             [ "$page" -gt 30 ] && not_checked "This PR changes more than 3,000 files; the list was not read to the end, so the class is unknown."
           done

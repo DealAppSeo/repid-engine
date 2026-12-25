@@ -92,6 +92,25 @@ describe('risk-class-gate is a safe pull_request_target', () => {
     expect(shell).not.toMatch(/--paginate/);
   });
 
+  it('collects BOTH paths of a rename, so a file cannot be carried out of a protected path', () => {
+    const shell = code();
+    // The advisory sibling passes `git diff --no-renames` and says why: a file moved out of a
+    // MAJOR path must list both names. Swapping git for the API dropped that, and Strix found it
+    // on this PR: with only `.filename`, renaming scripts/ci/risk-class.cjs to any other name
+    // reports just the new, unprotected path and rule 1 never fires. Measured against the real
+    // classifier: `.filename` alone -> MEDIUM; both paths -> MAJOR.
+    expect(shell).toMatch(/previous_filename/);
+    expect(shell).not.toMatch(/--jq '\.\[\]\.filename'/);
+  });
+
+  it('pages by FILE count, not line count, which a rename would overshoot', () => {
+    const shell = code();
+    // A renamed file contributes two lines, so a line count exceeds per_page and mis-decides
+    // when to stop paging -- a truncated list under-reports the class, failing unsafe.
+    expect(shell).toMatch(/jq 'length'/);
+    expect(shell).not.toMatch(/wc -l/);
+  });
+
   it('treats an uncomputable class as MAJOR, not as a pass', () => {
     const shell = code();
     expect(shell).toMatch(/not_checked\(\)/);
