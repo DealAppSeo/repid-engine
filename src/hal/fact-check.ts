@@ -375,6 +375,43 @@ export interface FactCheckResult {
      * refuse.
      */
     selections?: Array<{ name: string; model: string; reason: string; source: string }>;
+    /**
+     * STAND-IN TELEMETRY. Separates "the stand-in never fired" from "it fired and was cut off",
+     * which were previously the SAME OBSERVATION and so could not be told apart.
+     *
+     * Why it exists: `cerebras-gpt-oss` is groq's stand-in, added because groq's free tier runs out
+     * early in the day and takes the second family most checks need with it. The ledger showed it
+     * present in only 243 of the 1,084 quorums where groq failed [MEASURED 2026-12-25, 7-day window]
+     * — but `queryProvider` returns early on abort without logging a call, so an aborted stand-in
+     * leaves no row. A missing row therefore proved nothing: not-attached, aborted-before-firing and
+     * cut-off-after-firing all looked identical from outside. Every explanation built on that count
+     * was unfalsifiable, which is why these counters are counted in-process instead.
+     *
+     * `attempted` counts stand-in CALLS MADE. The two "did not fire" reasons are counted separately
+     * and neither is inside it: three outcomes, never two, applied to the fallback itself.
+     */
+    stand_in?: {
+      /** A stand-in call was made (the primary ERRORed, a stand-in was attached, nothing aborted). */
+      attempted: number;
+      /** Of those, returned a usable verdict in time. */
+      answered: number;
+      /** Of those, returned an ERROR of its own — it fired and did not help. */
+      errored: number;
+      /** Of those, returned after the quorum had already moved on. Fired, arrived too late to count. */
+      late: number;
+      /** DID NOT FIRE: the primary ERRORed with a stand-in attached, but this provider's controller
+       *  was already aborted (the quorum had agreed), so asking again would have been pointless. */
+      skipped_aborted: number;
+      /** DID NOT FIRE: the primary ERRORed and no stand-in was attached to it at all. */
+      no_stand_in: number;
+    };
+    /**
+     * Did the quorum stop on two-family agreement rather than waiting for every provider?
+     *
+     * Recorded because an early return is the one legitimate reason a stand-in is skipped, so a
+     * stand-in count read without it cannot distinguish a working optimisation from a missed call.
+     */
+    early_return?: boolean;
   };
   quorum_note?: string; // set only when the resilience gate downgraded a decision
   fallback_used?: 'local_slm';
@@ -1121,10 +1158,24 @@ export async function factCheck(
   }
   // The failed vote stays in the result beside the stand-in's, so provider_health still names the outage.
   const stoodInFor: ProviderVerdict[] = [];
+  /**
+   * Counted IN-PROCESS, not read back from `llm_call_log`, and that is the whole point: an aborted
+   * stand-in never writes a row, so the ledger cannot tell "never fired" from "fired and was cut
+   * off". See provider_health.stand_in for the measurement that made this necessary.
+   */
+  const standInStats = { attempted: 0, answered: 0, errored: 0, late: 0, skipped_aborted: 0, no_stand_in: 0 };
   const callOne = async (p: FactCheckProviderCfg, signal?: AbortSignal, late?: ProviderVerdict): Promise<ProviderVerdict> => {
     const v = await queryProvider(p, deliverable, maxTokens, quorumId, opts.agentId, signal, late);
-    if (!p.standIn || v.verdict !== 'ERROR' || signal?.aborted) return v;
+    // Same three early returns as before, split only so each records WHY it returned. The
+    // conditions, their order and every return value are unchanged; nothing here can alter a verdict.
+    if (v.verdict !== 'ERROR') return v;
+    if (!p.standIn) { standInStats.no_stand_in += 1; return v; }
+    if (signal?.aborted) { standInStats.skipped_aborted += 1; return v; }
+    standInStats.attempted += 1;
     const s = await queryProvider(p.standIn, deliverable, maxTokens, quorumId, opts.agentId, signal, late);
+    if (s.late) standInStats.late += 1;
+    else if (s.verdict === 'ERROR') standInStats.errored += 1;
+    else standInStats.answered += 1;
     if (!s.late) stoodInFor.push(v);
     return s;
   };
@@ -1220,6 +1271,8 @@ export async function factCheck(
   const costOrdered = process.env.HAL_QUORUM_COST_ORDERED !== 'false';
   let verdicts: ProviderVerdict[] = [];
   let attempted = 0;
+  /** Did the quorum stop on two-family agreement? The one legitimate reason a stand-in is skipped. */
+  let earlyReturned = false;
 
   // Providers the builder left out on purpose, reported so the response says WHY the quorum is
   // narrow. Guarded on absence from the list actually in use: a caller that hand-assembles its
@@ -1247,6 +1300,7 @@ export async function factCheck(
       const waveResult = await settleWithOptionalEarlyReturn(wave, verdicts);
       verdicts = waveResult.verdicts;
       attempted += wave.length;
+      if (waveResult.earlyReturn) earlyReturned = true;
       if (waveResult.earlyReturn) break;
       if (distinctFamilies(verdicts) >= FREE_WAVE_STOP_FAMILIES) break;
     }
@@ -1254,9 +1308,21 @@ export async function factCheck(
     const allResult = await settleWithOptionalEarlyReturn(activeProviders, []);
     verdicts = allResult.verdicts;
     attempted = activeProviders.length;
+    earlyReturned = allResult.earlyReturn;
   }
   verdicts = [...verdicts, ...stoodInFor];
   attempted += stoodInFor.length;
+  /**
+   * Present only when a primary actually ERRORed — otherwise there was no fallback decision to
+   * report, and an all-zero object would be noise on every healthy response. `early_return` rides
+   * along only where an early return was possible, so its absence is never read as `false`.
+   */
+  const standInTouched =
+    standInStats.attempted + standInStats.skipped_aborted + standInStats.no_stand_in > 0;
+  const standInField = {
+    ...(standInTouched ? { stand_in: { ...standInStats } } : {}),
+    ...(opts.earlyReturnOnAgreement ? { early_return: earlyReturned } : {}),
+  };
 
   verdicts.forEach(v => {
     if (v.verdict === 'ERROR') {
@@ -1389,7 +1455,7 @@ export async function factCheck(
         degraded: true,
         latency_ms: Date.now() - start,
         quorum,
-        provider_health: { attempted: attemptedForSummary, succeeded: 0, failed, ...(late.length ? { late } : {}), ...skipped },
+        provider_health: { attempted: attemptedForSummary, succeeded: 0, failed, ...(late.length ? { late } : {}), ...skipped, ...standInField },
         fallback_used: 'local_slm',
         confidence: 'degraded',
       };
@@ -1398,7 +1464,7 @@ export async function factCheck(
     // No truth signal available — neutral score; caller falls back to extractor.
     return {
       hal_score: 0.5, decision: 'flagged', verdicts, providers_used: 0, agreement: null, degraded: true, latency_ms,
-      quorum, provider_health: { attempted: attemptedForSummary, succeeded: 0, failed, ...(late.length ? { late } : {}), ...skipped },
+      quorum, provider_health: { attempted: attemptedForSummary, succeeded: 0, failed, ...(late.length ? { late } : {}), ...skipped, ...standInField },
       quorum_note: `No provider responded (0/${attemptedForSummary}); neutral score, caller falls back to extractor.`,
       ...(familiesUnmapped.length ? { families_unmapped: familiesUnmapped } : {}),
       ...(weightDedupField ? { weight_dedup: weightDedupField } : {}),
@@ -1811,7 +1877,7 @@ export async function factCheck(
     ...(retrievalContradicted && decision === 'vetoed' ? { retrieval_contradicted: true } : {}),
     // Only while the decision still stands as clean: a later gate (ground truth contradicting) may have vetoed it.
     ...(retrievalCorroborated && decision === 'clean' ? { retrieval_corroborated: true } : {}),
-    quorum, provider_health: { attempted: attemptedForSummary, succeeded: providers_used, failed, ...(late.length ? { late } : {}), ...skipped },
+    quorum, provider_health: { attempted: attemptedForSummary, succeeded: providers_used, failed, ...(late.length ? { late } : {}), ...skipped, ...standInField },
     ...(groundTruthField ? { ground_truth: groundTruthField } : {}),
     ...(groundTruthGate ? { ground_truth_gate: groundTruthGate } : {}),
     ...(decision_reason ? { decision_reason } : {}),
