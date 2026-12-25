@@ -10,7 +10,12 @@
   "defaultReason": "no rule matched: unknown paths go one level up from LOW, never LOW",
   "packageJson": {
     "path": "package.json",
-    "majorFields": ["version", "private", "publishConfig", "scripts.prepublishOnly"],
+    "majorFields": [
+      "version",
+      "private",
+      "publishConfig",
+      "scripts.prepublishOnly"
+    ],
     "majorReason": "package.json release fields changed (version/private/publishConfig/prepublishOnly): npm publish and release tags",
     "unknownReason": "package.json changed and the release fields could not be compared: unsure goes up",
     "otherClass": "MEDIUM",
@@ -19,8 +24,11 @@
   "rules": [
     {
       "class": "MAJOR",
-      "reason": "self-protection: the classifier's own rules, script or workflow; a PR must not lower its own class",
-      "globs": ["scripts/ci/risk-class*", ".github/workflows/risk-class.yml"]
+      "reason": "self-protection: the classifier's own rules, script or either workflow; a PR must not lower its own class. risk-class-gate.yml runs from the BASE via pull_request_target, so an edit here only takes effect once merged \u2014 which is what makes this rule bite.",
+      "globs": [
+        "scripts/ci/risk-class*",
+        ".github/workflows/risk-class*.yml"
+      ]
     },
     {
       "class": "MAJOR",
@@ -35,12 +43,21 @@
     {
       "class": "MAJOR",
       "reason": "agent permission model: Claude settings and hooks",
-      "globs": [".claude/settings*.json", ".claude/hooks/**"]
+      "globs": [
+        ".claude/settings*.json",
+        ".claude/hooks/**"
+      ]
     },
     {
       "class": "LOW",
       "reason": "tests only",
-      "globs": ["tests/**", "**/__tests__/**", "**/*.test.ts", "**/*.test.js", "**/*.spec.ts"]
+      "globs": [
+        "tests/**",
+        "**/__tests__/**",
+        "**/*.test.ts",
+        "**/*.test.js",
+        "**/*.spec.ts"
+      ]
     },
     {
       "class": "MAJOR",
@@ -74,7 +91,9 @@
     {
       "class": "MAJOR",
       "reason": "license text: legal and irreversible once public",
-      "globs": ["LICENSE*"]
+      "globs": [
+        "LICENSE*"
+      ]
     },
     {
       "class": "MAJOR",
@@ -103,47 +122,119 @@
     {
       "class": "MAJOR",
       "reason": "publishable package manifest: npm publish and release tags",
-      "globs": ["packages/**/package.json"]
+      "globs": [
+        "packages/**/package.json"
+      ]
     },
     {
       "class": "MEDIUM",
       "reason": "answer-key is an eval answer key, not a credential: ordinary code, not a key/secret path",
-      "globs": ["**/answer-key/**", ".github/workflows/answer-key.yml"]
+      "globs": [
+        "**/answer-key/**",
+        ".github/workflows/answer-key.yml"
+      ]
     },
     {
       "class": "MEDIUM",
       "reason": "public-claim surface: narrowing a claim is LOW, a new claim is MAJOR, a path cannot tell, so one level up from docs",
-      "globs": ["README.md", "CLAIM_LEDGER.md", "SUBMISSIONS/**"]
+      "globs": [
+        "README.md",
+        "CLAIM_LEDGER.md",
+        "SUBMISSIONS/**"
+      ]
     },
     {
       "class": "MEDIUM",
       "reason": "agent instructions (CLAUDE.md, .claude/): they steer agents, so one level up from docs",
-      "globs": ["CLAUDE.md", ".claude/**"]
+      "globs": [
+        "CLAUDE.md",
+        ".claude/**"
+      ]
     },
     {
       "class": "LOW",
       "reason": "docs, markdown and reports",
-      "globs": ["docs/**", "reports/**", "lessons/**", "**/*.md"]
+      "globs": [
+        "docs/**",
+        "reports/**",
+        "lessons/**",
+        "**/*.md"
+      ]
     },
     {
       "class": "MEDIUM",
       "reason": "CI config: workflows can read secrets and switch gates off, so one level up from tooling",
-      "globs": [".github/**"]
+      "globs": [
+        ".github/**"
+      ]
     },
     {
       "class": "MAJOR",
       "reason": "path names money, value, RepID/scoring, keys/secrets, custody, auth, kill switch, chain/anchor, attestation, grounding or settlement",
       "substrings": [
-        "x402", "erc8004", "erc-8004", "attest", "ground", "settle", "credential", "secret",
-        "wallet", "payout", "escrow", "treasur", "onchain", "on-chain", "staking", "stake",
-        "bount", "payment", "pricing", "kernel", "privatekey", "private-key", "api-key",
-        "apikey", "signature", "authoriz", "authent", "authority", "spend", "slash",
-        "repid", "scor", "decay", "halt", "anchor", "plonky3", "nullifier", "custody", "creds"
+        "x402",
+        "erc8004",
+        "erc-8004",
+        "attest",
+        "ground",
+        "settle",
+        "credential",
+        "secret",
+        "wallet",
+        "payout",
+        "escrow",
+        "treasur",
+        "onchain",
+        "on-chain",
+        "staking",
+        "stake",
+        "bount",
+        "payment",
+        "pricing",
+        "kernel",
+        "privatekey",
+        "private-key",
+        "api-key",
+        "apikey",
+        "signature",
+        "authoriz",
+        "authent",
+        "authority",
+        "spend",
+        "slash",
+        "repid",
+        "scor",
+        "decay",
+        "halt",
+        "anchor",
+        "plonky3",
+        "nullifier",
+        "custody",
+        "creds"
       ],
       "tokens": [
-        "key", "keys", "auth", "authz", "eas", "sign", "signed", "signer", "signing", "signup",
-        "jwt", "password", "passwd", "rls", "grant", "grants", "faucet", "pay", "mint",
-        "trade", "trader", "trading"
+        "key",
+        "keys",
+        "auth",
+        "authz",
+        "eas",
+        "sign",
+        "signed",
+        "signer",
+        "signing",
+        "signup",
+        "jwt",
+        "password",
+        "passwd",
+        "rls",
+        "grant",
+        "grants",
+        "faucet",
+        "pay",
+        "mint",
+        "trade",
+        "trader",
+        "trading"
       ]
     },
     {
@@ -161,7 +252,12 @@
     {
       "class": "MEDIUM",
       "reason": "live behaviour: ordinary src/, scripts/, packages/ code or lockfile",
-      "globs": ["src/**", "scripts/**", "packages/**", "package-lock.json"]
+      "globs": [
+        "src/**",
+        "scripts/**",
+        "packages/**",
+        "package-lock.json"
+      ]
     }
   ]
 }

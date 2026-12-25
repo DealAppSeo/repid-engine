@@ -1,0 +1,151 @@
+# BINDING risk class. The advisory sibling, risk-class.yml, has one hole this closes.
+#
+# THE HOLE. On `pull_request`, GitHub runs THE PULL REQUEST'S COPY of the workflow file. The
+# advisory job already reads its rules and its classifier from the base branch, so neither can be
+# edited by a PR — but the file that decides to read them can be. Its own comment says so:
+# "a PR could edit it to print something else", and "a binding gate would need the base's copy of
+# the workflow to run". Rule 1 of risk-class-rules.json classes any edit to those files MAJOR,
+# which is the right rule and is circular on `pull_request`: the verdict is printed by the very
+# file under suspicion. Self-protection that the suspect enforces is not self-protection.
+#
+# WHAT CLOSES IT. `pull_request_target` runs the workflow from the BASE branch, not the PR. So this
+# file, the rules and the classifier are all the base's copies, and a PR cannot change any of them.
+# That is the entire reason this trigger is used.
+#
+# WHY THIS IS A SAFE pull_request_target, which is normally the dangerous one.
+# The danger is always the same: that trigger hands a workflow the base's secrets and token while a
+# fork controls the code. Every published exploit of it runs PR-controlled code. This job does not:
+#
+#   1. It NEVER checks out the pull request. `actions/checkout` is pinned to the BASE ref.
+#   2. It NEVER runs anything from the pull request — no install, no build, no script, no action
+#      from the PR tree. The only code executed is the base's classifier.
+#   3. The changed-file list comes from the GitHub API, which reports paths as DATA. The classifier
+#      only ever matches those strings against globs; it does not open, read or execute the files.
+#      `--pkg-changed` exists for exactly this: it takes the FACT that package.json changed instead
+#      of needing the PR's package.json, so no PR content is needed at all.
+#   4. The token is READ-ONLY. A pull_request_target workflow gets a write token by default; this
+#      one gives that up, so even a flaw here cannot push, comment, label, approve or merge.
+#
+# Change any of those four and this stops being safe. Point 1 is the one that matters most: the
+# moment this job checks out the PR, a fork can run code with the base's token.
+#
+# WHAT IT BLOCKS, AND WHAT IT DELIBERATELY DOES NOT. A MAJOR class is NOT a merge block: a MAJOR
+# change must still be mergeable once a person has read it, and a required check that failed on
+# every MAJOR PR would make the riskiest work the hardest to land honestly — which is how gates get
+# switched off. It fails for ONE combination: MAJOR **and auto-merge enabled**. That is the only
+# state in which nobody reads the diff before it lands. `auto_merge_enabled` is in the trigger list
+# so that turning auto-merge ON re-runs this and catches the case where the class was computed
+# while auto-merge was off.
+#
+# Three outcomes, never two. A class that cannot be computed is NOT a pass: the classifier failing,
+# the API refusing, or the rules being missing from the base all report NOT_CHECKED and are treated
+# as MAJOR, because "we could not tell how risky this is" must never read as "it is safe".
+name: risk-class-gate
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened, ready_for_review, auto_merge_enabled]
+
+# READ-ONLY. See point 4 above. Do not widen this.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  risk-class-gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # THE BASE, NEVER THE PULL REQUEST. This pin is the safety property of the whole job.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.ref }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Classify from the base's rules and the API's file list
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          REPO: ${{ github.repository }}
+          # Non-null when auto-merge is armed. Quoted into a shell test only as emptiness.
+          AUTO_MERGE: ${{ github.event.pull_request.auto_merge && 'enabled' || 'off' }}
+        run: |
+          set -uo pipefail
+          OUT="$RUNNER_TEMP/out"; ERR="$RUNNER_TEMP/err"; FILES="$RUNNER_TEMP/files"
+
+          note() { printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          # NOT_CHECKED is not a pass. Every unknown lands here and is treated as MAJOR.
+          not_checked() {
+            note "## risk-class-gate — NOT_CHECKED"
+            note ""
+            note "$1"
+            note ""
+            note "A class that could not be computed is treated as **MAJOR**: not knowing how risky a change is must never read as safe."
+            if [ "$AUTO_MERGE" = "enabled" ]; then
+              note ""
+              note "Auto-merge is ENABLED on this PR, so this is a FAILURE: nothing would read the diff before it lands."
+              exit 1
+            fi
+            note ""
+            note "Auto-merge is off, so this does not block a reviewed merge."
+            exit 0
+          }
+
+          # The rules and classifier must exist on the BASE. If they do not, this PR may be the one
+          # adding them — which is precisely the case that must not self-certify.
+          [ -f scripts/ci/risk-class.cjs ] && [ -f scripts/ci/risk-class-rules.json ] \
+            || not_checked "The base branch \`$GITHUB_BASE_REF\` has no risk-class rules or classifier, so there is nothing trustworthy to classify against."
+
+          # Paths as DATA from the API. Never a checkout of the PR. -q paginates explicitly because
+          # --paginate can stop silently after the first page and a truncated file list would
+          # under-report the class, which fails in the unsafe direction.
+          : > "$FILES"
+          page=1
+          while :; do
+            if ! gh api "repos/$REPO/pulls/$PR/files?per_page=100&page=$page" --jq '.[].filename' > "$RUNNER_TEMP/page" 2>"$ERR"; then
+              not_checked "The GitHub API would not list this PR's changed files, so the class is unknown. Error: \`$(head -c 300 "$ERR")\`"
+            fi
+            [ -s "$RUNNER_TEMP/page" ] || break
+            cat "$RUNNER_TEMP/page" >> "$FILES"
+            [ "$(wc -l < "$RUNNER_TEMP/page")" -lt 100 ] && break
+            page=$((page + 1))
+            [ "$page" -gt 30 ] && not_checked "This PR changes more than 3,000 files; the list was not read to the end, so the class is unknown."
+          done
+          [ -s "$FILES" ] || not_checked "The API reported no changed files for this PR, which should not happen; treating the class as unknown rather than assuming an empty, harmless diff."
+
+          # package.json is passed as a FACT, not read from the PR. This is what removes the last
+          # reason to touch PR content.
+          if grep -qx 'package.json' "$FILES"; then PKG=package.json; else PKG=none; fi
+
+          if ! node scripts/ci/risk-class.cjs --rules scripts/ci/risk-class-rules.json --pkg-changed "$PKG" < "$FILES" > "$OUT" 2>"$ERR"; then
+            not_checked "The classifier exited non-zero, so no class was computed. Error: \`$(head -c 300 "$ERR")\`"
+          fi
+
+          CLASS=$(sed -n 's/^RISK CLASS: //p' "$OUT" | head -1)
+          [ -n "$CLASS" ] || not_checked "The classifier printed no class line, so the class is unknown."
+
+          {
+            echo "## risk-class-gate — \`$CLASS\`"
+            echo
+            echo '```'
+            cat "$OUT"
+            echo '```'
+            echo
+            echo "Rules, classifier and this workflow were all read from the base branch \`$GITHUB_BASE_REF\` via \`pull_request_target\`, so this pull request could not change any of them. Changed paths came from the GitHub API; no pull-request code was checked out or executed."
+            echo
+            echo "Auto-merge on this PR: **$AUTO_MERGE**."
+          } >> "$GITHUB_STEP_SUMMARY"
+          cat "$OUT"
+
+          if [ "$CLASS" = "MAJOR" ] && [ "$AUTO_MERGE" = "enabled" ]; then
+            {
+              echo
+              echo "**FAILED — MAJOR with auto-merge enabled.** A MAJOR change may merge once a person has read it; it may not merge because a queue said so. Turn auto-merge off and have someone read the diff."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+          exit 0
