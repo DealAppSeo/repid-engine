@@ -6,6 +6,7 @@ import { resolveAndVerifyDomain } from './x402-outbound-client';
 import { getActiveNetwork } from '../config/network';
 import { x402Metrics } from '../observability/x402-metrics';
 import { getProvider } from '../clients/rpc-with-failover';
+import { assertBreakerClosed } from '../middleware/circuit-breaker';
 
 // x402 protocol version advertised to clients and sent in the facilitator
 // request envelope. Current protocol is v2 (coinbase/x402 specs, transports-v2).
@@ -410,6 +411,11 @@ export class X402Facilitator {
     xPaymentHeader: string,
     requirements: PaymentRequirements | PaymentRequirements[]
   ): Promise<SettleResult> {
+    // The payment kill switch, at the one point every facilitator settlement passes (escrow, release on
+    // delivery, the inbound route, the recovery and retry workers). It throws when tripped AND when the
+    // switch cannot be read; every caller already treats a throw as "not paid" and keeps the payment
+    // for a later try.
+    await assertBreakerClosed('cb_disable_x402_settlements');
     const startTime = Date.now();
     x402Metrics.increment('facilitator.settle.attempt');
     x402Metrics.increment('facilitator.settle.real');

@@ -9,8 +9,12 @@
  * `tests/circuit-breaker-enforced.test.ts` fails when a key below has no enforcement point and
  * no NOT ENFORCED marker, so this list cannot drift back into a claim.
  *
- *   cb_disable_x402_settlements  ENFORCED in x402-real-settler.ts and x402-recovery-worker.ts,
- *                                which read the row directly rather than through this module.
+ *   cb_disable_x402_settlements  ENFORCED in x402Facilitator.settlePayment, which every facilitator
+ *                                settlement goes through (escrow, release on delivery, the inbound
+ *                                route, both workers), and in x402-real-settler.ts and
+ *                                x402-recovery-worker.ts, which read the row directly.
+ *                                NOT covered: agent spend (services/agent-spend.ts, its own switch)
+ *                                and escrow refunds.
  *   cb_disable_onchain_writes    ENFORCED in erc8004-reputation.ts and erc8004-poster.ts.
  *   cb_disable_score_writes      ENFORCED in every writer that can move a RepID score:
  *                                insertScoreEvent (refuses a non-zero delta; zero-delta audit
