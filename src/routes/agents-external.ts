@@ -23,7 +23,6 @@ import { scoreEventGuardEnforced } from './score-event-guard';
 import { issueAgentApiKey } from '../auth/api-keys';
 import { SELF_SERVE_SCOPES } from '../services/agent-self-serve-key';
 import { requireApiKey } from '../middleware/auth-api-key';
-import { writeDecisionMemory } from '../services/graph-rag/hal-memory-hook';
 import { provisionWallet, persistProvisionedWallet } from '../services/agent-wallet-manager';
 import { emitDeceptionShadow } from '../engine/deception-emitter';
 import { insertScoreEvent } from '../scoring/score-event-writer';
@@ -766,8 +765,9 @@ router.post('/:id/score-event', requireApiKey(['score_event']), breaker('cb_disa
     // every keyless non-payment event since died with a duplicate-key 500
     // (unmasked by #274; verified live).
     const predictionIdempotencyKey = crypto.randomUUID();
+    // The text of the exchange is NOT stored: `prompt` and `decision_text` are a person's chat (the
+    // prompt carries earlier turns too). They are used above to score the answer, then dropped.
     const predictionMetadata = {
-      decision_text,
       hal_signals: halSignals,
       hal_approved: halApproved,
       fact_check_decision: factCheckDecision,
@@ -976,22 +976,6 @@ router.post('/:id/score-event', requireApiKey(['score_event']), breaker('cb_disa
       agentId,
       decisionText: typeof decision_text === 'string' ? decision_text : '',
       halContext: { hal_score: dissonance, hal_decision, fact_check_decision: factCheckDecision },
-    });
-
-    // Sprint 12 (megasprint): fire-and-forget Graph RAG memory write.
-    // Writes observation + decision (+ reflection on veto) nodes for this
-    // agent. NEVER blocks the response — internal errors are logged but
-    // swallowed inside writeDecisionMemory.
-    void writeDecisionMemory(db, {
-      agentId,
-      prompt: typeof prompt === 'string' ? prompt : '',
-      decisionText: typeof decision_text === 'string' ? decision_text : '',
-      halScore: dissonance,
-      repidDelta: rawDelta,
-      newRepid: newScore,
-      // commaVeto is narrowed to false here — the veto path returned early at line ~400.
-      commaVeto: commaVeto,
-      sourceEventId: typeof (eventRow as any)?.id === 'number' ? (eventRow as any).id : undefined,
     });
 
     return res.json({

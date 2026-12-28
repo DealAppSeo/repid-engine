@@ -29,7 +29,6 @@ import { db } from '../db';
 
 /** Minimal inputs needed to persist a shadow row, taken straight from the router's route decision. */
 export interface ShadowPersistInput {
-  prompt: string;
   taskHint?: string;
   /** Provider the STATIC cost-order router actually selected (what ran). */
   staticProvider: string;
@@ -49,8 +48,7 @@ export interface ShadowPersistInput {
 export function buildShadowPersistRow(input: ShadowPersistInput) {
   const agree = input.anfisProvider === input.staticProvider;
   return {
-    // Privacy: only a short preview of the prompt is stored, never the full text.
-    prompt_preview: (input.prompt || '').substring(0, 200),
+    // Privacy: no prompt text is stored, not even a preview, so this input has no prompt field.
     category: 'llm_route',
     static_provider: input.staticProvider,
     static_tier: input.staticTier,

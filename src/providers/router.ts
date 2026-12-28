@@ -757,7 +757,6 @@ async function selectRoute(
       // (this is the measurement step — ANFIS still does NOT decide routing). Gated by
       // ANFIS_SHADOW_PERSIST (default ON). Fire-and-forget: tolerant insert, never blocks routing.
       void persistShadowDecision({
-        prompt: req.prompt,
         taskHint: req.task_hint,
         staticProvider,
         staticTier,
