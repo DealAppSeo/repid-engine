@@ -12,10 +12,10 @@ jest.mock('../src/db', () => ({
     }),
   },
 }));
-const sendWelcome = jest.fn(async () => 'not_sent');
+const sendConfirmRequest = jest.fn(async () => 'not_sent');
 jest.mock('../src/services/pro-lead-mail', () => ({
   ...jest.requireActual('../src/services/pro-lead-mail'),
-  sendWelcome: (...args: unknown[]) => (sendWelcome as any)(...args),
+  sendConfirmRequest: (...args: unknown[]) => (sendConfirmRequest as any)(...args),
 }));
 
 import express from 'express';
@@ -29,5 +29,13 @@ test('a Gmail dot or +tag variant is looked up, stored and mailed as one address
   expect(r.status).toBe(201);
   expect(lookups).toEqual(['ab@gmail.com']);
   expect(inserts[0]).toMatchObject({ email: 'ab@gmail.com', source: 'trustshell' });
-  expect(sendWelcome).toHaveBeenCalledWith('ab@gmail.com', 'tok', { source: 'trustshell', ref: null, ip: '203.0.113.7' });
+  expect(sendConfirmRequest).toHaveBeenCalledWith('ab@gmail.com', 'tok', { ip: '203.0.113.7' });
+});
+
+test('a scattered-dot Gmail signup is saved but gets no mail', async () => {
+  sendConfirmRequest.mockClear();
+  const r = await request(app).post('/api/v1/subscribe').send({ email: 'a.b.c.d.e@gmail.com', source: 'trustshell' });
+  expect(r.status).toBe(201);
+  expect(inserts.at(-1)).toMatchObject({ email: 'abcde@gmail.com' });
+  expect(sendConfirmRequest).not.toHaveBeenCalled();
 });

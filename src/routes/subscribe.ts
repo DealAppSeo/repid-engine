@@ -2,18 +2,20 @@
  * S-SPINE Phase 5 — email subscribe / unsubscribe (public, CAN-SPAM/GDPR-minimal).
  *
  * POST /subscribe   { email, source?, ref_code? } → 201 created / 409 already subscribed
+ * GET  /confirm?token=<uuid>                      → "is this you?" page, changes nothing
+ * POST /confirm?token=<uuid>  wants?              → marks confirmed, sends the welcome and the owner alert once
  * GET  /unsubscribe?token=<uuid>                  → confirm page, changes nothing
  * POST /unsubscribe?token=<uuid>                  → marks unsubscribed (button, or RFC 8058 one-click)
  *
  * Writes via the service-role db client (RLS: service_role only). Email format validated.
- * The route-level rate limiter (5/min/IP) is applied at mount in src/index.ts; the welcome mail and
+ * The route-level rate limiter (5/min/IP) is applied at mount in src/index.ts; the confirm mail and
  * owner alert have their own hourly caps in services/pro-lead-mail.ts.
  * Mounted BEFORE authMiddleware (public).
  */
-import { Router, Request, Response } from 'express';
+import express, { Router, Request, Response } from 'express';
 import { db } from '../db';
 import { publicError } from './public-error';
-import { normalizeSubscriberEmail, sendWelcome } from '../services/pro-lead-mail';
+import { looksAutomated, MAX_WANTS, normalizeSubscriberEmail, sendConfirmRequest, sendWelcome } from '../services/pro-lead-mail';
 import { trustedClientIp } from '../middleware/client-ip';
 
 const router = Router();
@@ -60,7 +62,9 @@ router.post('/subscribe', async (req: Request, res: Response) => {
       return publicError(res, 500, 'subscribe_failed', error, 'subscribe route');
     }
     // Mail is extra: the row is saved either way, and the answer never says whether mail went out.
-    await sendWelcome(email, (data as any)?.confirmation_token ?? null, { source, ref: ref_code, ip: trustedClientIp(req) }).catch(() => 'failed');
+    if (!looksAutomated(typed)) {
+      await sendConfirmRequest(email, (data as any)?.confirmation_token ?? null, { ip: trustedClientIp(req) }).catch(() => 'failed');
+    }
     return res.status(201).json({ ok: true, id: (data as any)?.id ?? null });
   } catch (e: any) {
     return publicError(res, 500, 'subscribe_failed', e, 'subscribe route');
@@ -79,6 +83,64 @@ export function unsubscribePage(title: string, body: string, token?: string): st
 }
 
 const wantsHtml = (req: Request): boolean => !String(req.headers.accept ?? '').includes('application/json');
+
+/** The page a new subscriber lands on. The token is checked by TOKEN_RE before it is placed here. */
+export function confirmPage(token: string): string {
+  return unsubscribePage('Is this you?', 'Press the button and you are in. We will send you one welcome email and tell Sean, who runs this, that you joined.')
+    .replace('</body>', () =>
+      `<form method="post" action="?token=${token}"><label for="wants">What would you like help with? (optional)</label>` +
+      `<textarea id="wants" name="wants" rows="4" maxlength="${MAX_WANTS}" style="font:inherit;display:block;width:100%;box-sizing:border-box;margin:8px 0 4px;padding:8px"></textarea>` +
+      '<p style="font-size:.85rem;margin:0 0 16px">What you write here is emailed to Sean and is not saved in our database. Leave out anything private.</p>' +
+      '<button type="submit" style="font:inherit;padding:10px 18px;border-radius:8px;border:0;background:#0b7a6b;color:#fff;cursor:pointer">Yes, it is me</button></form></body>');
+}
+
+/** The note someone left on /gateway, if any. Extra: any failure means no note, never a failed confirm. */
+async function gatewayNote(email: string): Promise<string | undefined> {
+  try {
+    const { data } = await db.from('trustshell_v15_waitlist').select('email, metadata').order('created_at', { ascending: false }).limit(200);
+    const row = ((data as any[]) ?? []).find((r) => r?.metadata?.note && normalizeSubscriberEmail(String(r.email ?? '')) === email);
+    return row ? String(row.metadata.note) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** GET changes nothing, for the reason given at /unsubscribe: scanners open links, and a scanner is not a person. */
+router.get('/confirm', (req: Request, res: Response) => {
+  const token = String(req.query?.token ?? '').trim();
+  if (!TOKEN_RE.test(token)) {
+    return res.status(400).type('html').send(unsubscribePage('Link not recognised', 'This link is incomplete. Copy the whole link from the email and try again.'));
+  }
+  return res.type('html').send(confirmPage(token));
+});
+
+router.post('/confirm', express.urlencoded({ extended: false, limit: '20kb' }), async (req: Request, res: Response) => {
+  const token = String(req.query?.token ?? '').trim();
+  if (!TOKEN_RE.test(token)) {
+    return res.status(400).type('html').send(unsubscribePage('Link not recognised', 'This link is incomplete. Copy the whole link from the email and try again.'));
+  }
+  try {
+    // One statement decides who is newly confirmed, so a double press sends one welcome and one alert.
+    const { data, error } = await db
+      .from('email_subscribers')
+      .update({ confirmed: true })
+      .eq('confirmation_token', token)
+      .not('confirmed', 'is', true)
+      .is('unsubscribed_at', null)
+      .select('email, source, ref_code')
+      .maybeSingle();
+    if (error) return publicError(res, 500, 'confirm_failed', error, 'subscribe route');
+    if (!data) {
+      return res.type('html').send(unsubscribePage('Nothing more to do', 'This link was already used, or this address is no longer on our list.'));
+    }
+    const row = data as any;
+    const wants = typeof req.body?.wants === 'string' ? req.body.wants.slice(0, MAX_WANTS) : '';
+    await sendWelcome(row.email, token, { source: row.source, ref: row.ref_code, wants, note: await gatewayNote(row.email) }).catch(() => 'failed');
+    return res.type('html').send(unsubscribePage('Welcome!', 'Thank you, you are in. We are glad you are here.'));
+  } catch (e: any) {
+    return publicError(res, 500, 'confirm_failed', e, 'subscribe route');
+  }
+});
 
 /**
  * GET shows a confirm button and changes nothing: mail scanners (Outlook Safe Links, Gmail prefetch)
