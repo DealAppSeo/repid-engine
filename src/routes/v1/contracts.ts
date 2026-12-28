@@ -23,6 +23,7 @@ import { x402Metrics } from '../../observability/x402-metrics';
 import { getActiveNetwork } from '../../config/network';
 import { todayPT } from '../../lib/time';
 import { checkTransactionAuthority } from '../../services/x402-gate';
+import { watchPayment } from '../../services/payment-gate-watch';
 import { resolveAccountableRoot, rootRefusalStatus } from '../../services/accountable-root';
 
 const router = Router();
@@ -590,6 +591,17 @@ router.post('/:id/escrow', async (req: Request, res: Response) => {
     x402Metrics.increment('facilitator.verify.simulated');
     x402Metrics.increment('facilitator.verify.success');
   }
+
+  // THE TRUST GATE, WATCHING ONLY (PAYMENT_GATE_MODE, off by default). Asked here because this is the one
+  // point both paths below share: the payment is verified and has not been held or sent. Never awaited.
+  watchPayment({
+    contractId: String(contract.id),
+    buyerAgentId: String(contract.buyer_agent_id),
+    payTo,
+    amountRaw: priceUsdc,
+    chainId: activeNetwork.chainId,
+    simulated: isSimulated,
+  });
 
   // PAY-ON-VERIFIED-DELIVERY (X402_SETTLE_ON_DELIVERY=true).
   //

@@ -209,5 +209,42 @@ describe('Contracts Routes', () => {
         idempotency_key: 'test-id'
       }));
     });
+
+    // The trust gate beside the payment (PAYMENT_GATE_MODE). The real gate is asked; only the database is a mock.
+    describe('the trust gate, watching', () => {
+      const pay = async () => {
+        const insertMock = jest.fn().mockReturnThis();
+        mockDbForEscrow({ contractStatus: 'pending', existingSettlement: null, insertMock });
+        const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
+        const res = await request(app)
+          .post('/api/v1/contracts/test-id/escrow')
+          .set('X-PAYMENT', Buffer.from(JSON.stringify({ txHash: '0xMockTxHash' })).toString('base64'));
+        const lines = () => log.mock.calls.map((c) => String(c[0])).filter((l) => l.startsWith('[payment-gate:shadow]'));
+        for (let i = 0; i < 100 && lines().length === 0 && process.env.PAYMENT_GATE_MODE; i++) await new Promise((r) => setTimeout(r, 20));
+        const seen = lines();
+        log.mockRestore();
+        // The clock aside, what the buyer gets and what is written must not depend on the mode.
+        const settlement = { ...insertMock.mock.calls[0]?.[0], delivered_at: 'clock' };
+        return { status: res.status, body: res.body, settlement, seen };
+      };
+      afterEach(() => {
+        delete process.env.PAYMENT_GATE_MODE;
+      });
+
+      it('off, the gate is not asked', async () => {
+        const off = await pay();
+        expect(off.status).toBe(200);
+        expect(off.seen).toEqual([]);
+      });
+
+      it('on, a refusal is written down and the payment is exactly the same as with it off', async () => {
+        const off = await pay();
+        process.env.PAYMENT_GATE_MODE = 'shadow';
+        const on = await pay();
+        expect(on.seen).toHaveLength(1);
+        expect(on.seen[0]).toContain('"would":"refuse"'); // no owner has signed a policy in this test
+        expect({ ...on, seen: [] }).toEqual(off);
+      });
+    });
   });
 });
