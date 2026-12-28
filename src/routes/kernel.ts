@@ -43,6 +43,7 @@ import { indexKernelReceiptToDb } from '../kernel/receipt-db-index';
 import type { GateDeps, HalCheck, KernelReceipt, KernelSink, OwnerResolver, ReceiptSigner } from '../kernel/types';
 import { KERNEL_RECEIPT_SIGNATURE_DOMAIN, kernelReceiptSigningKey, trustedKernelReceiptSigners } from '../kernel/receipt-signing';
 import { createCapabilityRegistry, logCapabilityRegistryEmpty, type CapabilityRegistry } from '../kernel/capability-registry';
+import { registerListedTools } from '../kernel/tool-list';
 import { toSixClaimStatement, type InTotoStatement } from '../kernel/six-claims';
 
 export type KernelRouteDeps = Pick<GateDeps, 'ledger' | 'resolveOwner'> &
@@ -98,10 +99,10 @@ function kernelRepidEnabled(): boolean {
  *
  * DEFAULT OFF, and off is byte-identical to today: `capabilityRegistry` is simply NOT set, so the
  * gate records no `capability` check and the receipt is unchanged. ON wires the kernel's boot
- * registry. No production implementation is registered in this process: arming the flag on an empty
- * registry DENIES with `registry_empty` and logs LOUD at boot and on each decision, rather than
- * looking like every tool is individually unregistered. Flipping the flag is a decision for whoever
- * owns production (Sean). Read as a literal `process.env['NAME']` so the env-registry scan
+ * registry, filled from kernel/tool-list.ts: a tool that is not listed there, is asked for under
+ * another class, or is not in the owner's signed `authorized_impl_hashes` is refused. So every agent
+ * needs a policy that names its tools BEFORE the flag goes on. Flipping the flag is a decision for
+ * whoever owns production (Sean). Read as a literal `process.env['NAME']` so the env-registry scan
  * (known-env-vars.generated.ts) picks it up.
  */
 function kernelCapabilityRegistryEnabled(): boolean {
@@ -110,12 +111,12 @@ function kernelCapabilityRegistryEnabled(): boolean {
 
 /**
  * The kernel's boot capability registry — a module-scoped singleton so one process shares one
- * registry. Nothing in src/ registers an implementation: the real tools are not in this process.
- * Draft 4 does not invent stubs. An empty registry under the flag is a loud `registry_empty`.
+ * registry. It holds the listed tools (kernel/tool-list.ts), which run in the caller's process and not
+ * here. An empty list under the flag would still be a loud `registry_empty`.
  */
 let CAP_REGISTRY: CapabilityRegistry | null = null;
 function kernelCapabilityRegistry(): CapabilityRegistry {
-  CAP_REGISTRY ??= createCapabilityRegistry();
+  CAP_REGISTRY ??= registerListedTools(createCapabilityRegistry());
   if (CAP_REGISTRY.size === 0) logCapabilityRegistryEmpty('boot');
   return CAP_REGISTRY;
 }
@@ -187,7 +188,7 @@ export function defaultDeps(): KernelRouteDeps {
     // Flag OFF ⇒ key absent ⇒ no RepID row, receipt byte-unchanged. ON ⇒ the standing can only refuse.
     ...(kernelRepidEnabled() ? { repidLookup: makeRepidLookup(db) } : {}),
     // Flag OFF ⇒ key absent ⇒ no `capability` check, receipt byte-unchanged.
-    // Flag ON ⇒ the kernel capability registry governs every class (fail-closed). Empty ⇒ registry_empty.
+    // Flag ON ⇒ the listed tools (kernel/tool-list.ts) govern every class (fail-closed). Empty ⇒ registry_empty.
     ...(kernelCapabilityRegistryEnabled() ? { capabilityRegistry: kernelCapabilityRegistry() } : {}),
     // file ⇒ key absent ⇒ /decide is the dry preview (today). supabase ⇒ a spend ALLOW is a reservation.
     ...(backend === 'supabase' ? { decideReserves: true } : {}),
