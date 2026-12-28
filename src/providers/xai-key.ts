@@ -31,7 +31,7 @@
  * rename that un-dispatched XC, and because it is currently the ONLY name set on Railway. Do not
  * remove the fallback until Railway is renamed.
  *
- * This module imports NOTHING on purpose. `src/hal/fact-check.ts` already imports `src/hal/crag.ts`,
+ * This module imports only the env-reading leaf `disabled-providers.ts`, on purpose. `src/hal/fact-check.ts` already imports `src/hal/crag.ts`,
  * so a resolver living in either of those cannot be shared by the other without a cycle. A leaf has
  * no such constraint, and it also stays importable from contexts that must not pull in config
  * (importing `src/config.ts` would make merely *reading a key name* require SUPABASE_URL at boot).
@@ -39,6 +39,7 @@
  * `tests/grok-key-precedence-parity.test.ts` pins every consumer — including the dispatcher, which
  * cannot import this file — to the order declared here.
  */
+import { isProviderDisabled } from './disabled-providers';
 
 /**
  * The xAI credential env names, MOST canonical first. Order is load-bearing: consumers resolve by
@@ -54,6 +55,7 @@ export const XAI_KEY_VARS = ['XAI_API_KEY', 'GROK_API_KEY'] as const;
  * env var further along.
  */
 export function grokApiKey(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  if (isProviderDisabled('grok')) return undefined; // LLM_DISABLED_PROVIDERS: no caller may dial xAI
   for (const name of XAI_KEY_VARS) {
     const v = env[name]?.trim();
     if (v) return v;

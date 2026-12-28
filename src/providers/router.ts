@@ -15,6 +15,8 @@ import { KiloAdapter, KILO_ANONYMOUS } from './kilo';
 import { Llama321bAdapter, Gemma32bAdapter, Phi4Adapter } from './slm';
 import { isHealthy, markFailure, markSuccess, markRateLimit } from './health';
 import { deadProviders, livenessMode } from './provider-liveness';
+import { disabledProviders } from './disabled-providers';
+export { disabledProviders };
 import { checkCap } from '../billing/caps';
 import { db } from '../db';
 import { computeShadowDecision, anfisRecommendProvider } from '../services/anfis-router'; // A2 shadow for TRACK A (ANFIS/LASSO rebuild)
@@ -410,28 +412,6 @@ export function resolveAdapterKey(
  * never viable. Computed per-request because caller-supplied keys can make a
  * tier-1 adapter viable for one request and not the next.
  */
-/**
- * Providers explicitly disabled by config, e.g.
- *   LLM_DISABLED_PROVIDERS=llama-3-2-1b,gemma-3-2b
- *
- * WHY THIS EXISTS AND NOT A HARDCODED LIST: a key can be PRESENT and DEAD. On
- * 2026-08-01 `HUGGINGFACE_API_TOKEN` was set both in the reference file and on
- * the deployed engine, so every presence-based check said "fine" — while
- * HuggingFace answered 400 "not supported by any provider you have enabled".
- * The cheapest tier routed there first, so real requests burned attempts on a
- * provider that could never succeed.
- *
- * Liveness is not knowable from config, so the operator states it. Config-driven
- * rather than hardcoded because which providers are entitled changes with the
- * account, not with the code, and this must be reversible in one env change.
- */
-export function disabledProviders(): string[] {
-  return (process.env['LLM_DISABLED_PROVIDERS'] ?? '')
-    .split(',')
-    .map((x) => x.trim().toLowerCase())
-    .filter(Boolean);
-}
-
 export function keylessProviders(userPaidKeys?: Record<string, string> | undefined): string[] {
   const out: string[] = [...disabledProviders()];
   for (const a of [...tier0aAdapters, ...tier1Adapters]) {
