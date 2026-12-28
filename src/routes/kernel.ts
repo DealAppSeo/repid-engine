@@ -428,4 +428,7 @@ export function createKernelRouter(deps: KernelRouteDeps = defaultDeps()): Route
   return router;
 }
 
-export default createKernelRouter();
+/** What the mounted router decides with. Shared with services/payment-gate-watch.ts: a second ledger object would not see a policy signed through this one. */
+export const liveKernelDeps: KernelRouteDeps = defaultDeps();
+
+export default createKernelRouter(liveKernelDeps);
