@@ -18,6 +18,7 @@ async function main() {
   const { data, error } = await db
     .from('email_subscribers')
     .select('id,email,confirmation_token')
+    .eq('confirmed', true) // only people who pressed the button in the first email
     .is('unsubscribed_at', null)
     .is('followup_sent_at', null)
     .lt('subscribed_at', cutoff)

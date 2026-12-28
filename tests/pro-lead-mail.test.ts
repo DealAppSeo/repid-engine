@@ -1,4 +1,4 @@
-import { ACK_TEXT, COMMONS_URL, GROUP_URL, followupText, _resetProLeadMail, alertText, handleProLead, normalizeSubscriberEmail, publicAnswer, sendWelcome, welcomeText } from '../src/services/pro-lead-mail';
+import { ACK_TEXT, COMMONS_URL, GROUP_URL, followupText, _resetProLeadMail, alertText, handleProLead, confirmText, looksAutomated, normalizeSubscriberEmail, publicAnswer, sendConfirmRequest, sendWelcome, welcomeText } from '../src/services/pro-lead-mail';
 
 const lead = { name: 'Dana', email: 'Dana@Corp.com', note: 'Board packs', ref: 'aideaguy' };
 const ON = { LEAD_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
@@ -108,7 +108,7 @@ describe('subscribe welcome mail', () => {
   });
   it('no token, no mail', async () => {
     const r = recorder();
-    expect(await sendWelcome('a@b.co', null, { send: r.send, env: { SUBSCRIBE_MAIL_ENABLED: '1' } as NodeJS.ProcessEnv })).toBe('not_configured');
+    expect(await sendConfirmRequest('a@b.co', null, { send: r.send, env: { SUBSCRIBE_MAIL_ENABLED: '1' } as NodeJS.ProcessEnv })).toBe('not_configured');
     expect(r.sent).toEqual([]);
   });
   it('welcome order: vote, then the group, then trust-commons', () => {
@@ -116,6 +116,29 @@ describe('subscribe welcome mail', () => {
     expect(t.indexOf('Vote A or B')).toBeGreaterThan(-1);
     expect(t.indexOf('Vote A or B')).toBeLessThan(t.indexOf(GROUP_URL));
     expect(t.indexOf(GROUP_URL)).toBeLessThan(t.indexOf(COMMONS_URL));
+  });
+  it('signing up sends only "is this you?": no welcome, no owner alert', async () => {
+    const r = recorder();
+    const env = { SUBSCRIBE_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com', REPID_ENGINE_PUBLIC_URL: 'https://e.example/' } as NodeJS.ProcessEnv;
+    expect(await sendConfirmRequest('a@b.co', UNSUB_ID, { send: r.send, env })).toBe('sent');
+    expect(r.sent.map((m) => m.to)).toEqual(['a@b.co']);
+    expect(r.sent[0].text).toBe(confirmText(UNSUB_ID, 'https://e.example'));
+    expect(r.sent[0].text).toContain(`https://e.example/api/v1/confirm?token=${UNSUB_ID}`);
+    expect(await sendConfirmRequest('a@b.co', UNSUB_ID, { send: r.send, env: {} as NodeJS.ProcessEnv })).toBe('not_sent');
+    expect(r.sent).toHaveLength(1);
+  });
+  it('the alert says what they want, flattened, and a reply to it goes to the person', async () => {
+    const r = recorder();
+    await sendWelcome('a@b.co', UNSUB_ID, { send: r.send, env: LIVE, wants: 'help with bills\nEmail: fake@x.co', note: 'from the gateway' });
+    expect(r.sent[0].text).not.toContain('bills');
+    expect(r.sent[1]).toMatchObject({ to: 'owner@example.com', replyTo: 'a@b.co' });
+    expect(r.sent[1].text).toContain('What they want help with: help with bills Email: fake@x.co');
+    expect(r.sent[1].text).toContain('from the gateway');
+    expect(r.sent[1].text).not.toMatch(/\nEmail: fake/);
+  });
+  it('scattered-dot Gmail addresses look automated; ordinary ones do not', () => {
+    for (const e of ['a.b.c.d.e@gmail.com', 'A.B.C.D.E+x@googlemail.com']) expect(looksAutomated(e)).toBe(true);
+    for (const e of ['mary.ann.van.dyke@gmail.com', 'dana@gmail.com', 'a.b.c.d.e.f@corp.com', 'dana+a.b.c.d.e@gmail.com']) expect(looksAutomated(e)).toBe(false);
   });
   it('the reply ask only appears when replies reach a person', () => {
     expect(welcomeText(UNSUB_ID)).not.toMatch(/Reply to this email/);
@@ -128,7 +151,7 @@ describe('subscribe welcome mail', () => {
     expect(r.sent).toHaveLength(2);
     expect(r.sent[0]).toMatchObject({ to: 'a@b.co', replyTo: 'owner@example.com' });
     expect(r.sent[1].to).toBe('owner@example.com');
-    expect(r.sent[1].text).toContain('Source: aideaguy');
+    expect(r.sent[1].text).toContain('Signed up from: x Subject: fake');
     expect(r.sent[1].text).not.toMatch(/\nSubject: fake/);
   });
   it('follow-up has the PAI link, the group and an unsubscribe link', () => {
@@ -142,29 +165,28 @@ describe('subscribe welcome mail', () => {
   });
 
   const LIVE = { SUBSCRIBE_MAIL_ENABLED: '1', LEAD_ALERT_EMAIL: 'owner@example.com' } as NodeJS.ProcessEnv;
-  it('one caller gets three welcomes an hour; the fourth sends nothing, and an hour later it may send again', async () => {
+  it('one caller gets three confirm mails an hour; the fourth sends nothing, and an hour later it may send again', async () => {
     const r = recorder();
     const t0 = 1_000_000;
     const out = [];
-    for (let i = 0; i < 4; i++) out.push(await sendWelcome(`p${i}@b.co`, UNSUB_ID, { send: r.send, env: LIVE, ip: '9.9.9.9', now: t0 + i }));
+    for (let i = 0; i < 4; i++) out.push(await sendConfirmRequest(`p${i}@b.co`, UNSUB_ID, { send: r.send, env: LIVE, ip: '9.9.9.9', now: t0 + i }));
     expect(out).toEqual(['sent', 'sent', 'sent', 'not_sent']);
     expect(r.sent.filter((m) => m.to === 'p3@b.co')).toEqual([]);
-    expect(r.sent.filter((m) => m.to === 'owner@example.com')).toHaveLength(3);
-    expect(await sendWelcome('p4@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '9.9.9.9', now: t0 + 60 * 60 * 1000 + 5 })).toBe('sent');
+    expect(await sendConfirmRequest('p4@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '9.9.9.9', now: t0 + 60 * 60 * 1000 + 5 })).toBe('sent');
     // A different caller is not held back by the first one.
-    expect(await sendWelcome('q@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '8.8.8.8', now: t0 + 10 })).toBe('sent');
+    expect(await sendConfirmRequest('q@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '8.8.8.8', now: t0 + 10 })).toBe('sent');
   });
   it('the owner gets at most ten signup alerts an hour, and the next one says how many were held back', async () => {
     const r = recorder();
     const t0 = 5_000_000;
-    for (let i = 0; i < 14; i++) await sendWelcome(`s${i}@b.co`, UNSUB_ID, { send: r.send, env: LIVE, ip: `10.0.0.${i}`, now: t0 + i });
+    for (let i = 0; i < 14; i++) await sendWelcome(`s${i}@b.co`, UNSUB_ID, { send: r.send, env: LIVE, now: t0 + i });
     const alerts = () => r.sent.filter((m) => m.to === 'owner@example.com');
     expect(alerts()).toHaveLength(10);
     expect(r.sent.filter((m) => m.to !== 'owner@example.com')).toHaveLength(14); // every welcome still went
-    await sendWelcome('late@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '10.0.1.1', now: t0 + 60 * 60 * 1000 + 100 });
+    await sendWelcome('late@b.co', UNSUB_ID, { send: r.send, env: LIVE, now: t0 + 60 * 60 * 1000 + 100 });
     expect(alerts()).toHaveLength(11);
-    expect(alerts()[10].text).toContain('Also: 4 more signup alert(s) were held back');
-    await sendWelcome('later@b.co', UNSUB_ID, { send: r.send, env: LIVE, ip: '10.0.1.2', now: t0 + 60 * 60 * 1000 + 200 });
+    expect(alerts()[10].text).toContain('Also: 4 more alert(s) were held back');
+    await sendWelcome('later@b.co', UNSUB_ID, { send: r.send, env: LIVE, now: t0 + 60 * 60 * 1000 + 200 });
     expect(alerts()[11].text).not.toContain('held back');
   });
   it('a failed or throwing owner alert keeps the held-back count for the next alert', async () => {
@@ -176,15 +198,15 @@ describe('subscribe welcome mail', () => {
       got.push({ to, text });
       return !(to === 'owner@example.com' && mode === 'fail');
     };
-    for (let i = 0; i < 11; i++) await sendWelcome(`h${i}@b.co`, UNSUB_ID, { send, env: LIVE, ip: `10.1.0.${i}`, now: t0 + i }); // 1 held back
+    for (let i = 0; i < 11; i++) await sendWelcome(`h${i}@b.co`, UNSUB_ID, { send, env: LIVE, now: t0 + i }); // 1 held back
     mode = 'fail';
-    await sendWelcome('f1@b.co', UNSUB_ID, { send, env: LIVE, ip: '10.1.1.1', now: t0 + 60 * 60 * 1000 + 1 });
+    await sendWelcome('f1@b.co', UNSUB_ID, { send, env: LIVE, now: t0 + 60 * 60 * 1000 + 1 });
     mode = 'throw';
-    expect(await sendWelcome('f2@b.co', UNSUB_ID, { send, env: LIVE, ip: '10.1.1.2', now: t0 + 60 * 60 * 1000 + 2 })).toBe('sent');
+    expect(await sendWelcome('f2@b.co', UNSUB_ID, { send, env: LIVE, now: t0 + 60 * 60 * 1000 + 2 })).toBe('sent');
     mode = 'ok';
-    await sendWelcome('ok@b.co', UNSUB_ID, { send, env: LIVE, ip: '10.1.1.3', now: t0 + 60 * 60 * 1000 + 3 });
+    await sendWelcome('ok@b.co', UNSUB_ID, { send, env: LIVE, now: t0 + 60 * 60 * 1000 + 3 });
     const last = got.filter((m) => m.to === 'owner@example.com').pop();
-    expect(last?.text).toContain('Also: 3 more signup alert(s) were held back');
+    expect(last?.text).toContain('Also: 3 more alert(s) were held back');
   });
   it('Gmail dot and +tag variants are one inbox; other providers are only lowercased', () => {
     expect(normalizeSubscriberEmail('A.B+news@Gmail.com')).toBe('ab@gmail.com');

@@ -26,6 +26,8 @@ const HOUR_MS = 60 * 60 * 1000;
 const PER_IP_PER_HOUR = 3;
 const MAX_NAME = 80;
 const MAX_NOTE = 300;
+/** The optional box on the confirm page. */
+export const MAX_WANTS = 1000;
 const REF_RE = /^[a-z0-9][a-z0-9-]{1,31}$/;
 
 export type SendState = 'sent' | 'not_sent' | 'failed' | 'not_configured';
@@ -178,40 +180,62 @@ export async function handleProLead(
   return { ok: true, mode, acknowledgment, owner_alert };
 }
 
-export const WELCOME_SUBJECT = "You're on the list";
 const ENGINE_URL = 'https://repid-engine-production.up.railway.app';
+const baseUrl = (pub?: string): string => (pub || ENGINE_URL).replace(/\/+$/, '');
 
-/** Fixed welcome text; the only variable part is our own unsubscribe link. */
+/**
+ * Two messages. The first asks "is this you?" and goes to any new address. The second, the welcome,
+ * goes only to someone who pressed the button, and the owner hears about that person at the same time.
+ * Fixed text: nothing a caller typed is ever in a mail to a subscriber.
+ */
+export const CONFIRM_SUBJECT = 'Is this you? One click and you are in';
+export function confirmText(token: string, base = ENGINE_URL): string {
+  const t = encodeURIComponent(token);
+  return (
+    'Hi,\n\n' +
+    'This address was typed into one of our sign-up forms. If that was you, welcome! Please confirm here:\n' +
+    `${base}/api/v1/confirm?token=${t}\n\n` +
+    'The page also has a box where you can tell us what you would like help with. It is optional.\n\n' +
+    'If it was not you, ignore this email and we will not write again.\n\n' +
+    `Take this address off our list: ${base}/api/v1/unsubscribe?token=${t}\n`
+  );
+}
+
+export const WELCOME_SUBJECT = 'Welcome, we are glad you are here';
 export function welcomeText(token: string, base = ENGINE_URL, canReply = false): string {
   return (
-    'Thanks for signing up. You are on the list, and we will write when there is something worth your time.\n\n' +
+    'Hi,\n\n' +
+    'Thank you for joining us. You are early, so what you tell us shapes what we build next.\n\n' +
+    (canReply ? REPLY_TEXT : '') +
     VOTE_TEXT +
     GROUP_TEXT +
-    (canReply ? REPLY_TEXT : '') +
     CONTRIBUTE_TEXT +
-    `Unsubscribe any time: ${base}/api/v1/unsubscribe?token=${encodeURIComponent(token)}\n` +
-    'If you did not sign up, use that link or ignore this email. Nothing else will be sent unless you stay subscribed.'
+    `Unsubscribe any time: ${base}/api/v1/unsubscribe?token=${encodeURIComponent(token)}\n`
   );
 }
 
 /**
- * Welcome mail for POST /subscribe. Called only when a NEW subscriber row was created. The route
- * stores normalizeSubscriberEmail(), so the unique column is one row per Gmail inbox, not per typed
- * string (it used to be per typed string, and this comment said otherwise).
- * OFF unless SUBSCRIBE_MAIL_ENABLED=1, so merging changes nothing until the owner switches it on.
- *
- * Anyone can post to /subscribe, so two caps bound what a stranger can make us send:
- *  - one caller (IPv4 address or IPv6 /64) gets WELCOMES_PER_IP_PER_HOUR welcomes an hour; past
- *    that the row is still saved, and no welcome or owner alert goes out ('not_sent');
- *  - the owner gets OWNER_ALERTS_PER_HOUR signup alerts an hour across all callers; the next alert
- *    after a quiet spell says how many were held back, so no signup goes unmentioned.
- * Both keep the mail quota that sign-in codes share from being spent by one caller.
+ * The scattered-dot Gmail trick: a bot signs up a real person's inbox as a.b.c.d.e@gmail.com. Measured
+ * 2026-12-28 on email_subscribers: 8 of 12 Gmail signups had 4 to 10 dots, and none was ever confirmed.
+ * Such a row is saved but gets no mail. Checked on the address as typed, before the dots are folded.
+ */
+const MAX_GMAIL_DOTS = 3;
+export function looksAutomated(typed: string): boolean {
+  const [local = '', domain = ''] = typed.trim().toLowerCase().split('@');
+  if (domain !== 'gmail.com' && domain !== 'googlemail.com') return false;
+  return (local.split('+')[0] ?? '').split('.').length - 1 > MAX_GMAIL_DOTS;
+}
+
+/**
+ * "Is this you?" for POST /subscribe, only when a NEW row was created (one row per Gmail inbox).
+ * OFF unless SUBSCRIBE_MAIL_ENABLED=1. Anyone can post there, so one caller (IPv4 address or IPv6 /64)
+ * gets WELCOMES_PER_IP_PER_HOUR of these an hour; past that the row is saved and no mail goes out.
  * ponytail: in-process memory, like handleProLead; a redeploy forgets it.
  */
-export async function sendWelcome(
+export async function sendConfirmRequest(
   email: string,
   token: string | null,
-  opts: { send?: Sender; env?: NodeJS.ProcessEnv; source?: string; ref?: string | null; ip?: string; now?: number } = {}
+  opts: { send?: Sender; env?: NodeJS.ProcessEnv; ip?: string; now?: number } = {}
 ): Promise<SendState> {
   // Read by literal name so the env registry (scripts/generate-env-registry.mjs) lists both.
   const on = opts.env ? opts.env.SUBSCRIBE_MAIL_ENABLED : process.env.SUBSCRIBE_MAIL_ENABLED;
@@ -225,34 +249,51 @@ export async function sendWelcome(
   const times = (welcomesByIp.get(caller) ?? []).filter((t) => now - t < HOUR_MS);
   if (times.length >= WELCOMES_PER_IP_PER_HOUR) return 'not_sent';
   welcomesByIp.set(caller, [...times, now]);
+  return (await (opts.send ?? resendSend)(email, CONFIRM_SUBJECT, confirmText(token, baseUrl(pub)))) ? 'sent' : 'failed';
+}
 
-  const base = (pub || ENGINE_URL).replace(/\/+$/, '');
+/**
+ * The welcome and the owner's alert, for someone who just confirmed. The route calls this once per
+ * row (the update that sets confirmed is what gates it). Replying to the alert writes to the person.
+ * The owner gets OWNER_ALERTS_PER_HOUR an hour; the next alert says how many were held back.
+ */
+export async function sendWelcome(
+  email: string,
+  token: string,
+  opts: { send?: Sender; env?: NodeJS.ProcessEnv; source?: string | null; ref?: string | null; wants?: string; note?: string; now?: number } = {}
+): Promise<SendState> {
+  const on = opts.env ? opts.env.SUBSCRIBE_MAIL_ENABLED : process.env.SUBSCRIBE_MAIL_ENABLED;
+  const pub = opts.env ? opts.env.REPID_ENGINE_PUBLIC_URL : process.env.REPID_ENGINE_PUBLIC_URL;
+  if (on !== '1') return 'not_sent';
+  const now = opts.now ?? Date.now();
   const send = opts.send ?? resendSend;
   const owner = opts.env ? opts.env.LEAD_ALERT_EMAIL : process.env.LEAD_ALERT_EMAIL;
-  const state: SendState = (await send(email, WELCOME_SUBJECT, welcomeText(token, base, !!owner), owner || undefined)) ? 'sent' : 'failed';
-  // The owner hears about new signups, at most OWNER_ALERTS_PER_HOUR an hour. Typed values are
-  // flattened so they cannot fake a header line.
-  if (owner) {
-    ownerAlertTimes = ownerAlertTimes.filter((t) => now - t < HOUR_MS);
-    if (ownerAlertTimes.length >= OWNER_ALERTS_PER_HOUR) {
-      alertsHeldBack += 1;
-    } else {
-      // The slot counts the attempt, not the success: a failing mail provider must not be retried
-      // without limit. The held-back count is cleared only once an alert carrying it went out.
-      ownerAlertTimes.push(now);
-      const flat = (v: unknown) => String(v ?? '').replace(LINE_BREAKS, ' ').slice(0, 200);
-      const lines = ['New email signup', `Email: ${flat(email)}`, `Source: ${flat(opts.source) || 'other'}`, `Ref: ${flat(opts.ref) || '(none)'}`, `Welcome: ${state}`];
-      if (alertsHeldBack > 0) lines.push(`Also: ${alertsHeldBack} more signup alert(s) were held back by the hourly limit. They are saved in email_subscribers.`);
-      let alerted = false;
-      try {
-        alerted = await send(owner, `New signup: ${flat(opts.source) || 'other'}`, lines.join('\n'));
-      } catch {
-        alerted = false;
-      }
-      // A failed alert is itself an unmentioned signup, so it joins the count for the next one.
-      alertsHeldBack = alerted ? 0 : alertsHeldBack + 1;
-    }
+  const state: SendState = (await send(email, WELCOME_SUBJECT, welcomeText(token, baseUrl(pub), !!owner), owner || undefined).catch(() => false)) ? 'sent' : 'failed';
+  if (!owner) return state;
+
+  ownerAlertTimes = ownerAlertTimes.filter((t) => now - t < HOUR_MS);
+  if (ownerAlertTimes.length >= OWNER_ALERTS_PER_HOUR) {
+    alertsHeldBack += 1;
+    return state;
   }
+  // The slot counts the attempt, not the success: a failing mail provider must not be retried
+  // without limit. The held-back count is cleared only once an alert carrying it went out.
+  ownerAlertTimes.push(now);
+  // Typed values are flattened so they cannot fake a line.
+  const flat = (v: unknown, max = 200) => String(v ?? '').replace(LINE_BREAKS, ' ').trim().slice(0, max);
+  const lines = [
+    'A real person just joined: they confirmed their email address.',
+    `Email: ${flat(email)}`,
+    `What they want help with: ${flat(opts.wants, MAX_WANTS) || '(they left it blank)'}`,
+    ...(opts.note ? [`Note they left when signing up: ${flat(opts.note, MAX_WANTS)}`] : []),
+    `Signed up from: ${flat(opts.ref) || flat(opts.source) || 'unknown'}`,
+    `Welcome email: ${state}`,
+    'Reply to this email to write to them.',
+  ];
+  if (alertsHeldBack > 0) lines.push(`Also: ${alertsHeldBack} more alert(s) were held back by the hourly limit. They are saved in email_subscribers.`);
+  const alerted = await send(owner, `New person to welcome: ${flat(email)}`, lines.join('\n'), email).catch(() => false);
+  // A failed alert is itself an unmentioned person, so it joins the count for the next one.
+  alertsHeldBack = alerted ? 0 : alertsHeldBack + 1;
   return state;
 }
 

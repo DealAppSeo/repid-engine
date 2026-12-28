@@ -666,6 +666,7 @@ app.use('/api/v1', verticalLeaderboardRouter);
 app.use('/api/v1', leaderboardRouter);
 app.use('/api/v1', providersRouter);
 app.use('/api/v1/subscribe', subscribeLimiter);
+app.use('/api/v1/confirm', subscribeLimiter);
 app.use('/api/v1', subscribeRouter);
 app.use('/api/v1', referralTrackRouter);
 app.use('/api/v1', securityStatusRouter);
