@@ -646,6 +646,8 @@ async function computeAgreement(
   return { beliefs, meanAgreement, methodology };
 }
 
+// Scores and model names only. The question comes from a person's chat, so neither it nor the
+// models' answers to it are stored or cached.
 async function persist(promptHash: string, r: CrossLLMResult): Promise<void> {
   try {
     await db.from('cross_llm_comparisons').insert({
@@ -654,8 +656,6 @@ async function persist(promptHash: string, r: CrossLLMResult): Promise<void> {
       provider_2: r.answers[1]?.provider ?? null,
       model_1: r.answers[0]?.model ?? null,
       model_2: r.answers[1]?.model ?? null,
-      answer_1_preview: (r.answers[0]?.answer ?? '').slice(0, 500),
-      answer_2_preview: (r.answers[1]?.answer ?? '').slice(0, 500),
       agreement_score: r.agreement_score,
       embedding_distance: r.embedding_distance,
       methodology: r.methodology,
@@ -664,7 +664,6 @@ async function persist(promptHash: string, r: CrossLLMResult): Promise<void> {
         provider: a.provider,
         squad: a.squad,
         model: a.model,
-        answer_preview: (a.answer ?? '').slice(0, 500),
         latency_ms: a.latency_ms,
         error: a.error ?? null,
       })),
@@ -727,69 +726,24 @@ async function compareViaHttp(
 
 export async function checkCrossLLM(
   prompt: string,
-  opts: { persist?: boolean; timeoutMs?: number; agent?: string; agentId?: string } = {},
+  opts: { persist?: boolean; timeoutMs?: number } = {},
 ): Promise<CrossLLMResult | null> {
   const persistFlag = opts.persist !== false;
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const start = Date.now();
   const promptHash = hashPrompt(prompt);
 
-  // 1. Check semantic-cache first
-  const { getCachedSemanticResponse, cacheSemanticResponse } = require('../cache/semantic-cache');
-  try {
-    const cached = await getCachedSemanticResponse(prompt);
-    if (cached) {
-      const parsed = JSON.parse(cached);
-      if (parsed && typeof parsed === 'object' && parsed.answers) {
-        console.log(`[cross-llm-client] Semantic cache HIT for prompt: ${promptHash}`);
-        return parsed as CrossLLMResult;
-      }
-    }
-  } catch (err) {
-    console.warn('[cross-llm-client] Semantic cache lookup error:', err);
-  }
-
-  // 2. Check wisdom-cache if agent is specified
-  const agentIdentifier = opts.agent || opts.agentId;
-  if (agentIdentifier) {
-    const { getCachedWisdom } = require('../cache/wisdom-cache');
-    try {
-      const cachedWisdom = await getCachedWisdom(agentIdentifier, promptHash);
-      if (cachedWisdom) {
-        const parsed = JSON.parse(cachedWisdom);
-        if (parsed && typeof parsed === 'object' && parsed.answers) {
-          console.log(`[cross-llm-client] Wisdom cache HIT for agent ${agentIdentifier}: ${promptHash}`);
-          return parsed as CrossLLMResult;
-        }
-      }
-    } catch (err) {
-      console.warn('[cross-llm-client] Wisdom cache lookup error:', err);
-    }
-  }
-
   const httpUrl = process.env.CROSS_LLM_VERIFIER_URL;
   if (httpUrl) {
     const r = await compareViaHttp(httpUrl, prompt, timeoutMs);
-    if (r) {
-      // Cache the HTTP result
-      try {
-        await cacheSemanticResponse(prompt, JSON.stringify(r), r.answers[0]?.provider || 'http-cross-llm');
-        if (agentIdentifier) {
-          const { cacheWisdom } = require('../cache/wisdom-cache');
-          await cacheWisdom(agentIdentifier, promptHash, JSON.stringify(r));
-        }
-      } catch (err) {
-        console.warn('[cross-llm-client] Cache write error for HTTP result:', err);
-      }
-      return r;
-    }
+    if (r) return r;
     // fall through to in-process on HTTP failure
   }
 
   const providers = resolveTriadProviders();
   const openaiKey = process.env.OPENAI_API_KEY ?? '';
 
-  console.log(`[cross-llm-client] Calling ${providers.length} providers: ${providers.map(p => p.provider).join(', ')} for prompt: "${prompt.slice(0, 60)}..."`);
+  console.log(`[cross-llm-client] Calling ${providers.length} providers: ${providers.map(p => p.provider).join(', ')}`);
   const settled = await Promise.allSettled(
     providers.map(async (cfg) => {
       try {
@@ -847,17 +801,6 @@ export async function checkCrossLLM(
     };
     if (persistFlag) void persist(promptHash, result);
 
-    // Cache the degenerate result too to avoid repeat empty calls
-    try {
-      await cacheSemanticResponse(prompt, JSON.stringify(result), 'fallback');
-      if (agentIdentifier) {
-        const { cacheWisdom } = require('../cache/wisdom-cache');
-        await cacheWisdom(agentIdentifier, promptHash, JSON.stringify(result));
-      }
-    } catch (err) {
-      console.warn('[cross-llm-client] Degenerate cache write error:', err);
-    }
-
     return result;
   }
 
@@ -882,17 +825,6 @@ export async function checkCrossLLM(
     latency_ms: Date.now() - start,
   };
   if (persistFlag) void persist(promptHash, result);
-
-  // Write finalized results to caches
-  try {
-    await cacheSemanticResponse(prompt, JSON.stringify(result), result.answers[0]?.provider || 'cross-llm');
-    if (agentIdentifier) {
-      const { cacheWisdom } = require('../cache/wisdom-cache');
-      await cacheWisdom(agentIdentifier, promptHash, JSON.stringify(result));
-    }
-  } catch (err) {
-    console.warn('[cross-llm-client] Final cache write error:', err);
-  }
 
   return result;
 }

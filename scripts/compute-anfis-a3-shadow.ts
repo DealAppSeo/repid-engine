@@ -25,11 +25,12 @@ const supabase = createClient(url, key);
 
 interface LogRow {
   request_text?: string;
+  category?: string | null;
   selected_model?: string;
   confidence_score?: number;
   cost_saved?: number;
   latency_ms?: number;
-  // add more from types if present (category, static vs anfis if logged)
+  // add more from types if present (static vs anfis if logged)
 }
 
 (async () => {
@@ -45,13 +46,14 @@ interface LogRow {
   }
   console.log(`[A3] rows: ${rows?.length} (count ${count || 'n/a'})`);
 
-  // Simple group: by heuristic cat from request_text, or 'unknown'
+  // Group by the stored category; rows from before it was filled fall back to the request_text heuristic.
   const byCat: Record<string, { count: number; totalCostSaved: number; avgConf: number; avgLat: number; beats: number }> = {};
 
   for (const r of (rows as LogRow[] || [])) {
     const text = (r.request_text || '').toLowerCase();
-    let cat = 'unknown';
-    if (/classify|fact|yes\/no|true\/false/.test(text)) cat = 'factual';
+    let cat = r.category || 'unknown';
+    if (r.category) { /* stored by the writer */ }
+    else if (/classify|fact|yes\/no|true\/false/.test(text)) cat = 'factual';
     else if (/code|function|js|python|rust/.test(text)) cat = 'code';
     else if (/math|sum|integral|probability|bayes/.test(text)) cat = 'math';
     else if (/creative|story|poem|dragon|magic/.test(text)) cat = 'creative';

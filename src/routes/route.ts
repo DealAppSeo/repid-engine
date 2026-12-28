@@ -611,7 +611,6 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
           const cat = inferCategory(prompt, task_hint);
 
           await db.from('anfis_routing_logs').insert({
-            prompt_preview: prompt.substring(0, 200),
             category: cat,
             // selected_model is NOT NULL in the table; omitting it silently failed every insert
             // (the success-path logger had written 0 rows). Record the model actually used.
@@ -627,7 +626,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
             latency_ms: result.latencyMs,
             success: true,
             verified_by: [`static:${staticProvider}:${staticTier}`, `anfis:${anfisProvider}:${anfisTier}`],
-            request_text: prompt.substring(0, 500)
+            request_text: '' // NOT NULL column. The caller's words are not kept; `category` is what the analysis needs.
           });
         } catch (e: any) {
           console.error('[anfis_routing] complete log failure:', e?.message ?? e);
@@ -706,7 +705,6 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
           const cost_saved = staticCost - anfisCost;
           const cat = inferCategory(prompt, task_hint);
           await db.from('anfis_routing_logs').insert({
-            prompt_preview: prompt.substring(0, 200),
             category: cat,
             // selected_model is NOT NULL; on the failure path use the model attempted (the pin, else the default).
             selected_model: pinnedModel ?? getDefaultModelForProvider(adapter.name),
@@ -721,7 +719,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
             latency_ms: latencyMs,
             success: false,
             verified_by: [`static:${staticProvider}:${staticTier}`, `anfis:${anfisProvider}:${anfisTier}`],
-            request_text: prompt.substring(0, 500)
+            request_text: '' // NOT NULL column. The caller's words are not kept; `category` is what the analysis needs.
           });
         } catch (e: any) {
           console.error('[anfis_routing] failure log failure:', e?.message ?? e);

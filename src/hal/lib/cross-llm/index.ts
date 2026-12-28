@@ -175,8 +175,6 @@ async function persistComparison(
       provider_2: r.answers_per_provider[1]?.provider ?? null,
       model_1: r.answers_per_provider[0]?.model ?? null,
       model_2: r.answers_per_provider[1]?.model ?? null,
-      answer_1_preview: (r.answers_per_provider[0]?.answer ?? '').slice(0, 500),
-      answer_2_preview: (r.answers_per_provider[1]?.answer ?? '').slice(0, 500),
       agreement_score: r.agreement_score,
       embedding_distance: 1 - r.agreement_score,
       methodology: r.methodology,
@@ -184,7 +182,6 @@ async function persistComparison(
       provider_responses: r.answers_per_provider.map(a => ({
         provider: a.provider,
         model: a.model,
-        answer_preview: (a.answer ?? '').slice(0, 500),
         latency_ms: a.latency_ms,
         error: a.error ?? null,
       })),
@@ -231,7 +228,7 @@ export async function checkCrossLLM(
     }
   }
 
-  console.log(`[checkCrossLLM] Calling ${selectedProviders.length} providers: ${selectedProviders.map((p) => p.provider).join(', ')} for prompt: "${prompt.slice(0, 60)}..."`);
+  console.log(`[checkCrossLLM] Calling ${selectedProviders.length} providers: ${selectedProviders.map((p) => p.provider).join(', ')}`);
   const settled = await Promise.allSettled(
     selectedProviders.map(async (cfg) => {
       try {

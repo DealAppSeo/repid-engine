@@ -27,7 +27,6 @@ jest.mock('../src/services/hal-signals', () => ({
   extractHALSignals: jest.fn(() => signals.value),
   extractHALSignalsWithCrossLLM: jest.fn(async () => signals.value),
 }));
-jest.mock('../src/services/graph-rag/hal-memory-hook', () => ({ writeDecisionMemory: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../src/engine/deception-emitter', () => ({ emitDeceptionShadow: jest.fn().mockResolvedValue(undefined) }));
 jest.mock('../src/services/webhook-delivery', () => ({ deliverSignedWebhook: jest.fn() }));
 
