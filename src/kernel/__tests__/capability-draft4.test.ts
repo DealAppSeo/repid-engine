@@ -5,6 +5,7 @@
  */
 import { Wallet } from 'ethers';
 import { createCapabilityRegistry } from '../capability-registry';
+import { LISTED_TOOLS } from '../tool-list';
 import { DRY_PREVIEW_DOES_NOT_ATTEST, dryDecision, runUnderKernel } from '../gate';
 import { POLICY_DOMAIN_V2, POLICY_TYPES_V2, policyTypedValueV2 } from '../policy';
 import { hashArgs, receiptHash, validateReceipt } from '../receipt';
@@ -232,20 +233,30 @@ describe('Draft 4 F3 — flag ON with an empty registry is registry_empty, not a
     }
   });
 
-  it('boot with the flag on and an empty registry logs LOUD', () => {
+  it('boot with the flag on holds the listed tools, so it is not empty and not LOUD', () => {
     const prev = process.env['KERNEL_CAPABILITY_REGISTRY_ENABLED'];
     process.env['KERNEL_CAPABILITY_REGISTRY_ENABLED'] = 'true';
     const spy = jest.spyOn(console, 'error').mockImplementation(() => undefined);
     try {
       const deps = defaultDeps();
       expect(deps.capabilityRegistry).toBeDefined();
-      expect(deps.capabilityRegistry!.size).toBe(0);
-      expect(spy.mock.calls.flat().join(' ')).toContain('LOUD');
-      expect(spy.mock.calls.flat().join(' ')).toContain('boot');
+      expect(deps.capabilityRegistry!.size).toBe(LISTED_TOOLS.length);
+      expect(LISTED_TOOLS.length).toBeGreaterThan(0);
+      expect(spy.mock.calls.flat().join(' ')).not.toContain('LOUD');
     } finally {
       spy.mockRestore();
       if (prev === undefined) delete process.env['KERNEL_CAPABILITY_REGISTRY_ENABLED'];
       else process.env['KERNEL_CAPABILITY_REGISTRY_ENABLED'] = prev;
+    }
+  });
+
+  it('with the flag unset the list is not wired at all', () => {
+    const prev = process.env['KERNEL_CAPABILITY_REGISTRY_ENABLED'];
+    delete process.env['KERNEL_CAPABILITY_REGISTRY_ENABLED'];
+    try {
+      expect(defaultDeps()).not.toHaveProperty('capabilityRegistry');
+    } finally {
+      if (prev !== undefined) process.env['KERNEL_CAPABILITY_REGISTRY_ENABLED'] = prev;
     }
   });
 });
