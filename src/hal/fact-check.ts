@@ -88,6 +88,7 @@ import { isMeasuredDead } from './dead-model-evidence';
 import { selectModel, type ModelChoice } from './model-selection';
 import { retrieveEvidence } from './retrieval';
 import { grokApiKey } from '../providers/xai-key';
+import { isProviderDisabled } from '../providers/disabled-providers';
 import { gradeEvidence, type CragResult, type CragGrade } from './crag';
 import { publishDetectorSnapshot } from '../services/detector-coverage';
 import { modelFamily } from '../classify/free-votes';
@@ -2699,7 +2700,8 @@ export function buildFactCheckProvidersWith(enabled: FactCheckProviderEnable): F
   // fallback + hal_family_unmapped log for unknowns (never throws). Providers that already declared a
   // .family above keep it.
   for (const p of out) if (!p.family) p.family = familyOfResolved(p.model);
-  return out;
+  // LLM_DISABLED_PROVIDERS wins over every enable flag and over key-presence backfill.
+  return out.filter((p) => !isProviderDisabled(p.name));
 }
 
 /**
