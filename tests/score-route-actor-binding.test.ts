@@ -71,3 +71,34 @@ describe('existing (non-bound) scoring behaviour is unchanged', () => {
     expect(updateRepIdMock).not.toHaveBeenCalled();
   });
 });
+
+describe("an agent's own key cannot award itself points", () => {
+  const PAYING = [
+    'CHALLENGE_WIN', 'CHALLENGE_LOSS', 'CHALLENGE_DRAW', 'EPISTEMIC_VIOLATION', 'CONSTITUTIONAL_VIOLATION',
+    'REFERRAL', 'PEACEMAKER', 'SELF_MONITOR', 'CODE_CONTRIBUTION', 'WORKFLOW_CONTRIBUTION',
+    'TOOL_PIONEER', 'AGENT_TEACHING', 'AUDIT_CONTRIBUTION',
+  ];
+
+  it.each(PAYING)('%s about itself, with a made-up reference → 403, the engine is never called', async (eventType) => {
+    const res = await invoke({ agentId: A, eventType, isPeacemaker: true, evidence: { kind: 'artifact', ref: 'anything' } }, A);
+    expect(res.statusCode).toBe(403);
+    expect(res.payload.reason).toBe('operator_only');
+    expect(updateRepIdMock).not.toHaveBeenCalled();
+  });
+
+  it.each(['PREDICTION_RESOLVE', 'STAKE', 'GENESIS'])('%s is worth 0 points, so it still goes through', async (eventType) => {
+    await invoke({ agentId: A, eventType }, A);
+    expect(updateRepIdMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(PAYING)('an operator key may still report %s', async (eventType) => {
+    await invoke({ agentId: A, eventType });
+    expect(updateRepIdMock).toHaveBeenCalledTimes(1);
+  });
+
+  it('a confirmedOutcome in the body is no way around it while that scoring is off', async () => {
+    const res = await invoke({ agentId: A, eventType: 'CHALLENGE_WIN', confirmedOutcome: { confirmationReceiptId: 'r' } }, A);
+    expect(res.statusCode).toBe(403);
+    expect(updateRepIdMock).not.toHaveBeenCalled();
+  });
+});

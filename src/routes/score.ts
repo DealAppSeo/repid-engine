@@ -1,5 +1,6 @@
 import { Router, Request, Response } from 'express';
 import { updateRepId } from '../engine/repid-update';
+import { confirmedOutcomeScoringEnabled } from '../scoring/confirmed-outcome';
 
 const router = Router();
 const VALID_TYPES = [
@@ -10,6 +11,14 @@ const VALID_TYPES = [
   'CODE_CONTRIBUTION', 'WORKFLOW_CONTRIBUTION', 'TOOL_PIONEER',
   'AGENT_TEACHING', 'AUDIT_CONTRIBUTION',
 ];
+
+/**
+ * What an agent's OWN key may report about itself: only events whose official delta is 0. Everything else
+ * on this route is worth points on the caller's word (a challenge outcome, a contribution with a
+ * free-text reference), so it comes from an operator key, the rule POST /challenge already has.
+ * An allowlist, so a new event type starts closed.
+ */
+const SELF_REPORTABLE = new Set(['PREDICTION_RESOLVE', 'STAKE', 'GENESIS']);
 
 // Exported for direct unit testing of the actor-binding guard below.
 export async function scoreHandler(req: Request, res: Response) {
@@ -37,6 +46,15 @@ export async function scoreHandler(req: Request, res: Response) {
     return res.status(403).json({
       error: 'Forbidden: agentId does not match the authenticated principal',
       field: 'body.agentId',
+    });
+  }
+
+  // A confirmed outcome is settled on a server-side receipt, not on the event type, so it is not held here.
+  const settledOnReceipt = confirmedOutcomeScoringEnabled() && req.body.confirmedOutcome;
+  if (typeof principal === 'string' && principal.trim() && !SELF_REPORTABLE.has(eventType) && !settledOnReceipt) {
+    return res.status(403).json({
+      error: 'Forbidden: this event is reported with an operator key until it is settled on evidence',
+      reason: 'operator_only',
     });
   }
 
