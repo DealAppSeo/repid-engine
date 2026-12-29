@@ -1,8 +1,21 @@
 /**
  * The look-spec generator must emit specs the real lane accepts.
  *
- * It reads a trustshell checkout, which CI does not have. Absent, this reports NOT_CHECKED out
- * loud rather than passing: a generator nobody ran is not a generator that works.
+ * It reads a trustshell checkout, which CI does not have. Absent, the cases are SKIPPED, not
+ * passed: a generator nobody ran is not a generator that works.
+ *
+ * THAT WORDING IS THE FIX, and the bug it replaces was in this header [Codex review of dc1978b9].
+ * This said NOT_CHECKED was reported "rather than passing", above a case that did:
+ *
+ *     if (!present) { it('NOT_CHECKED: ...', () => { console.warn(...); expect(present).toBe(false); }); }
+ *
+ * `expect(present).toBe(false)` INSIDE `if (!present)` asserts the condition that selected the
+ * branch, so it cannot fail -- and Jest counts it among the passes. NOT_CHECKED sharing a result
+ * with success is the one defect this whole repo is organised against, and it was sitting under a
+ * header denying it. Jest's third state is `skipped`, so `it.skip` is the honest shape: the reason
+ * rides in the test name, and the summary says `1 skipped`, never `1 passed`.
+ *
+ * Do NOT "fix" that skip into an assertion to make the count look green.
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
@@ -15,9 +28,10 @@ const present = existsSync(join(TRUSTSHELL, 'lib/look.ts'));
 
 describe('the look-spec generator emits specs the lane accepts', () => {
   if (!present) {
-    it('NOT_CHECKED: no trustshell checkout to generate from', () => {
-      console.warn(`NOT_CHECKED: ${TRUSTSHELL}/lib/look.ts is absent, so no spec was generated or validated.`);
-      expect(present).toBe(false);
+    // `it.skip`, never a passing assertion: Jest then reports `skipped`, which no reader or CI
+    // summary can mistake for a check that ran. The reason is in the name so it shows up there.
+    it.skip(`NOT_CHECKED: ${TRUSTSHELL}/lib/look.ts is absent, so no spec was generated or validated`, () => {
+      /* intentionally empty: there is nothing to assert when there is nothing to generate from */
     });
     return;
   }

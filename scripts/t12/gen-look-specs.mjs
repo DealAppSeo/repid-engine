@@ -12,9 +12,19 @@
  * So each spec here asks for a NEW per-page test that is red before the conversion and green
  * after. That satisfies the negative control honestly rather than working around it.
  *
- * It also asks for a RENDER assertion, because tests/look.test.ts reads PAGE FILES ONLY: a page
- * can pass it and still render a component full of dark classes. Without that, a free model can
- * produce a green, broken page -- the exact failure this harness exists to refuse.
+ * KNOWN GAP, stated because this comment used to deny it [Codex review of dc1978b9]. It said the
+ * spec "also asks for a RENDER assertion". It does not: the prompt below asks for exactly TWO
+ * assertions and both read source -- the look.ts entry, and the page file's own text. So a page
+ * can pass while rendering a component full of dark classes, and the comment named that very
+ * failure and then claimed the harness refuses it. A guarantee that does not exist is worse than
+ * no guarantee, because the next reader stops looking.
+ *
+ * Why the gap is not closed here rather than merely admitted [MEASURED 2026-12-29 against the
+ * trustshell checkout]: a render assertion needs a DOM, and that repo has `testEnvironment: 'node'`
+ * with no `jest-environment-jsdom` and no `@testing-library/react`. There is nothing for a
+ * generated test to render into, so asking 43 free-model specs for one would fail all 43 and the
+ * lane would emit nothing. Closing it is a trustshell change (add the DOM environment) and then a
+ * third assertion here -- in that order, not this PR's.
  *
  *   node scripts/t12/gen-look-specs.mjs --trustshell ../trustshell [--exclude /pai,/run] [--limit 10]
  *
