@@ -1,7 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { embed } from './embedding-service';
 import { GraphRagStore } from './graph-rag-store';
-import { namesItsOrigin, rowsToRead } from './memory-origin';
+import { mayBeRecalled, readRecallable } from './memory-origin';
 import type {
   RetrievalResult,
   RetrievalOptions,
@@ -24,6 +24,9 @@ interface EdgeRow {
   weight: number;
 }
 
+/** Whose memories a search reads: one agent's, or one shared scope's. */
+type Owner = { column: 'agent_id' | 'scope'; value: string };
+
 export class RetrievalService {
   private store: GraphRagStore;
 
@@ -34,16 +37,18 @@ export class RetrievalService {
   async retrieve(opts: RetrievalOptions): Promise<RetrievalResult[]> {
     const queryEmbedding = await embed(opts.query);
 
-    const { data, error } = await this.supabase.rpc('graph_rag_match_nodes', {
-      p_agent_id: opts.agent_id,
-      p_query_embedding: toPgVector(queryEmbedding),
-      p_match_count: rowsToRead(opts.top_k ?? 5),
-      p_similarity_threshold: opts.similarity_threshold ?? 0.65,
-      p_node_types: opts.node_types ?? null,
+    const { rows } = await readRecallable(opts.top_k ?? 5, async (count) => {
+      const { data, error } = await this.supabase.rpc('graph_rag_match_nodes', {
+        p_agent_id: opts.agent_id,
+        p_query_embedding: toPgVector(queryEmbedding),
+        p_match_count: count,
+        p_similarity_threshold: opts.similarity_threshold ?? 0.65,
+        p_node_types: opts.node_types ?? null,
+      });
+      if (error) throw new Error(`retrieve failed: ${error.message}`);
+      return (data ?? []) as MatchRow[];
     });
-
-    if (error) throw new Error(`retrieve failed: ${error.message}`);
-    return this.hydrate(data as MatchRow[] | null, opts.top_k ?? 5, opts.include_related ?? true);
+    return this.hydrate(rows, { column: 'agent_id', value: opts.agent_id }, opts.include_related ?? true);
   }
 
   /**
@@ -56,27 +61,27 @@ export class RetrievalService {
   ): Promise<RetrievalResult[]> {
     const queryEmbedding = await embed(opts.query);
 
-    const { data, error } = await this.supabase.rpc('graph_rag_match_scoped', {
-      p_scope: opts.scope,
-      p_query_embedding: toPgVector(queryEmbedding),
-      p_match_count: rowsToRead(opts.top_k ?? 5),
-      p_similarity_threshold: opts.similarity_threshold ?? 0.65,
-      p_node_types: opts.node_types ?? null,
+    const { rows } = await readRecallable(opts.top_k ?? 5, async (count) => {
+      const { data, error } = await this.supabase.rpc('graph_rag_match_scoped', {
+        p_scope: opts.scope,
+        p_query_embedding: toPgVector(queryEmbedding),
+        p_match_count: count,
+        p_similarity_threshold: opts.similarity_threshold ?? 0.65,
+        p_node_types: opts.node_types ?? null,
+      });
+      if (error) throw new Error(`retrieveScoped failed: ${error.message}`);
+      return (data ?? []) as MatchRow[];
     });
-
-    if (error) throw new Error(`retrieveScoped failed: ${error.message}`);
-    return this.hydrate(data as MatchRow[] | null, opts.top_k ?? 5, opts.include_related ?? true);
+    return this.hydrate(rows, { column: 'scope', value: opts.scope }, opts.include_related ?? true);
   }
 
   /** Shared tail of both retrieval paths: one-hop edge walk, read-stat touch,
    *  and row→RetrievalResult mapping. */
   private async hydrate(
-    data: MatchRow[] | null,
-    topK: number,
+    matches: MatchRow[],
+    owner: Owner,
     includeRelated: boolean
   ): Promise<RetrievalResult[]> {
-    // Only memories that name their origin (memory-origin.ts), for matches and for their neighbours.
-    const matches = (data ?? []).filter((row) => namesItsOrigin(row.metadata)).slice(0, topK);
     const results: RetrievalResult[] = [];
 
     for (const row of matches) {
@@ -96,7 +101,9 @@ export class RetrievalService {
             .select(
               'id, agent_id, node_type, content, metadata, source_event_id, importance, created_at, accessed_at, access_count'
             )
-            .in('id', toIds);
+            .in('id', toIds)
+            // An edge can point at another agent's memory. Only the owner that was searched may come back.
+            .eq(owner.column, owner.value);
 
           if (relatedNodes) {
             const byId = new Map(
@@ -104,7 +111,7 @@ export class RetrievalService {
             );
             for (const e of edgeRows) {
               const node = byId.get(e.to_node_id);
-              if (node && namesItsOrigin(node.metadata)) {
+              if (node && mayBeRecalled(node.metadata)) {
                 related.push({
                   node,
                   edge_type: e.edge_type,

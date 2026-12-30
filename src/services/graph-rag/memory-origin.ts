@@ -15,11 +15,39 @@ export function namesItsOrigin(metadata: unknown): boolean {
   return [m.source, m.backfill_tag].some((v) => typeof v === 'string' && v.trim() !== '');
 }
 
+/** What POST /lessons stamps on a row. The older stamp is listed because rows may still carry it. */
+export const LESSON_SUBMISSION = 'lesson_submission';
+const SUBMITTED_SOURCES = [LESSON_SUBMISSION, 'dispatch_lesson_harvester'];
+
 /**
- * How many rows to read so that `wanted` labeled ones are likely among them.
- * ponytail: the match RPC cannot filter on origin, so this over-reads and filters here. An agent with more
- * than ROWS_READ unlabeled matches above its labeled ones gets fewer results, never an unlabeled one.
- * Move the filter into the RPC if that happens.
+ * May this row be recalled? It must name its origin, and a lesson that a caller submitted must also have
+ * been approved. Any authenticated caller can submit a lesson and shared recall is public, so without
+ * approval one caller could steer every reader. Approval is `metadata.review = 'approved'`, which the
+ * submission route never writes.
  */
-const ROWS_READ = 200;
-export const rowsToRead = (wanted: number): number => Math.max(wanted, ROWS_READ);
+export function mayBeRecalled(metadata: unknown): boolean {
+  if (!namesItsOrigin(metadata)) return false;
+  const m = metadata as Record<string, unknown>;
+  return !SUBMITTED_SOURCES.includes(String(m.source).trim()) || m.review === 'approved';
+}
+
+/**
+ * Read until `wanted` recallable rows are found, the rows run out, or the last step is reached.
+ * ponytail: the match RPC cannot filter on origin, so this over-reads and filters here. 1000 is the most
+ * rows PostgREST returns by default. An agent with more unrecallable matches than that above its good ones
+ * gets fewer results, never a bad one. Move the filter into the SQL function if that happens.
+ */
+const READ_STEPS = [200, 1000];
+export async function readRecallable<T extends { metadata?: unknown }>(
+  wanted: number,
+  read: (count: number) => Promise<T[]>,
+): Promise<{ rows: T[]; left_out: number }> {
+  let all: T[] = [];
+  let good: T[] = [];
+  for (const count of READ_STEPS) {
+    all = await read(count);
+    good = all.filter((r) => mayBeRecalled(r.metadata));
+    if (good.length >= wanted || all.length < count) break;
+  }
+  return { rows: good.slice(0, wanted), left_out: all.length - good.length };
+}

@@ -66,6 +66,11 @@ describe('RetrievalService', () => {
     expect(ids(await new RetrievalService(db).retrieve({ agent_id: AGENT, query: 'q', top_k: 1 }))).toEqual(['sourced']);
   });
 
+  it('201 unlabeled memories ranked above a labeled one do not hide it', async () => {
+    const { db } = fakeDb([...Array.from({ length: 201 }, (_, i) => row(`u${i}`, {})), LABELED[0]!]);
+    expect(ids(await new RetrievalService(db).retrieve({ agent_id: AGENT, query: 'q', top_k: 3 }))).toEqual(['sourced']);
+  });
+
   it('never returns more than was asked for', async () => {
     const { db } = fakeDb(Array.from({ length: 30 }, (_, i) => row(`n${i}`, { source: 's' })));
     expect(await new RetrievalService(db).retrieve({ agent_id: AGENT, query: 'q', top_k: 3 })).toHaveLength(3);
