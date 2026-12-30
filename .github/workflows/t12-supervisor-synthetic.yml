@@ -25,6 +25,7 @@ on:
       - 'tests/tool-log-fingerprint.test.ts'
       - 'tests/helpers/restricted-api.ts'
       - 'tests/fixtures/restricted-*'
+      - 'tests/helpers/throwaway-pg.ts'
       - '.github/workflows/t12-*.yml'
 
 permissions:

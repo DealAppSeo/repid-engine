@@ -78,7 +78,7 @@ export async function issueAgentApiKey(agentId: string, name: string = 'default'
   return { key: rawKey, key_prefix: keyPrefix };
 }
 
-/** How agent_api_keys stores a key. A key is 256 random bits, not a password, so a fast hash is enough. */
+/** How agent_api_keys stores a key. A key is 128 random bits, not a password, so a fast hash is enough. */
 const hashAgentKey = (key: string): string => crypto.createHash('sha256').update(key).digest('hex');
 
 /** The unrevoked key's row, or null. Throws when the database cannot say, which is not the same as no such key. */
