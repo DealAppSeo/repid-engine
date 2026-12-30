@@ -163,7 +163,7 @@ describePg('a taken-over test agent', () => {
     root = new Client({ connectionString: PG });
     await root.connect();
     await root.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
-    for (const [r, attrs] of [['anon', 'NOLOGIN'], ['authenticated', 'NOLOGIN'], ['service_role', 'NOLOGIN'], ['authenticator', 'LOGIN NOINHERIT']])
+    for (const [r, attrs] of [['anon', 'NOLOGIN'], ['authenticated', 'NOLOGIN'], ['service_role', 'NOLOGIN BYPASSRLS'], ['authenticator', 'LOGIN NOINHERIT']])
       await root.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${r}') THEN CREATE ROLE ${r} ${attrs}; END IF; END $$`);
     await root.query('GRANT anon, service_role TO authenticator');
     await root.query(`DROP ROLE IF EXISTS ${ROLE}`);
