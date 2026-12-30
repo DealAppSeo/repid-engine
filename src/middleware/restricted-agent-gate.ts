@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import { findAgentApiKey } from '../auth/api-keys';
+import { validateAgentApiKey } from '../auth/api-keys';
 import { restrictedAgents } from '../config/restricted-agents';
 import { db } from '../db';
 
@@ -8,8 +8,8 @@ import { db } from '../db';
  * before the model is reached. Mounted ahead of every router that checks keys itself, because several
  * routes skip authMiddleware. Does nothing while RESTRICTED_AGENTS is unset.
  *
- * It does not use validateAgentApiKey, which answers "no such key" when the database is down, and
- * here that would let the agent through unrecognised.
+ * A key lookup the database cannot answer refuses the request: treating it as "no such key" would let the
+ * agent through unrecognised.
  */
 const ALLOWED = new Set(['POST /api/v1/llm/complete', 'POST /api/v1/peer-verify/respond']);
 const LLM_FIELDS = new Set(['prompt', 'max_tokens', 'temperature', 'task_hint', 'tier_preference']);
@@ -31,7 +31,7 @@ export async function restrictedAgentGate(req: Request, res: Response, next: Nex
     const agents = restrictedAgents();
 
     for (const key of keys) {
-      const row = await findAgentApiKey(key);
+      const row = await validateAgentApiKey(key, { throwOnDbError: true });
       const id = row?.agent_id ? String(row.agent_id).toLowerCase() : null;
       const agent = id ? agents.get(id) : undefined;
       if (!id || !agent) continue;

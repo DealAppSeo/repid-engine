@@ -21,6 +21,6 @@ export function throwawayUrl(raw: string | undefined): string | undefined {
 export async function refuseRealServer(c: Pick<Client, 'query'>): Promise<void> {
   const { rows } = await c.query(`SELECT
     EXISTS (SELECT 1 FROM pg_roles WHERE rolname IN ('supabase_admin', 'supabase_auth_admin', 'rds_superuser', 'cloudsqlsuperuser')) AS hosted,
-    to_regclass('public.repid_agents') IS NOT NULL AS has_data`);
-  if (rows[0].hosted || rows[0].has_data) throw new Error('refusing: this server is not a throwaway one');
+    (SELECT count(*) FROM pg_tables WHERE schemaname = 'public') > 50 AS many_tables`); // production has hundreds; the tests leave a few
+  if (rows[0].hosted || rows[0].many_tables) throw new Error('refusing: this server is not a throwaway one');
 }

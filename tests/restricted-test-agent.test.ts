@@ -23,7 +23,7 @@ import { refuseRealServer, throwawayUrl } from './helpers/throwaway-pg';
 // The engine's budget call, sent to the real function in the throwaway database as the service role.
 let service: Client | undefined;
 jest.mock('../src/db', () => ({ db: {
-  from: () => { const c: any = { select: () => c, eq: () => c, is: () => c, maybeSingle: async () => ({ data: { agent_id: '11111111-1111-4111-8111-111111111111' }, error: null }) }; return c; },
+  from: () => { const c: any = { select: () => c, eq: () => c, is: () => c, update: () => c, single: async () => ({ data: { agent_id: '11111111-1111-4111-8111-111111111111' }, error: null }) }; return c; },
   rpc: (_fn: string, a: any) => service!.query('SELECT reserve_restricted_model_call($1, $2, $3, $4) ok', [a.p_agent_id, a.p_tokens, a.p_max_calls, a.p_max_tokens])
     .then((r) => ({ data: r.rows[0].ok, error: null }), (e) => ({ data: null, error: e })),
 } }));
