@@ -62,8 +62,8 @@ function compileFixture(): Diag[] {
     // `-p` with a dedicated project, NOT a file argument: `tsc` rejects command-line files when a
     // tsconfig.json exists (TS5112). That project mirrors the root tsconfig's strictness.
     raw = execFileSync(
-      'npx',
-      ['tsc', '-p', 'tests/fixtures/tsconfig.witness-exclusion.json', '--pretty', 'false'],
+      process.execPath,
+      [require.resolve('typescript/bin/tsc'), '-p', 'tests/fixtures/tsconfig.witness-exclusion.json', '--pretty', 'false'],
       { cwd: REPO_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
     );
   } catch (e) {
@@ -72,7 +72,7 @@ function compileFixture(): Diag[] {
   }
 
   const diags: Diag[] = [];
-  for (const line of raw.split('\n')) {
+  for (const line of raw.split(/\r?\n/)) {
     // e.g. tests/fixtures/witness-exclusion.fixture.ts(52,44): error TS2353: Object literal ...
     const m = line.match(/witness-exclusion\.fixture\.ts\((\d+),\d+\):\s+error\s+(TS\d+):\s*(.*)$/);
     if (m && m[1] && m[2]) diags.push({ line: Number(m[1]), code: m[2], text: m[3] ?? '' });
@@ -98,7 +98,7 @@ describe('the witness cannot reach the public surface — enforced by the compil
 
   it('the compiler actually ran and produced parseable diagnostics', () => {
     // Distinguishes REAL from ENV (LESSONS §7): zero diagnostics could mean the guard is perfect
-    // or that `npx tsc` never executed. The fixture is designed to fail, so silence is suspicious.
+    // or that `tsc` never executed. The fixture is designed to fail, so silence is suspicious.
     expect(diags.length).toBeGreaterThan(0);
   });
 
