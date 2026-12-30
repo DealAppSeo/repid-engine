@@ -78,8 +78,19 @@ export async function issueAgentApiKey(agentId: string, name: string = 'default'
   return { key: rawKey, key_prefix: keyPrefix };
 }
 
+/** How agent_api_keys stores a key. A key is 256 random bits, not a password, so a fast hash is enough. */
+const hashAgentKey = (key: string): string => crypto.createHash('sha256').update(key).digest('hex');
+
+/** The unrevoked key's row, or null. Throws when the database cannot say, which is not the same as no such key. */
+export async function findAgentApiKey(key: string): Promise<{ agent_id: string; scopes: string[] | null } | null> {
+  const keyHash = hashAgentKey(key);
+  const { data, error } = await db.from('agent_api_keys').select('agent_id, scopes').eq('key_hash', keyHash).is('revoked_at', null).maybeSingle();
+  if (error) throw new Error(`key lookup failed: ${error.message}`);
+  return data ?? null;
+}
+
 export async function validateAgentApiKey(key: string): Promise<{agent_id: string, scopes: string[]} | null> {
-  const keyHash = crypto.createHash('sha256').update(key).digest('hex');
+  const keyHash = hashAgentKey(key);
   const { data, error } = await db.from('agent_api_keys')
     .select('agent_id, scopes')
     .eq('key_hash', keyHash)

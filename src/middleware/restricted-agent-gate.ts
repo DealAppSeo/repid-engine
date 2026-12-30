@@ -1,5 +1,5 @@
-import crypto from 'crypto';
 import type { NextFunction, Request, Response } from 'express';
+import { findAgentApiKey } from '../auth/api-keys';
 import { restrictedAgents } from '../config/restricted-agents';
 import { db } from '../db';
 
@@ -8,7 +8,7 @@ import { db } from '../db';
  * before the model is reached. Mounted ahead of every router that checks keys itself, because several
  * routes skip authMiddleware. Does nothing while RESTRICTED_AGENTS is unset.
  *
- * It does its own key lookup: validateAgentApiKey answers "no such key" when the database is down, and
+ * It does not use validateAgentApiKey, which answers "no such key" when the database is down, and
  * here that would let the agent through unrecognised.
  */
 const ALLOWED = new Set(['POST /api/v1/llm/complete', 'POST /api/v1/peer-verify/respond']);
@@ -31,10 +31,8 @@ export async function restrictedAgentGate(req: Request, res: Response, next: Nex
     const agents = restrictedAgents();
 
     for (const key of keys) {
-      const { data, error } = await db.from('agent_api_keys').select('agent_id')
-        .eq('key_hash', crypto.createHash('sha256').update(key).digest('hex')).is('revoked_at', null).maybeSingle();
-      if (error) throw new Error(`key lookup failed: ${error.message}`);
-      const id = data?.agent_id ? String(data.agent_id).toLowerCase() : null;
+      const row = await findAgentApiKey(key);
+      const id = row?.agent_id ? String(row.agent_id).toLowerCase() : null;
       const agent = id ? agents.get(id) : undefined;
       if (!id || !agent) continue;
 

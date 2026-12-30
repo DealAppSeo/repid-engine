@@ -8,7 +8,7 @@
  * Needs T12_LANES_PG_URL. With POSTGREST_IMAGE the API is the real PostgREST (see helpers/restricted-api).
  */
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { createServer, Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -18,6 +18,7 @@ import { Client } from 'pg';
 import crypto from 'node:crypto';
 import express from 'express';
 import { Api, startApi } from './helpers/restricted-api';
+import { refuseRealServer, throwawayUrl } from './helpers/throwaway-pg';
 
 // The engine's budget call, sent to the real function in the throwaway database as the service role.
 let service: Client | undefined;
@@ -29,12 +30,12 @@ jest.mock('../src/db', () => ({ db: {
 import { restrictedAgentGate } from '../src/middleware/restricted-agent-gate';
 
 const run = promisify(execFile);
-const read = (p: string) => { const f = join(__dirname, '..', p); return existsSync(f) ? readFileSync(f, 'utf8') : 'SELECT 1'; };
+const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 const FORWARD = read('migrations/2026-12-30_restricted_test_agent_DRAFT.sql');
 const DOWN = read('migrations/rollback/DOWN_2026-12-30_restricted_test_agent_DRAFT.sql');
 const WORKER = join(__dirname, '../scripts/restricted-agent/worker.mjs');
 
-const PG = process.env.T12_LANES_PG_URL;
+const PG = throwawayUrl(process.env.T12_LANES_PG_URL);
 const describePg = PG ? describe : describe.skip;
 // eslint-disable-next-line no-console
 if (!PG) console.warn('[restricted-test-agent] NOT_CHECKED: needs T12_LANES_PG_URL (a throwaway Postgres).');
@@ -162,6 +163,7 @@ describePg('a taken-over test agent', () => {
   beforeAll(async () => {
     root = new Client({ connectionString: PG });
     await root.connect();
+    await refuseRealServer(root);
     await root.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
     for (const [r, attrs] of [['anon', 'NOLOGIN'], ['authenticated', 'NOLOGIN'], ['service_role', 'NOLOGIN BYPASSRLS'], ['authenticator', 'LOGIN NOINHERIT']])
       await root.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${r}') THEN CREATE ROLE ${r} ${attrs}; END IF; END $$`);
