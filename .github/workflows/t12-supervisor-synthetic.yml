@@ -18,6 +18,7 @@ on:
       - 'migrations/*t12*'
       - 'migrations/**halt_and_log_owner_paths*'
       - 'tests/halt-and-log-owner-paths.test.ts'
+      - 'tests/helpers/throwaway-pg.ts'
       - '.github/workflows/t12-*.yml'
 
 permissions:

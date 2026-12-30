@@ -9,15 +9,16 @@
  * Needs T12_LANES_PG_URL (a throwaway Postgres). CI: t12-supervisor-synthetic.yml, where a skipped test
  * fails the job.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Client } from 'pg';
+import { refuseRealServer, throwawayUrl } from './helpers/throwaway-pg';
 
-const read = (p: string) => { const f = join(__dirname, '..', p); return existsSync(f) ? readFileSync(f, 'utf8') : 'SELECT 1'; };
+const read = (p: string) => readFileSync(join(__dirname, '..', p), 'utf8');
 const FORWARD = read('migrations/2026-12-30_halt_and_log_owner_paths_DRAFT.sql');
 const DOWN = read('migrations/rollback/DOWN_2026-12-30_halt_and_log_owner_paths_DRAFT.sql');
 
-const PG = process.env.T12_LANES_PG_URL;
+const PG = throwawayUrl(process.env.T12_LANES_PG_URL);
 const describePg = PG ? describe : describe.skip;
 if (!PG) {
   // eslint-disable-next-line no-console
@@ -26,6 +27,7 @@ if (!PG) {
 
 const DB = 'halt_and_log_owner_paths_test';
 const OWNER = 'halt_owner_probe';
+const STRAY = 'halt_stray_probe'; // A role nobody listed.
 const API = 'halt_api_probe'; // Stands in for the API's login, which becomes service_role per request.
 
 const SCHEMA = `
@@ -81,7 +83,7 @@ const SCHEMA = `
   REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
   GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO service_role;
   GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
-  GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role;
+  GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO service_role, anon, authenticated;
 `;
 
 const CLEAR = 'UPDATE public.trinity_system_config SET emergency_halt = false';
@@ -142,6 +144,15 @@ describePg('the halt flag and the tool-call log, attacked with the API login', (
     return c;
   };
 
+  /** Every column-level or table-level write the API's roles, or everyone, hold on the three tables. */
+  const writes = async () => (await owner.query(`
+    SELECT r || ' ' || p || ' ' || c.relname || '.' || a.attname AS w
+      FROM unnest(ARRAY['service_role', 'anon', 'authenticated', '${STRAY}']) r
+      CROSS JOIN unnest(ARRAY['INSERT', 'UPDATE', 'REFERENCES']) p
+      CROSS JOIN pg_class c JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+     WHERE c.oid IN ('trinity_system_config'::regclass, 'throughput_declarations'::regclass, 'tool_call_log'::regclass)
+       AND has_column_privilege(r, c.oid, a.attnum, p) ORDER BY 1`)).rows.map((r) => r.w);
+
   async function build(...files: string[]): Promise<void> {
     await api?.end();
     await owner?.end();
@@ -176,19 +187,24 @@ describePg('the halt flag and the tool-call log, attacked with the API login', (
   beforeAll(async () => {
     root = new Client({ connectionString: PG });
     await root.connect();
+    await refuseRealServer(root);
     await root.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN CREATE ROLE service_role NOLOGIN; END IF; END $$`);
+    for (const r of ['anon', 'authenticated']) {
+      await root.query(`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${r}') THEN CREATE ROLE ${r} NOLOGIN; END IF; END $$`);
+    }
     await root.query('ALTER ROLE service_role BYPASSRLS');
     await root.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
-    for (const r of [OWNER, API]) await root.query(`DROP ROLE IF EXISTS ${r}`);
+    for (const r of [OWNER, API, STRAY]) await root.query(`DROP ROLE IF EXISTS ${r}`);
     await root.query(`CREATE ROLE ${OWNER} LOGIN NOSUPERUSER CREATEROLE BYPASSRLS`);
     await root.query(`CREATE ROLE ${API} LOGIN NOSUPERUSER NOINHERIT`);
+    await root.query(`CREATE ROLE ${STRAY} NOLOGIN`);
     await root.query(`GRANT service_role TO ${API}`);
   }, 60_000);
   afterAll(async () => {
     await api?.end();
     await owner?.end();
     await root.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
-    for (const r of [OWNER, API]) await root.query(`DROP ROLE IF EXISTS ${r}`);
+    for (const r of [OWNER, API, STRAY]) await root.query(`DROP ROLE IF EXISTS ${r}`);
     await root.end();
   });
 
@@ -249,6 +265,43 @@ describePg('the halt flag and the tool-call log, attacked with the API login', (
       await attack(HALT_ATTACKS['exec_sql']!);
       expect(await halted()).toBe(true);
     });
+  });
+
+  describe('rights that were there before the file', () => {
+    it('column grants to everyone or to an API role are taken away, down to the nine columns a caller fills', async () => {
+      await build(`GRANT INSERT (id, created_at, previous_entry_hash) ON tool_call_log TO PUBLIC, service_role;
+        GRANT UPDATE (emergency_halt) ON trinity_system_config TO anon, authenticated;
+        GRANT REFERENCES (id) ON trinity_system_config TO PUBLIC`, FORWARD);
+      expect(await writes()).toEqual(['agent_name', 'autonomy_tier', 'confidence_at_call', 'hitl_decision', 'hitl_required', 'repid_at_call', 'tool_input', 'tool_name', 'tool_output_hash']
+        .map((c) => `service_role INSERT tool_call_log.${c}`));
+    });
+
+    it.each([
+      ['a column grant to a role nobody listed', `GRANT INSERT (created_at) ON tool_call_log TO ${STRAY}`],
+      ['a halt grant to a role nobody listed', `GRANT UPDATE (emergency_halt) ON trinity_system_config TO ${STRAY}`],
+      ['a counter grant to a role nobody listed', `GRANT UPDATE ON SEQUENCE tool_call_log_id_seq TO ${STRAY}`],
+      ['an API role that can create functions', 'GRANT CREATE ON SCHEMA public TO service_role'],
+      ['raw SQL open to the public API', 'GRANT EXECUTE ON FUNCTION exec_sql(text) TO anon'],
+      ['the hash chain switched off', 'ALTER TABLE tool_call_log DISABLE TRIGGER trg_audit_hash_chain'],
+    ])('the file stops and changes nothing when it finds: %s', async (_name, sql) => {
+      await build(sql);
+      const before = await writes();
+      await expect(owner.query(FORWARD)).rejects.toThrow(/still open/);
+      await owner.query('ROLLBACK');
+      expect(await writes()).toEqual(before);
+    });
+  });
+
+  it('the row counter cannot be wound back to block new rows', async () => {
+    const wind = `SELECT setval('tool_call_log_id_seq', 1, false)`;
+    const add = `INSERT INTO tool_call_log (agent_name, tool_name) VALUES ('agent-b', 'normal') RETURNING id`;
+    await build();
+    await request(wind);
+    expect((await request(add)).error).toMatch(/duplicate key/);
+    await build(FORWARD);
+    expect((await request(wind)).error).toMatch(/permission denied/);
+    await request(viaRpc('exec_sql', wind)[0]!);
+    expect((await request(add)).rows).toEqual([{ id: '2' }]);
   });
 
   it('the rollback puts back what the file took away', async () => {
