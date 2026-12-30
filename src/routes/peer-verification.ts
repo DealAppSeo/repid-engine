@@ -14,6 +14,7 @@ import {
   PANEL_PROVIDER_HINTS,
 } from '../services/peer-verify-consensus';
 import crypto from 'crypto';
+import { restrictedAgents, restrictedVoteText, verifyRestrictedVote } from '../config/restricted-agents';
 import rateLimit from 'express-rate-limit';
 
 // /respond rate limit, keyed on the AUTHENTICATED principal (authMiddleware sets
@@ -183,8 +184,22 @@ router.post('/respond', respondLimiter, async (req: Request, res: Response) => {
     const verifierUuid = (agent as any).id as string;
 
     // ----- HMAC verify (no DB hit) -------------------------------------------
-    const dataToSign = `${queue_id}:${verifier_response_id}:${verdict}`;
-    const check = verifyPeerSignature(dataToSign, signature);
+    // A restricted agent signs with its own key and the text names it, so the secret all agents share
+    // cannot vote for it. A malformed list refuses every vote: we could not tell who is on it.
+    let restricted;
+    try {
+      restricted = restrictedAgents().get(verifierUuid.toLowerCase());
+    } catch (e: any) {
+      console.error(`[peer-verify/respond] ${e.message}`);
+      return res.status(503).json({ error: 'restricted agent list is unreadable; peer verdicts are refused' });
+    }
+    const caller = (req as any).restrictedAgent?.id;
+    if (caller && caller !== verifierUuid.toLowerCase()) {
+      return res.status(403).json({ error: 'A restricted agent can vote only as itself' });
+    }
+    const check = restricted
+      ? { configured: true, valid: verifyRestrictedVote(restricted, restrictedVoteText({ queueId: queue_id, verifierId: verifierUuid.toLowerCase(), responseId: verifier_response_id, verdict }), signature), matched_via: 'agent-key' as const }
+      : verifyPeerSignature(`${queue_id}:${verifier_response_id}:${verdict}`, signature);
     if (!check.configured) {
       return res.status(503).json({
         error: 'PEER_VERIFY_HMAC_SECRET is not configured on the engine; peer verdicts are refused (fail closed)',

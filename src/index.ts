@@ -157,6 +157,7 @@ import { rateLimitMiddleware, checkRedisStatus } from './middleware/rateLimit';
 import { rateLimitMiddleware as globalRateLimit } from './middleware/rate-limit';
 import { attestationExtractorMiddleware } from './middleware/attestation-extractor';
 import { versioningMiddleware } from './middleware/versioning';
+import { restrictedAgentGate } from './middleware/restricted-agent-gate';
 import { emergencyHaltMiddleware } from './middleware/emergency-halt';
 import { scoreMonitor } from './engine/score-monitor';
 import { checkStrandedVesting, lastVestingCheck } from './services/vesting-monitor';
@@ -314,6 +315,8 @@ app.use(express.json({ limit: "1mb" }));
 // keys with valid hashes in user_api_keys bypass entirely.
 app.use(attestationExtractorMiddleware);
 app.use(globalRateLimit());
+// Ahead of every router: some check keys themselves and never reach authMiddleware.
+app.use(restrictedAgentGate);
 
 // HYGIENE-1: silence JSON parse stack traces. Malformed bodies still 
 // return 400; just log a single-line structured warning instead of 
