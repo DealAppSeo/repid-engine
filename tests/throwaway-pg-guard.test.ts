@@ -14,6 +14,6 @@ it.each(['postgres://postgres@127.0.0.1:5432/postgres', 'postgresql://postgres@l
   expect(throwawayUrl(url)).toBe(url);
 });
 
-it.each([[{ hosted: true, has_data: false }], [{ hosted: false, has_data: true }]])('refuses a server that looks real: %j', async (row) => {
+it.each([[{ hosted: true, many_tables: false }], [{ hosted: false, many_tables: true }]])('refuses a server that looks real: %j', async (row) => {
   await expect(refuseRealServer({ query: async () => ({ rows: [row] }) } as any)).rejects.toThrow(/refusing/);
 });
