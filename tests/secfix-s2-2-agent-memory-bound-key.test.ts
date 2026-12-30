@@ -52,7 +52,7 @@ describe('behind the key, only a key bound to :id reads content', () => {
         eq: () => chain,
         order: () => chain,
         limit: async () => ({
-          data: [{ id: 'n1', node_type: 'fact', importance: 0.5, created_at: 't', access_count: 1, ...(selects.at(-1)!.includes('content') ? { content: 'PRIVATE MEMORY', metadata: { other_agent_id: 'x' } } : {}) }],
+          data: [{ id: 'n1', node_type: 'fact', importance: 0.5, created_at: 't', access_count: 1, ...(selects.at(-1)!.includes('content') ? { content: 'PRIVATE MEMORY', metadata: { source: 'test', other_agent_id: 'x' } } : {}) }],
           error: null,
         }),
       };

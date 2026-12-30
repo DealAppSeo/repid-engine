@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { embed } from './embedding-service';
 import { GraphRagStore } from './graph-rag-store';
+import { namesItsOrigin, rowsToRead } from './memory-origin';
 import type {
   RetrievalResult,
   RetrievalOptions,
@@ -36,13 +37,13 @@ export class RetrievalService {
     const { data, error } = await this.supabase.rpc('graph_rag_match_nodes', {
       p_agent_id: opts.agent_id,
       p_query_embedding: toPgVector(queryEmbedding),
-      p_match_count: opts.top_k ?? 5,
+      p_match_count: rowsToRead(opts.top_k ?? 5),
       p_similarity_threshold: opts.similarity_threshold ?? 0.65,
       p_node_types: opts.node_types ?? null,
     });
 
     if (error) throw new Error(`retrieve failed: ${error.message}`);
-    return this.hydrate(data as MatchRow[] | null, opts.include_related ?? true);
+    return this.hydrate(data as MatchRow[] | null, opts.top_k ?? 5, opts.include_related ?? true);
   }
 
   /**
@@ -58,24 +59,24 @@ export class RetrievalService {
     const { data, error } = await this.supabase.rpc('graph_rag_match_scoped', {
       p_scope: opts.scope,
       p_query_embedding: toPgVector(queryEmbedding),
-      p_match_count: opts.top_k ?? 5,
+      p_match_count: rowsToRead(opts.top_k ?? 5),
       p_similarity_threshold: opts.similarity_threshold ?? 0.65,
       p_node_types: opts.node_types ?? null,
     });
 
     if (error) throw new Error(`retrieveScoped failed: ${error.message}`);
-    return this.hydrate(data as MatchRow[] | null, opts.include_related ?? true);
+    return this.hydrate(data as MatchRow[] | null, opts.top_k ?? 5, opts.include_related ?? true);
   }
 
   /** Shared tail of both retrieval paths: one-hop edge walk, read-stat touch,
    *  and row→RetrievalResult mapping. */
   private async hydrate(
     data: MatchRow[] | null,
+    topK: number,
     includeRelated: boolean
   ): Promise<RetrievalResult[]> {
-    if (!data || data.length === 0) return [];
-
-    const matches = data;
+    // Only memories that name their origin (memory-origin.ts), for matches and for their neighbours.
+    const matches = (data ?? []).filter((row) => namesItsOrigin(row.metadata)).slice(0, topK);
     const results: RetrievalResult[] = [];
 
     for (const row of matches) {
@@ -103,7 +104,7 @@ export class RetrievalService {
             );
             for (const e of edgeRows) {
               const node = byId.get(e.to_node_id);
-              if (node) {
+              if (node && namesItsOrigin(node.metadata)) {
                 related.push({
                   node,
                   edge_type: e.edge_type,
