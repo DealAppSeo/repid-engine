@@ -75,6 +75,15 @@ router.post('/ratings', async (req: Request, res: Response) => {
   const parsed = parseSubmission(req.body);
   if (!parsed.ok) return res.status(400).json({ error: parsed.error });
 
+  // The outcome identifies the eligible counterparty. Only authMiddleware identifies the caller.
+  const caller = (req as Request & { agent_id?: unknown }).agent_id;
+  if (typeof caller !== 'string' || !caller.trim()) {
+    return res.status(403).json({ error: 'unbound_caller' });
+  }
+  if (caller !== parsed.value.raterId) {
+    return res.status(403).json({ error: 'rater_not_caller' });
+  }
+
   const ctx = await lookupOutcome(parsed.value.outcomeId);
   const decision = admitRating(parsed.value, ctx);
   if (!decision.admitted) {
@@ -87,7 +96,7 @@ router.post('/ratings', async (req: Request, res: Response) => {
     .from('repid_ratings')
     .insert({
       subject_agent_id: r.subjectAgentId,
-      rater_id: r.raterId,
+      rater_id: caller,
       stage: r.stage,
       verdict: r.verdict,
       outcome_id: r.outcomeId,
