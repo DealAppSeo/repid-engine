@@ -52,9 +52,9 @@ A half-wired mechanism turns a known gap into false coverage — you stop lookin
 *Proof:* CLAUDE.md called `plonky3-stub.ts` "always-on" — zero callers, while the live path had written 22,373 attested proofs. Later sessions repeated it as fact.
 **Apply:** correct the describing file in the SAME change — comment, CLAUDE.md, AGENTS.md, README — saying what was wrong, not only what is right. TRUE NORTH is the entry point of the repo you are in — read it first; never a checked-in list of the others.
 
-## 11. A blocked gate is no reason to stop
-*Proof:* 2026-09-23, a session said nothing was left without the owner while four repos were unblocked.
-**Apply:** blocked → move DOWN the list: this surface → the next → tomorrow's → the week's. Send the one-word decision needed; keep working. Only an **irreversible outward** act waits: publish, mint, spend, permanent write.
+## 11. Blocked measures your access, not the world
+*Proof:* 2026-12-29 a session repeated "I cannot reach your files" for hours; one call named three causes, one a user-side fix.
+**Apply:** ask WHY before repeating "I can't" — the cause is often the user's. Then move DOWN the list. Only an **irreversible outward** act waits: publish, mint, spend, permanent write.
 
 ## 12. Start from fresh main; claim before you write
 *Proof:* 2026-11-09, Codex redid five files trustshell #692 had already merged, from a stale base.
