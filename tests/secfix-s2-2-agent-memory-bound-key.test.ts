@@ -73,6 +73,8 @@ describe('behind the key, only a key bound to :id reads content', () => {
     expect(selects[0]).not.toMatch(/content|metadata/);
     expect(JSON.stringify(res.body)).not.toContain('PRIVATE MEMORY');
     expect(res.body.nodes[0]).toEqual({ id: 'n1', node_type: 'fact', importance: 0.5, created_at: 't', access_count: 1 });
+    // The origin filter is for the bound key only: this row names no origin and is still listed, without content.
+    expect(res.body).not.toHaveProperty('unlabeled_left_out');
   });
 
   it('memory/recent, operator key (no agent binding) → metadata only', async () => {
