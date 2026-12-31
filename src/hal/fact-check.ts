@@ -776,8 +776,9 @@ export function parseProviderResponse(cfg: FactCheckProviderCfg, data: any): { c
 async function postWith429Retry(cfg: FactCheckProviderCfg, body: string, signal: AbortSignal): Promise<Response> {
   const headers = providerHeaders(cfg);
   let res = await providerFetch(cfg.endpoint, { method: 'POST', headers, body, signal });
-  if (res.status === 429) {
-    const ra = Number(res.headers?.get?.('retry-after'));
+  const ra = Number(res.headers?.get?.('retry-after'));
+  // Longer than the 3s we will wait (a daily cap): a retry is refused too, and only delays the stand-in.
+  if (res.status === 429 && !(ra > 3)) {
     const waitMs = Math.min(3000, (Number.isFinite(ra) && ra > 0 ? ra * 1000 : 800) + Math.floor(Math.random() * 400));
     await new Promise((r) => setTimeout(r, waitMs));
     res = await providerFetch(cfg.endpoint, { method: 'POST', headers, body, signal });
