@@ -160,10 +160,11 @@ END $$;
 -- What the agent says it did. The 'agent.' prefix keeps it apart from the 'db.' rows written above.
 CREATE FUNCTION public.restricted_log_tool_call(p_tool text, p_input jsonb) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE a restricted_agents := restricted_caller();
+DECLARE a restricted_agents := restricted_caller(); v_reason text;
 BEGIN
   IF p_tool IS NULL OR p_tool !~ '^[a-z_]{1,40}$' OR length(p_input::text) > 4000 THEN RETURN '{"ok":false,"refused":"bad_input"}'; END IF;
-  IF NOT restricted_take(a.role_name, 'writes', 1, a.daily_writes) THEN RETURN '{"ok":false,"refused":"daily_limit"}'; END IF;
+  v_reason := restricted_refusal(a, 'log_tool_call');
+  IF v_reason IS NOT NULL THEN RETURN jsonb_build_object('ok', false, 'refused', v_reason); END IF;
   PERFORM restricted_record(a.agent_name, 'agent.' || p_tool, p_input, NULL);
   RETURN '{"ok":true}';
 END $$;

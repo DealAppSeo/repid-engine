@@ -211,6 +211,18 @@ router.post('/respond', respondLimiter, async (req: Request, res: Response) => {
       );
       return res.status(401).json({ error: 'Invalid verifier signature' });
     }
+    if (restricted) {
+      // The reader gives each verifier a task naming the queue row. Without one, a taken-over agent could
+      // settle any open review. A failed lookup throws, and nothing is recorded.
+      const given = await pgQuery(
+        `SELECT 1 AS ok FROM peer_verification_queue pq JOIN trinity_tasks t ON t.created_at >= pq.created_at
+            AND t.task_type = 'peer_verify' AND t.agent_assigned = $2 AND t.metadata->>'peer_verification_queue_id' = pq.id::text
+          WHERE pq.id = $1 LIMIT 1`,
+        [queue_id, verifierName],
+        { label: 'restricted-vote-assignment', retries: 1, timeoutMs: 2000 }
+      );
+      if (!given.length) return res.status(403).json({ error: 'A restricted agent can vote only on reviews assigned to it' });
+    }
 
     // =========================================================================
     // BLIND 2-of-3 PANEL PATH (flag PEER_VERIFY_PANEL_ENABLED, default false)

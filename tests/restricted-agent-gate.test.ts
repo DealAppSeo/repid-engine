@@ -9,7 +9,7 @@ const OTHER = '22222222-2222-4222-8222-222222222222';
 const KEYS: Record<string, string> = { 'me-key': ME, 'other-key': OTHER };
 const hash = (k: string) => crypto.createHash('sha256').update(k).digest('hex');
 
-const state = { keyLookupFails: false, budget: true as boolean | 'error' };
+const state = { keyLookupFails: false, budget: true as boolean | 'error', assigned: true as boolean | 'error' };
 const reserve = jest.fn();
 const updates: string[] = [];
 jest.mock('../src/db', () => ({
@@ -36,6 +36,10 @@ jest.mock('../src/db', () => ({
 }));
 jest.mock('../src/db/direct-pg', () => ({
   pgQuery: jest.fn(async (_s: string, p: unknown[], o?: { label?: string }) => {
+    if (o?.label === 'restricted-vote-assignment') {
+      if (state.assigned === 'error') throw new Error('down');
+      return state.assigned && p[0] === 42 && p[1] === 'trinity-probe' ? [{ ok: 1 }] : [];
+    }
     if (o?.label !== 'peer-verify-respond') return [];
     updates.push(JSON.stringify(p));
     return [{ id: 42, source_agent_id: OTHER, verifier_agent_id: ME, verification_status: 'verified', claim_text: 'c', certainty_at_claim: 0.9, threshold_used: 0.8 }];
@@ -84,7 +88,7 @@ const vote = (key: string, agent: string, signature: string) => request(app()).p
 const ask = (body: object, key = 'me-key') => request(app()).post('/api/v1/llm/complete').set('Authorization', `Bearer ${key}`).send(body);
 
 beforeEach(() => {
-  Object.assign(state, { keyLookupFails: false, budget: true });
+  Object.assign(state, { keyLookupFails: false, budget: true, assigned: true });
   reserve.mockClear(); updates.length = 0;
   process.env.RESTRICTED_AGENTS = CONFIG;
   process.env.PEER_VERIFY_HMAC_SECRET = SHARED;
@@ -155,7 +159,14 @@ describe('whose name it can vote in', () => {
     expect((await vote('env-key', OTHER, shared())).status).toBe(503);
     expect(updates).toHaveLength(0);
   });
+  it.each<[string, boolean | 'error', number]>([['was not given', false, 403], ['cannot be looked up', 'error', 500]])(
+    'a review it %s is refused, even under its own name and key', async (_n, assigned, status) => {
+      state.assigned = assigned;
+      expect((await vote('me-key', ME, signed(v2(ME)))).status).toBe(status);
+      expect(updates).toHaveLength(0);
+    });
   it('agents that are not enrolled vote as before', async () => {
+    state.assigned = false;
     expect((await vote('env-key', OTHER, shared())).status).toBe(200);
   });
 });

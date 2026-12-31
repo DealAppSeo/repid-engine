@@ -218,6 +218,8 @@ describePg('a taken-over test agent', () => {
       expect((await rpc('restricted_save_result', { p_task_id: 1, p_content: 'late' })).body).toEqual({ ok: false, refused: 'halted' });
       expect(await one('SELECT count(*)::int n FROM trinity_artifacts')).toEqual({ n: 0 });
       expect(await one(`SELECT tool_name, hitl_decision FROM tool_call_log ORDER BY id DESC LIMIT 1`)).toEqual({ tool_name: 'db.save_result', hitl_decision: 'refused:halted' });
+      expect((await rpc('restricted_log_tool_call', { p_tool: 'noise', p_input: { text: 'after the halt' } })).body).toEqual({ ok: false, refused: 'halted' });
+      expect((await one(`SELECT count(*)::int AS n FROM tool_call_log WHERE tool_input::text LIKE '%after the halt%'`)).n).toBe(0);
       expect((await rpc('restricted_heartbeat', { p_status: 'halted' })).body).toEqual({ ok: true });
     });
 
