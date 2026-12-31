@@ -284,16 +284,16 @@ export function createAgentRecallRouter(supabase: SupabaseClient): Router {
 
       // The agent itself gets only memories that may be recalled (memory-origin.ts). Any other key gets no
       // content and no metadata, so there is nothing to filter on or to be steered by.
-      const { rows: nodes, left_out } = bound
+      const { rows: nodes, unlabeled } = bound
         ? await readRecallable(limit, read)
-        : { rows: await read(limit), left_out: 0 };
+        : { rows: await read(limit), unlabeled: 0 };
 
       res.status(200).json({
         agent_id: id,
         limit,
         count: nodes.length,
         content_withheld: !bound,
-        ...(bound ? { unlabeled_left_out: left_out } : {}),
+        ...(bound ? { unlabeled_left_out: unlabeled } : {}),
         nodes,
       });
     } catch (e: unknown) {

@@ -101,6 +101,13 @@ describe('GET /agents/:id/memory/recent', () => {
     expect(res.body.unlabeled_left_out).toBe(PLANTED.length);
   });
 
+  it('does not count a lesson awaiting approval as unlabeled', async () => {
+    const waiting = { ...LABELED[0]!, id: 'waiting', metadata: { source: 'lesson_submission', review: 'pending' } };
+    const res = await get([waiting, ...PLANTED, ...LABELED]);
+    expect(res.body.nodes.map((n: any) => n.id)).not.toContain('waiting');
+    expect(res.body.unlabeled_left_out).toBe(PLANTED.length);
+  });
+
   it('newer unlabeled rows do not hide older labeled ones', async () => {
     const res = await get([...PLANTED, ...LABELED], '?limit=1');
     expect(res.body.nodes.map((n: any) => n.id)).toEqual(['sourced']);

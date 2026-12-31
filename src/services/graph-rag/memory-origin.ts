@@ -41,7 +41,7 @@ const READ_STEPS = [200, 1000];
 export async function readRecallable<T extends { metadata?: unknown }>(
   wanted: number,
   read: (count: number) => Promise<T[]>,
-): Promise<{ rows: T[]; left_out: number }> {
+): Promise<{ rows: T[]; unlabeled: number }> {
   let all: T[] = [];
   let good: T[] = [];
   for (const count of READ_STEPS) {
@@ -49,5 +49,6 @@ export async function readRecallable<T extends { metadata?: unknown }>(
     good = all.filter((r) => mayBeRecalled(r.metadata));
     if (good.length >= wanted || all.length < count) break;
   }
-  return { rows: good.slice(0, wanted), left_out: all.length - good.length };
+  // Counts rows with no origin only. A submitted lesson awaiting approval is left out but has one.
+  return { rows: good.slice(0, wanted), unlabeled: all.filter((r) => !namesItsOrigin(r.metadata)).length };
 }
