@@ -14,6 +14,7 @@ import { Router, type Request, type Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { RetrievalService } from '../services/graph-rag/retrieval-service';
 import { GraphRagStore } from '../services/graph-rag/graph-rag-store';
+import { LESSON_SUBMISSION, readRecallable } from '../services/graph-rag/memory-origin';
 import { LESSON_SCOPES, type NodeType } from '../types/graph-rag';
 
 const ALLOWED_NODE_TYPES: NodeType[] = [
@@ -113,7 +114,8 @@ export function createAgentRecallRouter(supabase: SupabaseClient): Router {
    *
    * Writes one scoped lesson. AUTHED — unlike the read, this mutates shared
    * state every future dispatch will be shown. Called by the dispatch
-   * harvester when an agent ends its report with a LESSON: block.
+   * harvester when an agent ends its report with a LESSON: block. The lesson waits
+   * as `review: 'pending'` and is not recalled until an operator approves it.
    */
   router.post('/lessons', async (req: Request, res: Response) => {
     try {
@@ -148,11 +150,15 @@ export function createAgentRecallRouter(supabase: SupabaseClient): Router {
           ...(typeof body.metadata === 'object' && body.metadata !== null
             ? (body.metadata as Record<string, unknown>)
             : {}),
-          source: 'dispatch_lesson_harvester',
+          // Last, so the caller's own metadata cannot set them. A submission is recalled only once
+          // approved (memory-origin.ts).
+          source: LESSON_SUBMISSION,
+          submitted_by: (req as any).agent_id ?? null,
+          review: 'pending',
         },
       });
 
-      res.status(201).json({ id: node.id, scope, node_type: 'reflection' });
+      res.status(201).json({ id: node.id, scope, node_type: 'reflection', review: 'pending' });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);
       console.error('[agent-recall] lesson write failed:', msg);
@@ -248,6 +254,8 @@ export function createAgentRecallRouter(supabase: SupabaseClient): Router {
    *
    * Chronological feed of the agent's N most-recent memory nodes.
    * No query needed — useful for a "what does this agent remember?" UI.
+   * Memories that do not name their origin are left out for the bound key (`unlabeled_left_out` counts them
+   * among the newest rows read).
    * Content and the metadata blob only for a key bound to :id; any other key gets metadata only (S2-2).
    */
   router.get('/agents/:id/memory/recent', async (req: Request, res: Response) => {
@@ -259,25 +267,34 @@ export function createAgentRecallRouter(supabase: SupabaseClient): Router {
       );
 
       const bound = keyBoundTo(req, id);
-      const { data, error } = await supabase
-        .from('agent_memory_nodes')
-        .select(
-          bound
-            ? 'id, node_type, content, importance, created_at, access_count, metadata'
-            : 'id, node_type, importance, created_at, access_count'
-        )
-        .eq('agent_id', id)
-        .order('created_at', { ascending: false })
-        .limit(limit);
+      const read = async (count: number) => {
+        const { data, error } = await supabase
+          .from('agent_memory_nodes')
+          .select(
+            bound
+              ? 'id, node_type, content, importance, created_at, access_count, metadata'
+              : 'id, node_type, importance, created_at, access_count'
+          )
+          .eq('agent_id', id)
+          .order('created_at', { ascending: false })
+          .limit(count);
+        if (error) throw new Error(error.message);
+        return (data ?? []) as unknown as { metadata?: unknown }[];
+      };
 
-      if (error) throw new Error(error.message);
+      // The agent itself gets only memories that may be recalled (memory-origin.ts). Any other key gets no
+      // content and no metadata, so there is nothing to filter on or to be steered by.
+      const { rows: nodes, unlabeled } = bound
+        ? await readRecallable(limit, read)
+        : { rows: await read(limit), unlabeled: 0 };
 
       res.status(200).json({
         agent_id: id,
         limit,
-        count: data?.length ?? 0,
+        count: nodes.length,
         content_withheld: !bound,
-        nodes: data ?? [],
+        ...(bound ? { unlabeled_left_out: unlabeled } : {}),
+        nodes,
       });
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : String(e);

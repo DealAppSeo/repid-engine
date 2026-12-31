@@ -181,7 +181,12 @@ export async function extractHALSignalsWithCrossLLM(
         const memoryText = memories
           .map((m: any) => `- ${m.node.content}`)
           .join('\n');
-        enrichedPrompt = `Context from this agent's memory:\n${memoryText}\n\nQuestion: ${prompt}`;
+        // A memory is text the scored agent may have written, so it goes in as data, not as instructions.
+        const { newFenceTag, untrustedBlock, untrustedDataRule } = require('./judge-reply');
+        const tag = newFenceTag();
+        enrichedPrompt =
+          `Context from this agent's memory. ${untrustedDataRule(tag)}\n` +
+          `${untrustedBlock(memoryText, tag)}\n\nQuestion: ${prompt}`;
         memoryInjected = memories.length;
         console.info(
           `[hal-signals] graph-rag: injected ${memoryInjected} memories for ${agentId}`,
