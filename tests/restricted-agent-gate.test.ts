@@ -57,6 +57,7 @@ jest.mock('../src/services/email-otp', () => ({ gateEnabled: () => true, meterRu
 
 import express from 'express';
 import request from 'supertest';
+import { pgQuery } from '../src/db/direct-pg';
 import { validateAgentApiKey } from '../src/auth/api-keys';
 import { restrictedAgentGate } from '../src/middleware/restricted-agent-gate';
 import { llmRouter } from '../src/routes/route';
@@ -181,6 +182,22 @@ describe('whose name it can vote in', () => {
       expect((await vote('me-key', ME, signed(v2(ME)))).status).toBe(status);
       expect(updates).toHaveLength(0);
     });
+  // Five failed queries in a row close the engine's shared database client to every caller for five minutes,
+  // so a value Postgres would reject must not become a query. The agent can sign any text it likes.
+  it.each<[string, object]>([
+    ['a queue id that is not a number', { queue_id: 'x' }],
+    ['a queue id too large for the column', { queue_id: '99999999999999999999' }],
+    ['a queue id that is a list', { queue_id: [42] }],
+    ['a response id that is not a uuid', { verifier_response_id: 'x' }],
+    ['a provider holding a NUL byte', { provider: 'a\u0000' }],
+  ])('refused before any query: %s', async (_n, change) => {
+    const body = { queue_id: 42 as unknown, verifier_agent_id: ME, verifier_response_id: RESPONSE, verdict: 'verified', ...change };
+    (pgQuery as jest.Mock).mockClear();
+    const res = await request(app()).post('/api/v1/peer-verify/respond').set('Authorization', 'Bearer me-key')
+      .send({ ...body, signature: signed(`v2:${body.queue_id}:${ME}:${body.verifier_response_id}:verified`) });
+    expect(res.status).toBe(400);
+    expect(pgQuery).not.toHaveBeenCalled();
+  });
   it('agents that are not enrolled vote as before', async () => {
     state.assigned = false;
     expect((await vote('env-key', OTHER, shared())).status).toBe(200);

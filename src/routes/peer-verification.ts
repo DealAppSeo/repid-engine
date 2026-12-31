@@ -212,6 +212,15 @@ router.post('/respond', respondLimiter, async (req: Request, res: Response) => {
       return res.status(401).json({ error: 'Invalid verifier signature' });
     }
     if (restricted) {
+      // Five failed queries in a row close the shared client in direct-pg to every caller for five minutes, so
+      // a value Postgres would reject must not become a query. The agent chooses all three.
+      const { provider } = req.body;
+      const queueOk = (typeof queue_id === 'number' && Number.isSafeInteger(queue_id) && queue_id > 0)
+        || (typeof queue_id === 'string' && /^[1-9]\d{0,14}$/.test(queue_id));
+      if (!queueOk || typeof verifier_response_id !== 'string' || !UUID_RE.test(verifier_response_id)
+        || (provider != null && (typeof provider !== 'string' || !/^[\w.:/-]{1,64}$/.test(provider)))) {
+        return res.status(400).json({ error: 'queue_id, verifier_response_id or provider is malformed' });
+      }
       // The reader gives each verifier a task naming the queue row. Without one, a taken-over agent could
       // settle any open review. A failed lookup throws, and nothing is recorded.
       const given = await pgQuery(
