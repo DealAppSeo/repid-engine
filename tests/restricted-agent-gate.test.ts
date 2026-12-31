@@ -182,6 +182,19 @@ describe('what it can spend', () => {
     expect((await ask(body)).status).toBe(400);
     expect(reserve).not.toHaveBeenCalled();
   });
+  it('one charge buys one provider call: a failure is not retried on another provider', async () => {
+    process.env.GROQ_API_KEY = 'synthetic';
+    const complete = jest.fn(async () => { throw new Error('timeout'); });
+    (routeRequest as jest.Mock).mockResolvedValue({
+      adapter: { name: 'groq', tier: 0, complete },
+      decision: { chosen_provider: 'groq', chosen_tier: '0a', reason: 'priority_healthy', tried: [] }, staticProvider: 'groq', staticTier: '0a', anfisProvider: 'groq', anfisTier: '0a', anfisConfidence: 0.5,
+    });
+    const a = express().use(express.json()).use(restrictedAgentGate).use('/api', llmRouter);
+    const r = await request(a).post('/api/v1/llm/complete').set('Authorization', 'Bearer me-key').send({ prompt: 'hi', max_tokens: 5 });
+    expect(r.status).toBe(503);
+    expect(reserve).toHaveBeenCalledTimes(1);
+    expect(complete).toHaveBeenCalledTimes(1);
+  });
   it('through the real route: free models only, its own budget instead of the public trial, and no score', async () => {
     process.env.GROQ_API_KEY = 'synthetic';
     (routeRequest as jest.Mock).mockResolvedValue({

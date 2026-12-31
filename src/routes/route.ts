@@ -762,6 +762,11 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
           res.status(503).json({ error: 'paid_attempt_failed' });
           return;
         }
+        if (restrictedAgent) {
+          // Its budget was charged for one provider call. A retry comes back through the gate and pays again.
+          res.status(503).json({ error: 'provider_failed' });
+          return;
+        }
       }
     }
 
