@@ -106,3 +106,12 @@ describe('GET /agents/:id/memory/recent', () => {
     expect(res.body.nodes.map((n: any) => n.id)).toEqual(['sourced']);
   });
 });
+
+describe('submitted lessons need approval', () => {
+  const { mayBeRecalled } = require('../src/services/graph-rag/memory-origin');
+  it.each(['lesson_submission', 'dispatch_lesson_harvester'])('a row stamped %s is recalled only once approved', (source) => {
+    expect(mayBeRecalled({ source })).toBe(false);
+    expect(mayBeRecalled({ source, review: 'pending' })).toBe(false);
+    expect(mayBeRecalled({ source, review: 'approved' })).toBe(true);
+  });
+});
