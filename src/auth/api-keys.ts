@@ -1,5 +1,6 @@
 import crypto from 'crypto';
 import { db } from '../db';
+import { restrictedAgents } from '../config/restricted-agents';
 
 /** Width of the secretEquals compare. A longer secret is never accepted (fail closed). */
 export const SECRET_COMPARE_BYTES = 1024;
@@ -81,8 +82,12 @@ export async function issueAgentApiKey(agentId: string, name: string = 'default'
 /**
  * Null means no such unrevoked key. By default it also means the database could not say; a caller that must
  * tell the two apart passes `throwOnDbError`.
+ *
+ * A restricted agent's key is also "no such key", unless restrictedAgentGate has checked the request and the
+ * caller says so with `allowRestricted`. Routes read headers in different ways, so a disguised key can pass
+ * the gate unrecognised; refusing it here means no route can accept it.
  */
-export async function validateAgentApiKey(key: string, opts: { throwOnDbError?: boolean } = {}): Promise<{agent_id: string, scopes: string[]} | null> {
+export async function validateAgentApiKey(key: string, opts: { throwOnDbError?: boolean; allowRestricted?: boolean } = {}): Promise<{agent_id: string, scopes: string[]} | null> {
   const keyHash = crypto.createHash('sha256').update(key).digest('hex');
   const { data, error } = await db.from('agent_api_keys')
     .select('agent_id, scopes')
@@ -94,6 +99,15 @@ export async function validateAgentApiKey(key: string, opts: { throwOnDbError?: 
     // PGRST116 is how .single() reports no row.
     if (opts.throwOnDbError && error && error.code !== 'PGRST116') throw new Error(`key lookup failed: ${error.message}`);
     return null;
+  }
+
+  if (!opts.allowRestricted) {
+    try {
+      if (restrictedAgents().has(String(data.agent_id).toLowerCase())) return null;
+    } catch (e) {
+      console.error(`[restricted-agent] refusing key: ${(e as Error).message}`);
+      return null;
+    }
   }
 
   try {

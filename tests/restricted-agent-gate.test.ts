@@ -6,7 +6,7 @@ import crypto from 'crypto';
 
 const ME = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';
-const KEYS: Record<string, string> = { 'me-key': ME, 'other-key': OTHER };
+const KEYS: Record<string, string> = { 'me-key': ME, 'other-key': OTHER, 'ts_live_00ff': ME };
 const hash = (k: string) => crypto.createHash('sha256').update(k).digest('hex');
 
 const state = { keyLookupFails: false, budget: true as boolean | 'error', assigned: true as boolean | 'error' };
@@ -57,6 +57,7 @@ jest.mock('../src/services/email-otp', () => ({ gateEnabled: () => true, meterRu
 
 import express from 'express';
 import request from 'supertest';
+import { validateAgentApiKey } from '../src/auth/api-keys';
 import { restrictedAgentGate } from '../src/middleware/restricted-agent-gate';
 import { llmRouter } from '../src/routes/route';
 import { routeRequest } from '../src/providers/router';
@@ -116,6 +117,21 @@ describe('what its key can reach', () => {
     ['in x-agent-key, behind another agent\'s key', { Authorization: 'Bearer other-key', 'x-agent-key': 'me-key' }],
   ])('its key is recognised %s', async (_n, headers) => {
     expect((await request(app()).post('/api/v1/score').set(headers).send({})).status).toBe(403);
+  });
+  // authMiddleware drops "Bearer " wherever it stands, so it reads the real key where the gate sees an unknown one.
+  it.each(['ts_live_Bearer 00ff', 'ts_Bearer live_00ff', 'Bearer Bearer ts_live_00ff'])('its key, disguised as "%s", reaches nothing', async (Authorization) => {
+    for (const path of ['/api/v1/score', '/api/v1/social/drafts', '/api/v1/peer-verify/respond']) {
+      const res = await request(app()).post(path).set({ Authorization }).send({});
+      expect([path, res.status, res.body.reached]).toEqual([path, 403, undefined]);
+    }
+  });
+  it('any other code that looks its key up is told there is no such key', async () => {
+    expect(await validateAgentApiKey('me-key')).toBeNull();
+    expect((await validateAgentApiKey('other-key'))?.agent_id).toBe(OTHER);
+    process.env.RESTRICTED_AGENTS = 'not json';
+    expect(await validateAgentApiKey('other-key')).toBeNull();
+    delete process.env.RESTRICTED_AGENTS;
+    expect((await validateAgentApiKey('me-key'))?.agent_id).toBe(ME);
   });
   it('other callers are untouched', async () => {
     for (const key of ['other-key', 'env-key']) expect((await request(app()).get('/api/v1/anything').set('Authorization', `Bearer ${key}`)).body).toEqual({ reached: true });

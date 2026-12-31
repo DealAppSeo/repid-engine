@@ -31,7 +31,7 @@ export async function restrictedAgentGate(req: Request, res: Response, next: Nex
     const agents = restrictedAgents();
 
     for (const key of keys) {
-      const row = await validateAgentApiKey(key, { throwOnDbError: true });
+      const row = await validateAgentApiKey(key, { throwOnDbError: true, allowRestricted: true });
       const id = row?.agent_id ? String(row.agent_id).toLowerCase() : null;
       const agent = id ? agents.get(id) : undefined;
       if (!id || !agent) continue;
