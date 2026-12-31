@@ -743,6 +743,10 @@ export function providerBody(cfg: FactCheckProviderCfg, deliverable: string, max
     // answers inside the budget. By family, so any host serving gpt-oss gets it; the classify voters
     // already send the same setting (free-votes.ts).
     ...(modelFamily(cfg.model) === 'gpt-oss' ? { reasoning_effort: 'low' } : {}),
+    // GLM thinks unless told not to, and a verdict does not need it. With thinking on, zai glm-4.5-flash
+    // was last in most quorums and often hit the per-provider timeout, so every caller waited for it.
+    // Same setting the classify voters send (free-votes.ts). Listed versions only: GLM-5.3 rejects it.
+    ...(cfg.name === 'zai' && /^glm-4\.[5-7]/.test(cfg.model) ? { thinking: { type: 'disabled' } } : {}),
   });
 }
 
