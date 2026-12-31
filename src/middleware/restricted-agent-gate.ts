@@ -16,7 +16,7 @@ const LLM_FIELDS = new Set(['prompt', 'max_tokens', 'temperature', 'task_hint', 
 
 /** Every key the request carries, in any form a route would accept. */
 function presentedKeys(req: Request): string[] {
-  return [req.headers.authorization, req.headers['x-api-key']].flat()
+  return [req.headers.authorization, req.headers['x-api-key'], req.headers['x-agent-key']].flat()
     .filter((v): v is string => typeof v === 'string')
     .map((v) => v.replace(/^bearer\s*/i, '').trim())
     .filter(Boolean);

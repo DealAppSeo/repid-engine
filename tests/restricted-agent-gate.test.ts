@@ -108,6 +108,8 @@ describe('what its key can reach', () => {
     ['behind another agent\'s key', { Authorization: 'Bearer other-key', 'x-api-key': 'me-key' }],
     ['with an odd bearer prefix', { Authorization: 'bearer   me-key' }],
     ['with no prefix', { Authorization: 'me-key' }],
+    ['in x-agent-key, which the owner-binding route takes', { 'x-agent-key': 'me-key' }],
+    ['in x-agent-key, behind another agent\'s key', { Authorization: 'Bearer other-key', 'x-agent-key': 'me-key' }],
   ])('its key is recognised %s', async (_n, headers) => {
     expect((await request(app()).post('/api/v1/score').set(headers).send({})).status).toBe(403);
   });
