@@ -25,6 +25,8 @@ on:
       - 'tests/tool-log-fingerprint.test.ts'
       - 'tests/helpers/restricted-api.ts'
       - 'tests/fixtures/restricted-*'
+      - 'migrations/**halt_and_log_owner_paths*'
+      - 'tests/halt-and-log-owner-paths.test.ts'
       - 'tests/helpers/throwaway-pg.ts'
       - '.github/workflows/t12-*.yml'
 
@@ -60,7 +62,7 @@ jobs:
           SUPABASE_SERVICE_KEY: dummy
           T12_LANES_PG_URL: postgres://postgres@127.0.0.1:5432/postgres
           T12_E2E_RECORD_OUT: ${{ runner.temp }}/daily-record.json
-        run: npx jest --config jest.config.js --forceExit --runInBand --json --outputFile="$RUNNER_TEMP/jest.json" tests/t12-sandbox.test.ts tests/t12-lane-transfer.test.ts tests/t12-lanes.test.ts tests/t12-lane-process.test.ts tests/t12-lane-profile.test.ts tests/t12-lane-routing.test.ts tests/t12-supervisor-e2e.test.ts tests/t12-record-and-signal.test.ts tests/t12-lane-rollback.test.ts tests/public-table-grants.test.ts tests/public-access-baseline.test.ts tests/restricted-test-agent.test.ts tests/restricted-agent-gate.test.ts tests/tool-log-fingerprint.test.ts
+        run: npx jest --config jest.config.js --forceExit --runInBand --json --outputFile="$RUNNER_TEMP/jest.json" tests/t12-sandbox.test.ts tests/t12-lane-transfer.test.ts tests/t12-lanes.test.ts tests/t12-lane-process.test.ts tests/t12-lane-profile.test.ts tests/t12-lane-routing.test.ts tests/t12-supervisor-e2e.test.ts tests/t12-record-and-signal.test.ts tests/t12-lane-rollback.test.ts tests/public-table-grants.test.ts tests/public-access-baseline.test.ts tests/restricted-test-agent.test.ts tests/restricted-agent-gate.test.ts tests/tool-log-fingerprint.test.ts tests/halt-and-log-owner-paths.test.ts
       - name: A skipped test is not a passing test
         if: always()
         run: |
