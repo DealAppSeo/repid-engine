@@ -111,7 +111,9 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   the test written to measure exactly that distinction. Neither Strix nor the three
 >   secret controls saw it, because none of them reads code for this class. A second
 >   scanner of a DIFFERENT shape is worth more than a third of the same shape.
->   **It reads every content source as of 2027-01-01, and read one before.** Recognising
+>   **It reads NINE content routes as of 2027-01-01, and read one before — but "every
+>   content source" is FALSE and was corrected the same day; see the 14 measured shapes
+>   at the end of this bullet.** Recognising
 >   a shape only helps where the guard LOOKS, and it looked at the command text plus
 >   `--body-file` alone. `gh release create --notes-file`, a positional `gh gist create`
 >   path, `gh api --input`, `-F key=@file`, and `-F` — the documented short form of
@@ -124,6 +126,22 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   anything), the `gh gist new` alias, which the command matcher does not recognise, and
 >   a command nested inside another shell (`bash -c "gh gist create f.md"`), which would
 >   need a shell parsed inside a shell.
+>   **FIVE ROUNDS, AND THE COUNT DID NOT CONVERGE: 14 SHAPES STILL FAIL OPEN
+>   [MEASURED 2027-01-01, three controls at 2].** Each round found 1, 1, 2, 2, 1 NEW
+>   shapes, and each fix spawned the neighbouring spelling of the same flag — closing
+>   `-F<path>` surfaced `-F=key=@file`, closing the bare `gh` token surfaced `true&&gh`.
+>   Open: a `< file` stdin redirect (3 spellings), `)#` before a heredoc opener (bash
+>   DOES comment there — checked against bash, not taken from the reviewer), `<<E'OF'`
+>   and `<<EO"F"`, arguments after `<<EOF` on the opener line, `-F=key=@file`,
+>   operator-adjacent `gh` (`true&&gh`, `;gh`), clustered `-iF`, and — the widest one —
+>   **`gh api` with no literal `-X`**, which `PUBLISHING` does not match at all even
+>   though gh defaults to POST whenever fields are present. Four further shapes a review
+>   asserted did not reproduce, and block for the right reason. **The guard does not
+>   model bash, and the list of divergences is open**: treat it as a tripwire for the
+>   ordinary case, never as a boundary. The durable fix is a shell-aware lexer — a
+>   rewrite, and Sean's call; widening the `gh api` matcher changes what the hook BLOCKS,
+>   so that is a decision too. Until then the header states the gap instead of a coverage
+>   claim, because a known gap leaves you looking and a false claim does not.
 >   **"Every content source" was itself too strong for two more rounds** — the same
 >   sentence, wrong twice in the safe-looking direction, which is why it is dated. It read
 >   only the SPACED spelling of a flag, so `-Fnotes.md` and `-Fbody=@notes.md` (which gh's

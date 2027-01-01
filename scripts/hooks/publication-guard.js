@@ -134,6 +134,47 @@
  * flag always does. The whole command text is still scanned for secrets — only flag
  * PARSING skips heredoc bodies, and a test pins that distinction.
  *
+ * ── "EVERY CONTENT SOURCE" IS STILL FALSE. 14 SHAPES, MEASURED 2027-01-01 ────────
+ * Five review rounds on the PR that wrote the above found 1, 1, 2, 2 and 1 NEW
+ * fail-open shapes, and each fix here spawned the neighbouring spelling of the same
+ * flag: closing `-F<path>` surfaced `-F=key=@file`; closing the bare `gh` token
+ * surfaced `true&&gh`. The count did not converge. Measured against this hook, three
+ * positive controls at 2, one synthetic key planted in a file:
+ *
+ *     --body-file - < file   /  gist - < file  /  --input - < file     0  allowed
+ *     (echo hi)#<<'EOF' then a later --body-file                       0  allowed
+ *     gh api WITHOUT a literal -X: default POST, --method POST,
+ *         --method=POST, each with --input or -F key=@file            0  allowed
+ *     cat <<E'OF' ... / cat <<EO"F" ... then a later --body-file       0  allowed
+ *     gh pr create <<EOF --title t --body-file f   (opener line)       0  allowed
+ *     gh api -X POST ... -F=body=@file                                 0  allowed
+ *     true&&gh gist create f   /  echo x;gh gist create f              0  allowed
+ *     gh api -X POST ... -iF body=@file   (clustered short flags)      0  allowed
+ *
+ * bash ground truth was checked for the two that look like judgement calls, not taken
+ * from the reviewer: bash DOES treat `)#` as a comment (so no heredoc opens there, and
+ * this guard's heredoc-stripper swallowing the rest is the divergence), and `<<E'OF'`
+ * really is the delimiter `EOF`. Four further shapes a review asserted did NOT
+ * reproduce — escaped-space-then-`#`, continuation-then-`#`, `<<\EOF`, and a clustered
+ * `-pF` — and all four block because they SCAN THE FILE, the correct reason.
+ *
+ * So the honest statement of coverage, which replaces the one above:
+ *   - The nine routes in the table above are read, in both spellings. That is real, and
+ *     it is strictly more than `--body-file` alone.
+ *   - The guard does NOT model bash. Where its lexer and bash disagree, content can go
+ *     unread and the guard still exits 0, and the list of such spellings is open.
+ *   - `gh api` WITHOUT a literal `-X POST|PATCH|PUT` is not matched as publishing at
+ *     all, so none of the source-reading below ever runs for it. gh defaults to POST
+ *     whenever fields are present, so this is the COMMON spelling, not an exotic one.
+ *     Fixing it changes what this hook BLOCKS, so it is the operator's call, not a
+ *     cleanup. (Measured first-person: the `gh api ... --field body=@file` calls that
+ *     opened the pull request for this very change were never scanned by this guard.)
+ *
+ * Do not write "every source" here again without a matrix beside it. The durable fix is
+ * a shell-aware lexer, which is a rewrite and Sean's decision; until then this header
+ * states a DOCUMENTED GAP rather than a coverage claim, because a known gap leaves you
+ * looking and a false claim does not.
+ *
  * Register on Bash in .claude/settings.json.
  */
 
