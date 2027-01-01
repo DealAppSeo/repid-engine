@@ -901,6 +901,33 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   quoted or escaped runs blocks on main and on every commit here. Three findings, three
 >   different verdicts -- reproduced, pre-existing, and absent -- from one report, which is the
 >   argument for measuring each separately rather than crediting or dismissing a report whole.
+>   **AN EXPANSION INSIDE DOUBLE QUOTES WAS NOT TREATED AS ONE, AND THE LITERAL TEXT NAMED A
+>   REAL FILE** [MEASURED 2027-01-01, filed by review]. bash joins a word's runs and expands
+>   inside double quotes, so a name built from a literal prefix, a double-quoted substitution
+>   and a suffix is ONE word -- `printf` prints the expanded name. `shellWord` asked
+>   `q === null`, so it never flagged the expansion, unquoted the word to its LITERAL text,
+>   and a CLEAN file of exactly that name beside the planted one was scanned while gh published
+>   the secret. **Exit 0 after genuinely reading a file: the wrong-file shape, for the sixth
+>   time on this file.** A REGRESSION of this branch in the direction that matters -- main
+>   REFUSES that command, failing closed on a name it cannot resolve, and this branch ALLOWED
+>   it. Only running main separates those, and the flattering reading was available.
+>   **The intent was always to fail closed there; it held only because the literal text does not
+>   usually name a real file.** That is luck, not coverage -- the sentence this header already
+>   writes about the other substitution spelling -- so a PATH reader now refuses such a word
+>   instead of resolving it. An inline VALUE holding an expansion is untouched, because refusing
+>   those would refuse an ordinary command-substituted body and the header reserves that call.
+>   **THE FIX IS TWO HALVES, AND EACH ONE ALONE MEASURES AS A NO-OP.** Detecting the expansion
+>   without refusing still resolved the literal; refusing without detecting never fired. The
+>   first half was written, measured against eight probes, found to move nothing, and REVERTED
+>   as surface area -- which this file's own rule prescribes -- before the second half showed
+>   why neither worked alone. **"One end wired" caught by measuring each half rather than by
+>   shipping it**, which is the first time on this file that sequence has run the right way
+>   round. Red-first 2 per half, with the single-quote control green in both: bash takes no
+>   expansion inside single quotes, so that name really is the decoy and reading it is correct.
+>   **The joined-word substitution at the GATE, reported beside it, is PRE-EXISTING** -- main
+>   and every commit here exit 0 on it -- and the positional reader keeps KNOWN LIMIT 4 rather
+>   than gaining a refusal, because refusing every unrecognised bare word is the cry-wolf cost.
+>   Both recorded as open rather than quietly closed.
 >   **The guard blocked two of this round's own commands, and one block was a real reading**: a
 >   field marker written in a source line was read as a field and its path refused. That is the
 >   pre-existing false block this header already records, met in the wild by its own author. The

@@ -2743,3 +2743,42 @@ describe('ANSI-C and locale quoting are quoting, not part of the word', () => {
     expect(runIn(plant41(true), cmd).code).toBe(0);
   });
 });
+
+describe('an expansion inside double quotes is an expansion, not a name', () => {
+  // Filed by review 39 against the commit that taught `shellWord` about ANSI-C quoting.
+  // bash joins runs and expands inside double quotes: `f` + a double-quoted substitution
+  // + `.md` is the single word `fx.md` (printf prints [fx.md]). This walk unquoted it to
+  // its LITERAL text, and a clean file of exactly that name beside the planted one was
+  // scanned while gh published the secret -- exit 0 after genuinely reading a file.
+  //
+  // A REGRESSION of this branch in the direction that matters: main REFUSES the command
+  // and this branch ALLOWED it. Fixed in two halves that are one fix -- detecting the
+  // expansion inside double quotes, and refusing a path word that holds one. Measured
+  // separately, EACH HALF IS A NO-OP, which is why both carry the same note.
+  const PLANTED43 = `sb_secret_${'Wr4Mk9Tz2Cb7Ny0Hs5Ld8Ef1Gp3Jq6Vx9Zu2Ao5D'}`;
+  const SUB = `${'$'}(echo -n x)`;
+
+  const plant43 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-expand-'));
+    writeFileSync(join(r, 'fx.md'), clean ? 'nothing of interest\n' : `${PLANTED43}\n`);
+    // The decoy carries the UNEXPANDED literal name, which is what the guard used to open.
+    writeFileSync(join(r, `f${SUB}.md`), 'clean decoy, no secret\n');
+    return r;
+  };
+
+  it('refuses it rather than scanning the decoy named after the literal text', () => {
+    expect(runIn(plant43(false), `gh pr create --title t --body-file f"${SUB}".md`).code).toBe(2);
+  });
+
+  it('PINS THE COST: a clean file of that name is refused too, exactly as main does', () => {
+    // If this ever exits 0, the guard has begun resolving expansions and the header's
+    // expansion limit is no longer true. Refusing both is the documented direction.
+    expect(runIn(plant43(true), `gh pr create --title t --body-file f"${SUB}".md`).code).toBe(2);
+  });
+
+  it('CONTROL: a single-quoted run takes no expansion, so that name is read as written', () => {
+    // bash does NOT expand inside single quotes, so this really is a file called
+    // f$(echo -n x).md -- the clean decoy -- and reading it is correct, not a miss.
+    expect(runIn(plant43(false), `gh pr create --title t --body-file 'f${SUB}.md'`).code).toBe(0);
+  });
+});

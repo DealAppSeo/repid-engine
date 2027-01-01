@@ -1160,7 +1160,19 @@ function shellWord(token) {
     // shape the commit above was written for. A backtick ANYWHERE ELSE opens one, whether
     // or not its partner landed in this token, and an unresolvable substitution is the
     // documented expansion limit: fail CLOSED, which is where main sat.
-    if (q === null && ((ch === '`' && i !== token.length - 1)
+    // A SUBSTITUTION INSIDE DOUBLE QUOTES IS STILL A SUBSTITUTION. This asked
+    // `q === null`, so an expansion inside a double-quoted run was never flagged at all.
+    // bash expands inside double quotes and takes a single-quoted run literally, and an
+    // ANSI-C run likewise, so the test is whether we are inside a SINGLE-quoted run.
+    //
+    // This half and the refusal in `shellPath` are one fix: measured separately, each is
+    // a no-op -- detecting the expansion without refusing still resolved the literal, and
+    // refusing without detecting it never fired. That is this file's "one end wired"
+    // shape, caught here by measuring each half instead of shipping it.
+    //
+    // The CUT below keeps `q === null`, because a delimiter inside quotes is part of the
+    // name -- measured separately four rounds earlier and unchanged.
+    if (q !== "'" && ((ch === '`' && i !== token.length - 1)
         || (ch === '$' && token[i + 1] === '('))) hasSubst = true;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
     if (bareStart === null) bareStart = true;
@@ -1170,11 +1182,33 @@ function shellWord(token) {
     literal,
     cut: hasSubst || cutAt === -1 ? literal : literal.slice(0, cutAt),
     bareStart: bareStart === true,
+    // A WORD HOLDING AN EXPANSION HAS NO NAME A SCANNER CAN READ, AND RESOLVING ITS
+    // LITERAL TEXT SCANNED A DECOY [MEASURED 2027-01-01, filed by review]. bash joins the
+    // runs and expands, so `f` + a double-quoted substitution + `.md` is the single word
+    // `fx.md` (printf prints [fx.md]); this walk unquoted it to the literal text, a CLEAN
+    // file of exactly that name existed beside the planted one, and it was scanned while
+    // gh published the secret -- exit 0 after genuinely reading a file.
+    //
+    // A REGRESSION of this branch in the direction that matters: main REFUSES that
+    // command, by failing closed on a name it cannot resolve, and this branch ALLOWED it.
+    // Only running main separates those, and the flattering reading was available.
+    //
+    // The intent was always to fail closed here; it held only because the literal text
+    // does not usually name a real file. That is luck, not coverage -- the same sentence
+    // this header already writes about the `$(` spelling -- so PATH readers now refuse
+    // such a word outright instead of resolving it. This says nothing about an inline
+    // VALUE holding an expansion, which stays as it is: refusing those would refuse
+    // `--body "$(date)"`, and the header reserves that decision.
+    expands: hasSubst,
   };
 }
 
 function shellPath(token, splitAt = null, after = null) {
-  let { literal, cut } = shellWord(token);
+  const word = shellWord(token);
+  // null, not a name: the caller must refuse rather than resolve. Distinct from '', which
+  // means "no field here" and is a caller's business.
+  if (word.expands) return null;
+  let { literal, cut } = word;
   // `after` lets a caller pass the WHOLE word and name the marker the path follows, so
   // the quote and escape rules are applied to the word bash actually built rather than to
   // a regex slice of the raw text. When the cut falls before the marker, gh received no
@@ -1214,6 +1248,12 @@ function gatherText(cmd) {
   const STDIN_NAMES = new Set(['-', '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']);
 
   const readInto = (label, raw) => {
+    if (raw === null) {
+      // The word holds an expansion bash resolves and this hook cannot: there is no name
+      // to open, so refuse. Reading its literal text scanned a decoy -- see `shellWord`.
+      notes.push(`${label} names a shell expansion this hook cannot resolve`);
+      return;
+    }
     if (STDIN_NAMES.has(raw)) {
       // `-` is gh's DOCUMENTED "read from standard input" on every one of these flags
       // (`-F, --body-file file  Read body text from file (use "-" to read from standard
@@ -1513,8 +1553,9 @@ function gatherText(cmd) {
         // regression: main and the two commits before fail it identically (1/10, 3/10,
         // 4/10, this 5/10 -- monotonic, so every round improved and none regressed).
         const value = shellPath(m[1]);
-        // Not a path at all: another reader's job. See the -F call site.
-        if (skip && skip.test(value)) continue;
+        // Not a path at all: another reader's job. See the -F call site. A null value is
+        // an expansion, which readInto refuses -- never a field assignment.
+        if (value !== null && skip && skip.test(value)) continue;
         readInto(label, value);
       }
     }
@@ -1791,6 +1832,10 @@ function gatherText(cmd) {
       // Unquoted: the cut, since that is what gh receives; the literal stays a fallback
       // for when the cut resolves to nothing, where it can only add coverage.
       const raw = shellPath(t, splitLabel ? '#' : null); // the one rule, escapes and interior quotes included
+      // An expansion in a POSITIONAL is left as KNOWN LIMIT 4 rather than refused: a bare
+      // token may be a flag's value or prose, and refusing every unrecognised word is the
+      // cry-wolf failure this header names. Recorded as still open, not quietly closed.
+      if (raw === null) continue;
       const found = resolveCandidate(raw);
       // 'absent' is KNOWN LIMIT 4: a bare token may be a flag's value or prose, and
       // refusing every unrecognised word is the cry-wolf failure. 'special' is NOT that
