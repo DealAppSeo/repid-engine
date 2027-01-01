@@ -942,12 +942,12 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
     const prose = src.replace(/\n\s*\*\s?/g, ' ').replace(/\s+/g, ' ');
     expect(src).toContain('KNOWN LIMITS');
     expect(prose).toContain('stops accidents, not adversaries');
-    for (const n of ['1.', '2.', '3.', '4.']) {
+    for (const n of ['1.', '2.', '3.', '4.', '5.']) {
       expect(src.slice(src.indexOf('KNOWN LIMITS'))).toContain(`\n * ${n} `);
     }
-    // 5. would mean a limit was added to the code without this suite learning about it.
+    // 6. would mean a limit was added to the code without this suite learning about it.
     expect(src.slice(src.indexOf('KNOWN LIMITS'), src.indexOf('Register on Bash')))
-      .not.toContain('\n * 5. ');
+      .not.toContain('\n * 6. ');
   });
 });
 
@@ -2397,5 +2397,57 @@ describe('one word, one set of quoting rules - every path reader', () => {
   it('CONTROL: a clean file still ALLOWS', () => {
     const r = plant32([], ['clean.md']);
     expect(runIn(r, `gh pr create --title x ${FLAG32} clean.md`).code).toBe(0);
+  });
+});
+
+
+describe('a delimiter is syntax only where it is neither quoted NOR escaped', () => {
+  // Routing `unquote` through `shellWord` made an ESCAPED delimiter unquote to a bare
+  // operator, and the boundary test asked only whether the RAW token began with a QUOTE.
+  // Measured against bash: `printf "[%s]" \;` prints `[;]`, and `--title x\ #y --flag f`
+  // is four arguments whose second is the single word `x #y` -- so that `#` opens no
+  // comment. Both are ordinary usage, both published a planted key at exit 0, and main
+  // blocks both.
+  const PLANTED33 = `sb_secret_${'Qe4Rt7Yu0Io3Pa6Sd9Fg2Hj5Kl8Zx1Cv4Bn7Mq0W'}`;
+
+  const plant33 = (name: string, clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-esc-'));
+    writeFileSync(join(r, name), clean ? 'nothing of interest\n' : `${PLANTED33}\n`);
+    return r;
+  };
+
+  const FIELD33 = `-F body=@`;
+
+  it.each([
+    ['semicolon', '\\;'],
+    ['pipe', '\\|'],
+    ['ampersand', '\\&'],
+  ])('an escaped %s is a flag VALUE, not the end of the invocation', (_l, op) => {
+    const cmd = `gh api repos/o/r/issues --template ${op} -X POST ${FIELD33}f.md`;
+    expect(runIn(plant33('f.md', false), cmd).code).toBe(2);
+  });
+
+  it('CONTROL: the same shape with a clean file still ALLOWS', () => {
+    const cmd = `gh api repos/o/r/issues --template \\; -X POST ${FIELD33}f.md`;
+    expect(runIn(plant33('f.md', true), cmd).code).toBe(0);
+  });
+
+  it('an escaped space does not put a `#` at the start of a word', () => {
+    const cmd = `gh pr create --title x\\ #y --body-file f.md`;
+    expect(runIn(plant33('f.md', false), cmd).code).toBe(2);
+  });
+
+  it('CONTROL: that shape with a clean file still ALLOWS', () => {
+    const cmd = `gh pr create --title x\\ #y --body-file f.md`;
+    expect(runIn(plant33('f.md', true), cmd).code).toBe(0);
+  });
+
+  it('KNOWN LIMIT 5, pinned: a case pattern closes a quoted substitution early', () => {
+    // Exit 0 on a planted key, PRE-EXISTING (main identical). Pinned in the documented
+    // direction so it cannot quietly close or quietly widen; a clean control beside it so
+    // a guard that refused everything would not pass this block.
+    const cmd = `"$(case x in x) gh pr create --title t --body-file f.md;; esac)"`;
+    expect(runIn(plant33('f.md', false), cmd).code).toBe(0);
+    expect(runIn(plant33('f.md', true), cmd).code).toBe(0);
   });
 });

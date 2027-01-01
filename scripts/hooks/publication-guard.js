@@ -419,6 +419,19 @@
  *    workaround, not the defect -- which is why closing it took a deletion rather than
  *    a parser. The pin for this one now asserts the chained command BLOCKS.
  *
+ * 5. A `)` THAT BELONGS TO A `case` PATTERN INSIDE A QUOTED SUBSTITUTION. The mask
+ *    scans a `"$( ... )"` interior as a command and tracks paren DEPTH, so the `)` of a
+ *    case pattern (`case x in x)`) closes the substitution early; everything after it
+ *    falls back inside the outer quoted run and is masked as prose, so a content flag
+ *    written there is never followed. MEASURED 2027-01-01 with a planted key: exit 0, and
+ *    PRE-EXISTING -- main fails it identically. Telling that `)` from a closing one needs
+ *    bash's grammar, which is the same structural parse the owner has reserved; the narrow
+ *    alternative, distrusting any interior containing `case`, is adding the instance
+ *    rather than the rule, which is this file's own house defect. Recorded rather than
+ *    half-fixed. NOTE: an earlier round filed this shape as NOT REPRODUCING. That probe
+ *    put the real flag OUTSIDE the substitution, where it is read regardless, so it
+ *    measured a different arrangement -- the refutation was wrong and is corrected here.
+ *
  * 4. UNRESOLVABLE POSITIONALS. A `gh gist create` or `gh release create` positional
  *    the hook cannot resolve (`~/x`, `$HOME/x`, a glob, a `cd`-relative path) is
  *    SKIPPED rather than refused. This one is a deliberate trade, not a defeat: a bare
@@ -801,8 +814,16 @@ const SHELL_BOUNDARY = /^(?:&&|\|\||;|\||&|\)|#.*)$/;
  * fourth time it has recurred after being named -- here one commit after the fix whose
  * rule it needed. A lesson in a header is not a mechanism; one function is.
  */
+// A REGRESSION OF THE `unquote` UNIFICATION, filed by review and measured: routing
+// unquoting through shellWord means an ESCAPED delimiter now unquotes to a bare operator,
+// and this test only asked whether the RAW token began with a QUOTE. So `--template \;`
+// -- an ordinary argument bash hands to gh -- ended the invocation, the `gh api` write
+// flags after it were never seen, and a planted key published at exit 0. main and the
+// commit before block it. Asking for a leading quote was a guess standing in for the
+// question shellWord already answers, for the fifth time on this file: a delimiter is
+// syntax only where it is neither quoted NOR escaped.
 function isShellBoundary(unq, raw) {
-  return !/^["']/.test(raw ?? unq) && SHELL_BOUNDARY.test(unq);
+  return shellWord(raw ?? unq).bareStart && SHELL_BOUNDARY.test(unq);
 }
 
 function invocationTokens(toks, from, raw = toks) {
@@ -1022,20 +1043,33 @@ function shellWord(token) {
   let literal = '';
   let cutAt = -1;
   let q = null;
+  // Whether the word's FIRST character was bare -- neither quoted nor escaped. A `;` is
+  // syntax; `\;` and `';'` are the argument `;`, and bash hands both to the command.
+  let bareStart = null;
   for (let i = 0; i < token.length; i += 1) {
     const ch = token[i];
     if (q !== "'" && ch === '\\' && i + 1 < token.length
         && (q !== '"' || DQ_ESCAPES.includes(token[i + 1]))) {
+      if (bareStart === null) bareStart = false;
       literal += token[i + 1]; // escaped: part of the NAME, never syntax
       i += 1;
       continue;
     }
-    if (q === null && (ch === '"' || ch === "'")) { q = ch; continue; }
+    if (q === null && (ch === '"' || ch === "'")) {
+      if (bareStart === null) bareStart = false;
+      q = ch;
+      continue;
+    }
     if (q !== null && ch === q) { q = null; continue; }
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
+    if (bareStart === null) bareStart = true;
     literal += ch;
   }
-  return { literal, cut: cutAt === -1 ? literal : literal.slice(0, cutAt) };
+  return {
+    literal,
+    cut: cutAt === -1 ? literal : literal.slice(0, cutAt),
+    bareStart: bareStart === true,
+  };
 }
 
 function shellPath(token, splitAt = null, after = null) {
@@ -1189,10 +1223,17 @@ function gatherText(cmd) {
     const starts = new Uint8Array(cmd.length); // 1 = a quoted run's content begins here
     let q = null;
     let runAt = -1;
+    // Index of the character just after an escaped one: that character is part of the
+    // word, so a separator test must not read it as a word boundary.
+    let afterEsc = -1;
     const subs = []; // open substitutions inside double quotes, innermost last
     for (let i = 0; i < cmd.length; i++) {
       const ch = cmd[i];
-      if (q !== "'" && ch === '\\') { mask[i] = 1; if (i + 1 < cmd.length) mask[++i] = 1; continue; }
+      if (q !== "'" && ch === '\\') {
+        mask[i] = 1;
+        if (i + 1 < cmd.length) { mask[++i] = 1; afterEsc = i + 1; }
+        continue;
+      }
       // A SUBSTITUTION INSIDE DOUBLE QUOTES IS A COMMAND, NOT PROSE, and this mask called
       // it prose [MEASURED 2027-01-01, filed by review]. The tokenizer was taught that
       // asymmetry two commits back and the mask was not, so the gate armed on a quoted
@@ -1246,7 +1287,12 @@ function gatherText(cmd) {
       }
       if (q) { mask[i] = 1; if (i === runAt) starts[i] = 1; if (ch === q) q = null; continue; }
       if (ch === '"' || ch === "'") { q = ch; mask[i] = 1; runAt = i + 1; continue; }
-      if (ch === '#' && (i === 0 || /[\s;&|(]/.test(cmd[i - 1]))) {
+      // `x\ #y` is ONE word, so its `#` opens no comment -- measured against bash, which
+      // prints `[x #y]`. Reading only the PREVIOUS CHARACTER saw a space and masked the
+      // rest of the line, dropping a real content flag after it: exit 0 on a planted key,
+      // where main blocks. The separator has to be bare, which is the same rule the
+      // boundary test above just had to learn.
+      if (ch === '#' && (i === 0 || (i !== afterEsc && /[\s;&|(]/.test(cmd[i - 1])))) {
         const nl = cmd.indexOf('\n', i);
         const end = nl === -1 ? cmd.length : nl;
         for (; i < end; i++) mask[i] = 1; // a flag written in a comment is not used

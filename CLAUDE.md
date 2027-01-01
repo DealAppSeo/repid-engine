@@ -611,7 +611,14 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   **THREE OF THE FOUR FINDINGS DID NOT REPRODUCE, AND SAYING SO TOOK TWO PROBES.** A `)`
 >   in a `case` pattern, in `${...}`, in nested parens, in arithmetic, inside an inner quote
 >   and in an unclosed substitution all BLOCK — the mis-count is real and self-corrects into
->   the fail-CLOSED fallback. Quotes in a heredoc body block. The desync-plus-quoted-flag
+>   the fail-CLOSED fallback. **CORRECTION, 2027-01-01: the `case` half of that is FALSE, and
+>   it is now KNOWN LIMIT 5.** The probe behind it put the real content flag OUTSIDE the
+>   substitution, where it is read whatever the mask does, so it measured a different
+>   arrangement and the block proved nothing about the shape reported. With the publishing
+>   command INSIDE the substitution a planted key publishes at exit 0, on this branch and on
+>   main alike. **A refutation is a measurement and needs the same controls as a
+>   confirmation** — this file says so one paragraph below, and the paragraph above is what
+>   it was written about. Quotes in a heredoc body block. The desync-plus-quoted-flag
 >   shape blocks in every spelling but one, and **that one is not valid bash**: `bash -n`
 >   answers `unexpected EOF while looking for matching "`, with the closed-quote control
 >   parsing cleanly, so the command cannot run and therefore cannot publish. **Checking the
@@ -713,6 +720,34 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   carried the name I guessed (`say`) instead of the one the guard actually resolves (`say"`).
 >   Reproduce a reported shape AS REPORTED before believing a refutation of it — fourth time
 >   on this file, and the first where my paraphrase flattered my own branch.
+>   **AND UNIFYING `unquote` BROKE THE ONE TEST THAT STILL GUESSED AT QUOTING** [MEASURED
+>   2027-01-01, filed by review]. Routing unquoting through `shellWord` was recorded as a pure
+>   simplification; it was not. `shellWord` drops the backslash, so an ESCAPED delimiter now
+>   unquotes to a bare operator — and `isShellBoundary` asked only whether the RAW token BEGAN
+>   WITH A QUOTE. So `--template \;`, an ordinary argument bash hands to gh, ENDED the
+>   invocation, the `gh api` write flags after it were never seen, and a planted key published
+>   at **exit 0** in three operator spellings. **A REGRESSION of that commit**: main and the
+>   commit before block all three. Fifth time a guess has stood in for a question `shellWord`
+>   already answers, and the fix deletes the guess: a word reports whether its FIRST character
+>   was bare, and a delimiter is syntax only where it is neither quoted NOR escaped.
+>   **The same escape rule was missing from the comment mask, one character further out.**
+>   `x\ #y` is ONE word — `printf` prints `[x #y]` — so that `#` opens no comment and the flag
+>   after it is real. The mask read only the PREVIOUS CHARACTER, saw a space, and masked the
+>   rest of the line, dropping a genuine content flag: exit 0, where main blocks. Two places
+>   needing one rule is the defect this header already records; here neither shared a function,
+>   the rule simply never reached the second.
+>   **A REFUTATION I FILED IS WRONG, AND THIS ROUND IS WHAT PROVED IT.** The third finding — a
+>   `case` pattern's `)` closing a quoted substitution early — was recorded above as NOT
+>   REPRODUCING. It reproduces: with the publishing command INSIDE the substitution a planted
+>   key publishes at exit 0, on main too. It is **PRE-EXISTING**, so not this branch's doing,
+>   and it is now **KNOWN LIMIT 5 with a pinned test** rather than a silent gap, because telling
+>   that `)` from a closing one needs bash's grammar — the structural parse the owner has
+>   reserved — and the narrow alternative of distrusting any interior containing `case` is
+>   adding the instance rather than the rule. **Recording a limit is not the same as fixing it,
+>   and a limit nobody wrote down is worse than either.**
+>   Measured across 7 cases with clean controls: main 6/7, the commit before 5/7, the previous
+>   commit 3/7, this 6/7 — the one remaining failure being limit 5, which main fails too.
+>   Red-first 3 and 1 by mechanism; of the 7 new assertions 4 discriminate and 3 are controls.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
