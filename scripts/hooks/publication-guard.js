@@ -268,23 +268,58 @@ function resolveCandidate(raw) {
  * Only flag EXTRACTION skips the body. `gatherText` keeps the whole command text in the
  * scanned parts, so a key inside a heredoc is still caught — and a test pins that.
  *
- * Known limit: `<<` in prose with a word after it (`a << b`) is treated as a heredoc
- * opener. The body then swallows the rest, so a later content flag would go unread.
- * It is left this way because `<< TAG` with a space is legal shell; the shape is rare
- * and stated here rather than implied.
+ * ── AND THE FIRST VERSION OF THIS FUNCTION FAILED OPEN ───────────────────────────
+ * It scanned the raw command, so ANY `<<` opened a heredoc in its eyes — including one
+ * inside a quoted `--title`. Everything after was dropped from flag parsing, so a real
+ * `--body-file` went UNREAD and its key published unscanned. Measured: four shapes
+ * exited 0 where the control exited 2, among them the entirely ordinary title
+ * `docs: explain <<'BODY' usage`.
+ *
+ * This was written into the header as an accepted "known limit" — *"the shape is rare
+ * and stated here rather than implied"*. Both halves were wrong. It is not rare, it is a
+ * PR title; and stating a limit is not the same as measuring it. It also failed in the
+ * one direction this guard must never fail in, which the note did not weigh at all.
+ * Rule 5: a limit asserted without a probe has measured nothing. Probing it is what
+ * found this, after the review had already started.
+ *
+ * So the scan is quote-aware: `<<` opens a heredoc only outside quotes. A quoted `<<`
+ * is ordinary text and the flags around it are still parsed.
  */
 function stripHeredocs(cmd) {
-  let out = cmd;
-  const re = /<<-?\s*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/;
-  for (let m = re.exec(out); m !== null; m = re.exec(out)) {
-    const nl = out.indexOf('\n', m.index + m[0].length);
-    if (nl === -1) {
-      out = out.slice(0, m.index);
-      break;
+  const OPENER = /^<<-?[ \t]*(['"]?)([A-Za-z_][A-Za-z0-9_]*)\1/;
+  let out = '';
+  let quote = null;
+  let i = 0;
+  while (i < cmd.length) {
+    const ch = cmd[i];
+    if (quote) {
+      // Inside quotes nothing opens a heredoc — see the fail-open note above.
+      if (ch === quote) quote = null;
+      out += ch;
+      i += 1;
+      continue;
     }
-    const rest = out.slice(nl + 1);
-    const end = new RegExp(`^\\s*${m[2]}\\s*$`, 'm').exec(rest);
-    out = `${out.slice(0, m.index)} ${end ? rest.slice(end.index + end[0].length) : ''}`;
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const m = ch === '<' ? OPENER.exec(cmd.slice(i)) : null;
+    if (!m) {
+      out += ch;
+      i += 1;
+      continue;
+    }
+    const nl = cmd.indexOf('\n', i + m[0].length);
+    if (nl === -1) {
+      out += ' ';
+      break; // opener with no body: nothing after it to parse
+    }
+    const rest = cmd.slice(nl + 1);
+    const end = new RegExp(`^[ \\t]*${m[2]}[ \\t]*$`, 'm').exec(rest);
+    out += ' ';
+    i = end ? nl + 1 + end.index + end[0].length : cmd.length;
   }
   return out;
 }

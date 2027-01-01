@@ -459,3 +459,44 @@ describe('flag matching is ANCHORED to the whole token, not a substring', () => 
     expect(run('gh pr create --body "use -F nope.md" --title t').code).toBe(0);
   });
 });
+
+describe('a << inside QUOTES is not a heredoc opener — fail-open found 2027-01-01', () => {
+  // The first version of stripHeredocs scanned the raw command, so a `<<` anywhere —
+  // including inside a quoted --title — was treated as a heredoc opener and the rest of
+  // the command was dropped from flag parsing. A real --body-file after it then went
+  // UNREAD, and gh publishes that file.
+  //
+  // This was written into the header as an accepted "known limit". That was wrong: it is
+  // not a rare malformed shape, it is an ordinary PR title (`docs: explain <<'BODY'
+  // usage`), and it fails OPEN — the one direction this guard must never fail in. The
+  // limit was asserted without being probed; probing it is what found this (rule 5).
+  const planted = `key ${FAKE_JWT}\n`;
+
+  it.each([
+    ['plain title (control)', 'ordinary'],
+    ['title contains << word', 'shift a << b'],
+    ['title contains <<TAG', 'use <<EOF here'],
+    ["title mentions <<'BODY'", "docs: explain <<'BODY' usage"],
+  ])('still reads --body-file when the %s', (_label, title) => {
+    const p = join(dir, 'quoted-heredoc.md');
+    writeFileSync(p, planted);
+    expect(run(`gh pr create --title "${title}" --body-file ${p}`).code).toBe(2);
+  });
+
+  it('still reads --body-file when another flag value contains <<', () => {
+    const p = join(dir, 'quoted-heredoc2.md');
+    writeFileSync(p, planted);
+    expect(run(`gh pr create --body "a << b" --title t --body-file ${p}`).code).toBe(2);
+  });
+
+  it('still strips a REAL heredoc body from flag parsing', () => {
+    // The fix must not re-open the misfire it replaced.
+    const r = run(`gh pr create --title t --body-file - <<'BODY'\nwe read -F nope.md now\nBODY`);
+    expect(r.code).toBe(0);
+  });
+
+  it('still scans a REAL heredoc body for secrets', () => {
+    const r = run(`gh pr create --title t --body-file - <<'BODY'\nkey ${FAKE_JWT}\nBODY`);
+    expect(r.code).toBe(2);
+  });
+});
