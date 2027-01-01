@@ -136,7 +136,7 @@ describe('family-registry lookup', () => {
     // already returned, so decisions are unchanged (see tests/hal-registry-family.test.ts).
     expect(FAMILY_REGISTRY_SEED.length).toBe(36); // seed table; sweep is at load time
     const legit = FAMILY_REGISTRY_SEED.filter((e) => !isAmbiguousFamily(e.model));
-    expect(legit.length).toBe(32); // 33 seeded - 1 ambiguous (hf/deepseek-r1-qwen-32b) swept out at load
+    expect(legit.length).toBe(35); // 36 seeded - 1 ambiguous (hf/deepseek-r1-qwen-32b) swept out at load
     for (const e of legit) {
       expect(resolveFamily(e.model)).toBe(e.family);
     }

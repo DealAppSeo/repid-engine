@@ -22,7 +22,7 @@
  *
  * PRIVACY. HAL's text can come from users. Every OpenRouter call here says data_collection "deny": OpenRouter then uses
  * only hosts it lists as not collecting prompts, and refuses the call when a model has none
- * (https://openrouter.ai/docs/guides/routing/provider-selection). A refused seat is a missing voter, not a leak.
+ * (its docs, "Provider selection"). A refused seat is a missing voter, not a leak.
  */
 import { PROVIDER_URLS } from '../egress/provider-hosts';
 import type { FactCheckProviderCfg } from './fact-check';
@@ -35,6 +35,8 @@ export function freeFirstOn(): boolean {
 export const GATEWAY_GPT_OSS = 'hal/gpt-oss-120b';
 export const GATEWAY_QWEN = 'hal/qwen3.8-27b';
 export const FREE_GEMMA = 'google/gemma-4-31b-it:free';
+/** Who really answers those two gateway names, so they count as one host with the direct groq seat. */
+const GROQ_HOST = new URL(PROVIDER_URLS.groqChatCompletions).host;
 
 /** Rearrange a built panel. Returns a new list; a seat whose extra key is missing is left exactly as it was. */
 export function applyFreeFirst(panel: FactCheckProviderCfg[]): FactCheckProviderCfg[] {
@@ -44,7 +46,7 @@ export function applyFreeFirst(panel: FactCheckProviderCfg[]): FactCheckProvider
 
   const viaGateway = (name: string, model: string, family: string): FactCheckProviderCfg | undefined =>
     base && gatewayKey
-      ? { name, endpoint: `${base}/v1/chat/completions`, apiKey: gatewayKey, model, family, tier: 'free', upstream: 'api.groq.com' }
+      ? { name, endpoint: `${base}/v1/chat/completions`, apiKey: gatewayKey, model, family, tier: 'free', upstream: GROQ_HOST }
       : undefined;
   const out = panel.map((seat): FactCheckProviderCfg => {
     if (seat.name === 'groq' && seat.family === 'openai') {
