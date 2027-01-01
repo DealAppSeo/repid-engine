@@ -115,6 +115,14 @@
  * subcommands are now a table and the reader is one loop, so a third positional source
  * is a row rather than a third copy. Ask of any source list: what ELSE has this shape?
  *
+ * AND THEN THE TABLE GOT ITS OWN LESSON WRONG, one round later [MEASURED 2027-01-01].
+ * Both rows inherited the release `path#Label` split, so `gh gist create notes#1.md` —
+ * an ordinary filename, no contrivance — made the reader look for `notes`, find nothing
+ * and SKIP. A secret published unread by the very branch added to read it. The table was
+ * still the right move; the error was assuming two rows that share a SHAPE share their
+ * SYNTAX, which a table makes cheap to write and invisible to read. Each row now carries
+ * its own `splitLabel`. The rule beats the instance AND still has to be the right rule.
+ *
  * STDIN (`-`) is REFUSED rather than read, because a hook cannot reach it. What is
  * neither read nor refused is content the command does not name at all — a wrapper
  * script, an env var, a file another process opens. That is the boundary of a hook
@@ -235,7 +243,7 @@
  */
 
 const { execFileSync } = require('node:child_process');
-const { readFileSync, existsSync } = require('node:fs');
+const { readFileSync, statSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 
@@ -352,7 +360,19 @@ function resolveCandidate(raw) {
   // MSYS drive form: /c/Users/... -> C:/Users/...
   const drive = raw.match(/^\/([a-zA-Z])\/(.*)$/);
   if (drive) candidates.push(`${drive[1].toUpperCase()}:/${drive[2]}`);
-  return candidates.find((c) => existsSync(c)) ?? null;
+  // statSync, not existsSync: existsSync is TRUE for a directory, so a directory name
+  // resolved, readFileSync threw EISDIR, and the fail-closed path turned that into a
+  // refusal. Measured when this very guard blocked the commit describing it — prose
+  // naming a publishing verb put `tests` where a positional path goes. A directory never
+  // carried the body, so declining to call it a file removes a false BLOCK and no real
+  // one. isFile() also excludes a fifo or device, whose read would hang or throw.
+  return candidates.find((c) => {
+    try {
+      return statSync(c).isFile();
+    } catch {
+      return false;
+    }
+  }) ?? null;
 }
 
 /**
@@ -511,13 +531,28 @@ function gatherText(cmd) {
   // So the subcommands are a table and the reader is one rule — a third positional
   // source is a row, not a fourth copy of this loop. `skipFirst` exists because a
   // release's first positional is its TAG, not a file.
+  //
+  // `splitLabel` added 2027-01-01, after review measured the row below it being WRONG.
+  // Generalising the gist branch into this table was right; giving both rows the SAME
+  // behaviour was not. `path#Label` is a RELEASE spelling — `gh release create v1
+  // dist.zip#Installer` names the asset — and `gh gist create` has no such form, so a
+  // `#` there is an ordinary character in an ordinary filename. Splitting on it made the
+  // guard look for `notes` when the user said `notes#1.md`, find nothing, and skip: a
+  // secret published unread, from a filename nobody had to contrive.
+  //
+  // Worth naming precisely, because the lesson is one level in from the obvious one. The
+  // table was the right move and it is still here; the defect was assuming two rows that
+  // share a SHAPE (a positional path) share their SYNTAX. A table makes that assumption
+  // cheap to write and invisible to read — every row inherits whatever the loop does —
+  // which is the cost of the rule over the instance, and the reason each row now states
+  // its own syntax rather than taking the loop's.
   const POSITIONAL = [
-    { verb: 'gist', label: 'gist file', skipFirst: 0 },
-    { verb: 'release', label: 'release asset', skipFirst: 1 },
+    { verb: 'gist', label: 'gist file', skipFirst: 0, splitLabel: false },
+    { verb: 'release', label: 'release asset', skipFirst: 1, splitLabel: true },
   ];
 
   const toks = tokenize(cmd);
-  for (const { verb, label, skipFirst } of POSITIONAL) {
+  for (const { verb, label, skipFirst, splitLabel } of POSITIONAL) {
     const at = toks.findIndex((t, i) => t === verb && toks[i + 1] === 'create');
     if (at === -1) continue;
     let skipped = 0;
@@ -533,8 +568,9 @@ function gatherText(cmd) {
         continue;
       }
       // `gh release create v1 dist.zip#Installer` labels an asset with a trailing
-      // `#text`; the path is what precedes it.
-      const raw = unquote(t).split('#')[0];
+      // `#text`; the path is what precedes it. Only for release — see splitLabel above.
+      const unq = unquote(t);
+      const raw = splitLabel ? unq.split('#')[0] : unq;
       const found = resolveCandidate(raw);
       if (!found) continue;
       try {

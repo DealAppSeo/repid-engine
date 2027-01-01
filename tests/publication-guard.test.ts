@@ -933,3 +933,54 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
       .not.toContain('\n * 5. ');
   });
 });
+
+describe('a # in a positional path means different things per subcommand', () => {
+  // Strix Review 6 confirmed this against the real hook and rejected it as a
+  // *vulnerability* (no attacker/victim boundary on a local self-check) while confirming
+  // the behaviour. It is still a defect, and a different class from the four documented
+  // limits: `report#2.md` is an ordinary filename, not a contrived spelling, so this is
+  // squarely the accident the narrowed claim promises to stop. It was introduced by THIS
+  // PR, when the gist-only positional branch became a table and both rows inherited the
+  // release `path#Label` split.
+  let plain: string;
+  let hashName: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  beforeAll(() => {
+    plain = join(dir, 'hash-plain.md');
+    writeFileSync(plain, `the value is ${planted}\n`);
+    hashName = join(dir, 'hash#1.md');
+    writeFileSync(hashName, `the value is ${planted}\n`);
+  });
+
+  it('control: a gist positional with no # is read', () => {
+    expect(run(`gh gist create ${plain}`).code).toBe(2);
+  });
+
+  it('reads a gist positional whose FILENAME contains #', () => {
+    expect(run(`gh gist create ${hashName}`).code).toBe(2);
+  });
+
+  it('reads it when quoted too', () => {
+    expect(run(`gh gist create '${hashName}'`).code).toBe(2);
+  });
+
+  it('still strips #Label from a release asset, which is gh syntax there', () => {
+    // `gh release create v1 dist.zip#Installer` names the asset. gh splits on that `#`
+    // itself, so stripping matches the tool rather than second-guessing it.
+    expect(run(`gh release create v1 ${plain}#Installer`).code).toBe(2);
+  });
+
+  it('control: a release asset with no label is still read', () => {
+    expect(run(`gh release create v1 ${plain}`).code).toBe(2);
+  });
+
+  it('does not treat a DIRECTORY as a readable body', () => {
+    // resolveCandidate used existsSync, which is true for a directory, so readFileSync
+    // threw EISDIR and the fail-closed path turned it into a refusal. Found when this
+    // guard blocked the commit that was describing it: prose naming a publishing verb
+    // put a directory name where a positional path would be. A directory never held the
+    // body, so recognising it as "not a file" is not a weakening.
+    expect(run(`gh gist create ${dir}`).code).toBe(0);
+  });
+});
