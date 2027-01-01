@@ -315,7 +315,8 @@ app.use(express.json({ limit: "1mb" }));
 // keys with valid hashes in user_api_keys bypass entirely.
 app.use(attestationExtractorMiddleware);
 app.use(globalRateLimit());
-// Ahead of every router: some check keys themselves and never reach authMiddleware.
+// Ahead of every router that reads a key: some check keys themselves and never reach authMiddleware. Only the
+// public classify and telegram-public routers come first.
 app.use(restrictedAgentGate);
 
 // HYGIENE-1: silence JSON parse stack traces. Malformed bodies still 
