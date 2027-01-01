@@ -16,6 +16,15 @@ on:
       - 'tests/helpers/t12-*'
       - 'ops/t12/**'
       - 'migrations/*t12*'
+      - 'migrations/**restricted_test_agent*'
+      - 'scripts/restricted-agent/**'
+      - 'scripts/audit/tool-log-fingerprint.ts'
+      - 'src/config/restricted-agents.ts'
+      - 'src/middleware/restricted-agent-gate.ts'
+      - 'tests/restricted-*'
+      - 'tests/tool-log-fingerprint.test.ts'
+      - 'tests/helpers/restricted-api.ts'
+      - 'tests/fixtures/restricted-*'
       - 'migrations/**halt_and_log_owner_paths*'
       - 'tests/halt-and-log-owner-paths.test.ts'
       - 'tests/helpers/throwaway-pg.ts'
@@ -45,13 +54,15 @@ jobs:
           node-version: '22'
       - run: npm install --legacy-peer-deps --ignore-scripts
       - run: docker pull node:22-alpine@sha256:fe4f6d74e20370acb04ad889077d14d0f64a9c8ea6a42bc60cddf1e844699914
+      - run: docker pull postgrest/postgrest:v13.0.7@sha256:0a46780309a604cdc8b56c776c6e5e15788ce58174d709e40459ab5a2d44d228
       - name: Run the synthetic proof
         env:
+          POSTGREST_IMAGE: postgrest/postgrest:v13.0.7@sha256:0a46780309a604cdc8b56c776c6e5e15788ce58174d709e40459ab5a2d44d228
           SUPABASE_URL: http://localhost:54321
           SUPABASE_SERVICE_KEY: dummy
           T12_LANES_PG_URL: postgres://postgres@127.0.0.1:5432/postgres
           T12_E2E_RECORD_OUT: ${{ runner.temp }}/daily-record.json
-        run: npx jest --config jest.config.js --forceExit --runInBand --json --outputFile="$RUNNER_TEMP/jest.json" tests/t12-sandbox.test.ts tests/t12-lane-transfer.test.ts tests/t12-lanes.test.ts tests/t12-lane-process.test.ts tests/t12-lane-profile.test.ts tests/t12-lane-routing.test.ts tests/t12-supervisor-e2e.test.ts tests/t12-record-and-signal.test.ts tests/t12-lane-rollback.test.ts tests/public-table-grants.test.ts tests/public-access-baseline.test.ts tests/halt-and-log-owner-paths.test.ts
+        run: npx jest --config jest.config.js --forceExit --runInBand --json --outputFile="$RUNNER_TEMP/jest.json" tests/t12-sandbox.test.ts tests/t12-lane-transfer.test.ts tests/t12-lanes.test.ts tests/t12-lane-process.test.ts tests/t12-lane-profile.test.ts tests/t12-lane-routing.test.ts tests/t12-supervisor-e2e.test.ts tests/t12-record-and-signal.test.ts tests/t12-lane-rollback.test.ts tests/public-table-grants.test.ts tests/public-access-baseline.test.ts tests/restricted-test-agent.test.ts tests/restricted-agent-gate.test.ts tests/tool-log-fingerprint.test.ts tests/halt-and-log-owner-paths.test.ts
       - name: A skipped test is not a passing test
         if: always()
         run: |

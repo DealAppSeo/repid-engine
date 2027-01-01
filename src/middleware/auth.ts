@@ -314,7 +314,7 @@ export const authMiddleware = async (req: Request, res: Response, next: NextFunc
   let dbAgentId: string | undefined;
   if (!valid) {
     try {
-      const dbKey = await validateAgentApiKey(apiKey);
+      const dbKey = await validateAgentApiKey(apiKey, { allowRestricted: Boolean((req as any).restrictedAgent) });
       if (dbKey) {
         valid = true;
         tier = 'testnet';

@@ -181,7 +181,9 @@ describePg('the forward file, applied by a login that is not a superuser, as pro
   }, 60_000);
   afterAll(async () => {
     await applier.end();
-    await root.query(`DROP DATABASE IF EXISTS ${DB} WITH (FORCE)`);
+    // Not FORCE: end() returns before its connections have closed, and killing one crashes the suite.
+    // A plain drop waits up to five seconds for them.
+    await root.query(`DROP DATABASE IF EXISTS ${DB}`);
     await root.query(`DROP ROLE IF EXISTS ${APPLIER}`);
     await root.end();
   });
