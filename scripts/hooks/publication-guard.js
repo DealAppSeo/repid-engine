@@ -60,6 +60,80 @@
  * now carries an explicit rule, which covers the range scan and the resident-secrets
  * tree scan together.
  *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * ADDED 2027-01-01 — THE CONTENT SOURCES IT READS, WHICH WERE NOT THE ONES IT MATCHED
+ * ════════════════════════════════════════════════════════════════════════════════
+ * Two separate questions live in this file, and until now only one was kept current:
+ * WHICH COMMANDS publish (`PUBLISHING`) and WHERE THEIR TEXT COMES FROM (`gatherText`).
+ * `PUBLISHING` matched `gh release create` and `gh gist create` from the first commit.
+ * `gatherText` read one flag, `--body-file`. So for those two the guard matched the
+ * command, scanned the command TEXT, found nothing and exited 0 — while the notes file
+ * or the gist file went out unread.
+ *
+ * That is worse than an uncovered command, and the reason is the promise made below:
+ * this guard FAILS CLOSED on a body file it cannot read. For `--notes-file` it did not
+ * look at all, so it did not refuse — it returned a confident ALLOWED. Silent, and in
+ * the safe-looking direction: a reader of the fail-closed section would reasonably
+ * believe release notes were covered.
+ *
+ * Measured by driving this hook with one planted synthetic value per run:
+ *   `gh pr create --body-file`        → 2   (the positive control: reading works)
+ *   `gh issue create --body-file`     → 2
+ *   `gh release create --notes-file`  → 0   ← the gap
+ *   `gh gist create <path>`           → 0   ← the gap
+ * Now 2 for all four. Found while adding the Supabase key formats above; Strix raised
+ * the same question on that PR (#1662) and was right to scope it out, since that change
+ * altered which PATTERNS are recognised, not which SOURCES are read. Two gaps of the
+ * same silent shape, one level apart: the pattern list had gone stale against the
+ * vendor, the source list against this file's own `PUBLISHING`.
+ *
+ * The flags and the gist path are handled DIFFERENTLY on purpose; the asymmetry is
+ * argued at `gatherText`, not here, because it is a cry-wolf judgement rather than a
+ * pattern. Nine ordinary clean publishing commands were measured for false blocks,
+ * including flag values that look like paths (`--filename hi.js`, `--desc 'prose'`):
+ * zero.
+ *
+ * `gh api` was the third source, found by measuring the limit this section first
+ * claimed rather than asserting it. `PUBLISHING` matches `gh api … -X POST`, and the
+ * REST way to post a long body is `-F body=@file` or `--input file`; with the inline
+ * value on the same command as the control, inline exited 2 and both file forms exited
+ * 0. Now read as well. Three sources, one defect: the guard knew which commands
+ * publish and did not know where their text came from.
+ *
+ * THE SOURCES READ, as of this date: `--body-file` and `--notes-file` and their shared
+ * short alias `-F`, the positional paths of `gh gist create` AND `gh release create`,
+ * any `gh api` field carrying gh's `=@` file marker in any spelling, and
+ * `gh api --input`. A heredoc or here-string needs no reading: its text is part of the
+ * command, which is scanned anyway.
+ *
+ * `gh release create` joined that list last, and how it was missed is the reusable part.
+ * The gist branch was written for exactly this defect — a path named positionally, with
+ * no flag to key on — and its sibling, two lines away in the same PUBLISHING list, was
+ * not given one. Release ASSETS were uploaded unopened while the release's NOTES were
+ * read, so the command looked covered. That is the hand-maintained-list failure this
+ * repo keeps paying for, one level in: adding the instance instead of the rule. The
+ * subcommands are now a table and the reader is one loop, so a third positional source
+ * is a row rather than a third copy. Ask of any source list: what ELSE has this shape?
+ *
+ * STDIN (`-`) is REFUSED rather than read, because a hook cannot reach it. What is
+ * neither read nor refused is content the command does not name at all — a wrapper
+ * script, an env var, a file another process opens. That is the boundary of a hook
+ * given one command string, not a gap to be closed here.
+ *
+ * Most of the sources above were added only after review, and the pattern in how they
+ * were missed is worth more than the list: `-F` is gh's own documented alias for the
+ * very flag this guard was built around, and four `=@` spellings were missed by a regex
+ * whose comment claimed to cover them — the last two being `body="@f"` and `body='@f'`,
+ * which are the SAME command as the long-matched `"body=@f"` with the quote moved one
+ * character. All were "obviously" handled. None was, and only running every spelling
+ * showed it. Enumerate from the TOOL'S OWN `--help`, not from the spellings that came
+ * to mind, and treat ordinary shell quoting as a spelling rather than an evasion.
+ *
+ * The stdin refusal then had to be tightened the same day, for the same reason one level
+ * down: its first version asked only whether `<<` appeared anywhere, which a quoted
+ * title satisfied. The test a guard applies must be evidence OF the thing, not of a
+ * character that usually accompanies it.
+ *
  * CANNOT reliably block: "internal metrics" as prose. A row count in a sentence is
  * indistinguishable from any other number, and a regex broad enough to catch it would
  * fire on every honest engineering claim and be switched off within a week — the same
@@ -71,12 +145,91 @@
  * than one that pretends to judge prose.
  *
  * ════════════════════════════════════════════════════════════════════════════════
- * FAIL-CLOSED, UNLIKE THE OTHER GUARDS HERE
+ * FAIL-CLOSED ON A SOURCE IT RECOGNISES — WHICH IS NOT THE SAME AS FAIL-CLOSED
  * ════════════════════════════════════════════════════════════════════════════════
  * The write-lease fence and the jest reaper fail OPEN, because their worst case is a
  * collision or a slow suite. This one's worst case is a published production key,
- * which cannot be withdrawn — a reader may already have it. So an unreadable
- * `--body-file`, or an error inside the scan, BLOCKS the publish and says why.
+ * which cannot be withdrawn — a reader may already have it. So a source named in the
+ * list above that this hook cannot READ, or an error inside the scan, BLOCKS the
+ * publish and says why.
+ *
+ * SCOPE OF THAT PROMISE, narrowed deliberately on 2027-01-01 after six review rounds:
+ * it holds for a content source the hook RECOGNISES. It does not hold for a command
+ * whose content source the hook fails to recognise in the first place, and the
+ * difference is not a to-do — see KNOWN LIMITS below.
+ *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * WHAT THIS CONTROL PROMISES: IT STOPS ACCIDENTS, NOT ADVERSARIES
+ * ════════════════════════════════════════════════════════════════════════════════
+ * In one sentence, so it survives being skimmed: this guard stops accidents, not
+ * adversaries.
+ *
+ * Decided 2027-01-01 by the repository owner, after the limits below were measured
+ * rather than argued. State it here because a control whose claim is not written down
+ * gets read as the strongest claim a reader can imagine, and is then trusted for work
+ * it cannot do. The heading above is a banner and a banner is a label; the sentence is
+ * the claim, and `tests/publication-guard.test.ts` asserts the sentence is present.
+ *
+ * THIS GUARD STOPS: a secret going out because nobody looked. An agent pasting a key
+ * into a PR body, a notes file with an env dump in it, a gist of the wrong file, an
+ * API body read from a path. Those are the shapes that have actually leaked here, and
+ * every one of them is now measured and blocked.
+ *
+ * THIS GUARD DOES NOT STOP: someone who is trying to get a secret past it. It reads a
+ * single command STRING with regexes. A shell is a language, a regex is not a parser
+ * for it, and anyone willing to spell a command unusually can put content somewhere
+ * the hook does not look. Four such spellings are named below; the list is not claimed
+ * to be complete, and that incompleteness is the point.
+ *
+ * WHY NOT CLOSE THEM: two reasons, in order of weight.
+ *   1. The defender's cost is unbounded and the attacker's is one character. Six
+ *      rounds of review each closed the named spellings and each was followed by
+ *      another; round five defeated the fix written in round four. A control that
+ *      must win every round to be worth anything is not a control, it is a liability
+ *      dressed as one.
+ *   2. Refusing everything it cannot fully account for means refusing ordinary
+ *      commands — and a guard that cries wolf gets switched off, after which the real
+ *      key goes through. That is not hypothetical here: this file's own history is a
+ *      hard-fail secret gate disabled over 27 pre-existing findings.
+ *
+ * WHAT TO RELY ON INSTEAD, for the adversarial case: the controls that read bytes
+ * rather than command text — `gitleaks` over the push range, `resident-secrets` over
+ * the tree, and a rotated key. A hook in the agent's own process is the wrong place
+ * to stand against an adversary who controls that process's input.
+ *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * KNOWN LIMITS — measured, reproducible, and deliberately left open
+ * ════════════════════════════════════════════════════════════════════════════════
+ * Each was driven against this hook with one synthetic value, with a control command
+ * that the hook does block on the same run. `tests/publication-guard.test.ts` pins
+ * every one, so if a limit ever closes the test goes RED and this section is what
+ * needs correcting. That is the whole reason they are pinned: the failure this file
+ * keeps repeating is a description that outlives the thing it describes.
+ *
+ * 1. STDIN CONTENT THE SHELL PRODUCES. An unquoted heredoc or here-string undergoes
+ *    expansion BEFORE `gh` runs, so `<<EOF ... $(cat secret) ... EOF` reaches the
+ *    command with the value absent from the text this hook is given. Unclosable by
+ *    reading, at any effort: the bytes do not exist when the hook runs. Closing it
+ *    would mean refusing every expandable heredoc, which is most of them.
+ *
+ * 2. QUOTE-BLANKING DESYNC. The heredoc test blanks quoted runs with
+ *    `/'[^']*'|"[^"]*"/`, which is not shell quoting: two backslash-escaped `\"`
+ *    outside quotes pair as a run and blank a real `|` or `<` between them, while an
+ *    arithmetic shift `$((1<<2))` supplies the `<<` the test looks for. Measured:
+ *    `gh pr create --title a\" --body-file - < secret --body "z" --label $((1<<2))`
+ *    exits 0. A second regex over the first regex's output loses the same argument.
+ *
+ * 3. CHAINED `gh api`. `isApi` is decided over the whole command with quoted runs
+ *    blanked, so an UNQUOTED `gh api` beside a publishing command — `gh pr create
+ *    --title x -F secret.md && gh api repos/o/r` — still mutes the `-F` reader.
+ *    Splitting on `&&`/`;`/`|` is itself shell parsing, which is limit 2 again.
+ *
+ * 4. UNRESOLVABLE POSITIONALS. A `gh gist create` or `gh release create` positional
+ *    the hook cannot resolve (`~/x`, `$HOME/x`, a glob, a `cd`-relative path) is
+ *    SKIPPED rather than refused. This one is a deliberate trade, not a defeat: a bare
+ *    token may be a flag's value, and refusing every unrecognised word is reason 2
+ *    above. The residual risk is bounded — a path neither we nor `gh` can read
+ *    publishes nothing, because `gh` refuses the command itself.
  *
  * Register on Bash in .claude/settings.json.
  */
@@ -202,25 +355,228 @@ function resolveCandidate(raw) {
   return candidates.find((c) => existsSync(c)) ?? null;
 }
 
+/**
+ * Flags whose value is a PATH holding the text that would be published.
+ *
+ * ADDED 2027-01-01: `--notes-file`. `PUBLISHING` has matched `gh release create` since
+ * this file was written, but `gatherText` read only `--body-file`, so a release's notes
+ * were matched as a publish and then scanned only as command text. Measured: a planted
+ * `sb_secret_` value in a notes file exited 0 while the same value in a `--body-file`
+ * exited 2.
+ *
+ * A LIST, not one alternation, so adding the next flag is a one-word change — and
+ * deliberately a list of flags rather than "any argument ending in .md", which would
+ * read files the command never publishes.
+ */
+const BODY_FILE_FLAGS = ['--body-file', '--notes-file'];
+
+/** Split a command into shell-ish tokens, keeping a quoted run together. */
+function tokenize(cmd) {
+  return cmd.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+}
+
+const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
+
 function gatherText(cmd) {
   const parts = [cmd];
   const notes = [];
-  for (const m of cmd.matchAll(/--body-file[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
-    const raw = m[1].replace(/^['"]|['"]$/g, '');
-    if (raw === '-') continue; // stdin: already in the heredoc, captured above
+
+  /** Add one named file's contents to the scanned text, or record why we could not. */
+  // The names that all mean "this process's standard input". ADDED 2027-01-01 after the
+  // dash-only refusal below was measured against them: each RESOLVED as an ordinary file
+  // and read EMPTY — this process's own stdin is the spent JSON payload — so the guard
+  // saw a clean body and allowed the publish. An absence read as a clean reading is the
+  // defect LESSONS rule 5 names, and it is the worst possible failure for this file.
+  const STDIN_NAMES = new Set(['-', '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']);
+
+  const readInto = (label, raw) => {
+    if (STDIN_NAMES.has(raw)) {
+      // `-` is gh's DOCUMENTED "read from standard input" on every one of these flags
+      // (`-F, --body-file file  Read body text from file (use "-" to read from standard
+      // input)`), so it is an ordinary spelling, not an exotic one.
+      //
+      // This used to `return` with the comment "stdin: already in the heredoc, captured
+      // above". That is true of a heredoc or here-string, whose text IS part of the
+      // command string the hook receives — and false of everything else. `< file` and
+      // `cat file |` carry only a path; the bytes travel to `gh` down a stream this hook
+      // never sees, because its own stdin is the JSON payload. So the premise was
+      // narrower than the code, and a piped secret published unscanned.
+      //
+      // It cannot be closed by READING — the content is not reachable from here — so it
+      // is closed by REFUSING, which is this file's stated direction. Deliberately NOT
+      // by regex-matching `< file` or `cat f |` to find the source: that half-parser
+      // fails OPEN on the next shape (`tee`, `gzip -dc`, process substitution, a path in
+      // a variable) while looking like coverage, which is the defect this whole file is
+      // about, one level down. Refusing needs no parser and cannot be outflanked.
+      //
+      // TIGHTENED 2027-01-01, same day: the first version of this allowed `-` whenever
+      // the command contained `<<` ANYWHERE, which two characters inside a quoted title
+      // satisfied — `cat secret | gh pr create --title 'a << b' --body-file -` exited 0.
+      // Strix found it within minutes of the push. A guard a title can switch off is not
+      // a guard, and "there is a heredoc somewhere" was never the question.
+      //
+      // The question is whether stdin is reachable. A pipe or a `<` redirect is POSITIVE
+      // EVIDENCE that it is not, so they refuse whatever else the command holds; and
+      // quoted runs are blanked before looking for heredoc syntax, because text inside
+      // quotes is never syntax. Only a heredoc with neither is treated as visible — and
+      // it genuinely is, since the command carries it and the command is scanned.
+      const skeleton = cmd.replace(/'[^']*'|"[^"]*"/g, '""');
+      const heredoc = /<</.test(skeleton);
+      const streamed = /\|/.test(skeleton) || /(?<!<)<(?!<)/.test(skeleton);
+      if (heredoc && !streamed) return; // the text is in `cmd`, and `cmd` is scanned
+      notes.push(`${label} - reads stdin, whose content this hook cannot see`);
+      return;
+    }
     const found = resolveCandidate(raw);
     if (!found) {
       // FAIL CLOSED. We cannot scan what we cannot read, and the cost of guessing
-      // wrong is a published key.
-      notes.push(`--body-file ${raw} could not be read`);
-      continue;
+      // wrong is a published key. Note that OUR failure to resolve a path does not
+      // mean `gh` will fail too — it resolves MSYS forms differently — so an
+      // unreadable file flag is a refusal, never a shrug.
+      notes.push(`${label} ${raw} could not be read`);
+      return;
     }
     try {
       parts.push(readFileSync(found, 'utf8'));
     } catch (e) {
-      notes.push(`--body-file ${raw} unreadable: ${e.message}`);
+      notes.push(`${label} ${raw} unreadable: ${e.message}`);
+    }
+  };
+
+  // `-F` means different things to different subcommands, so the reading is split on it.
+  // NARROWED 2027-01-01, after this decided api-ness from the WHOLE command string and so
+  // turned the `-F` read off for `gh pr create -F secret.md --title 'see gh api docs'`.
+  // That is a REGRESSION this series introduced, not an old gap: it removed coverage that
+  // worked, which is the one kind of change a guard must never make quietly. Quoted runs
+  // are blanked first, because text inside quotes is not a command.
+  //
+  // An UNQUOTED `gh api` chained beside a `gh pr create -F` in one string would still
+  // misfire. Recorded, not fixed: modelling shell chaining is the structural question
+  // this file keeps running into, and it is not settled by another regex.
+  const isApi = /\bgh\s+api\b/.test(cmd.replace(/'[^']*'|"[^"]*"/g, '""'));
+
+  for (const flag of BODY_FILE_FLAGS) {
+    const re = new RegExp(`${flag}[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
+    for (const m of cmd.matchAll(re)) readInto(flag, unquote(m[1]));
+  }
+
+  // `-F` is gh's own short alias for both of those flags — `-F, --body-file file` on pr
+  // and issue, `-F, --notes-file file` on release — so the most ordinary spelling of the
+  // flag this guard was built around went unread until 2027-01-01. Measured: the long
+  // spelling exited 2 while `-F` on pr, issue and release each exited 0.
+  //
+  // Excluded on `gh api`, where `-F/--field` is a DIFFERENT flag taking `key=value`.
+  // Reading an api field's value as a filename would fail closed on every inline field
+  // and get the guard switched off — the cry-wolf direction.
+  //
+  // WIDENED 2027-01-01, hours after `-F` was added: gh is cobra/pflag, which accepts
+  // shorthands BUNDLED into one token with the last taking the value, so `-dF notes.md`
+  // is `--draft --body-file notes.md`. The first matcher anchored `-F` to a whitespace
+  // boundary, so `-dF file` and `-daF file` matched nothing and published unread while
+  // `-F file` and `-Ffile` both blocked. Measured against gh itself rather than assumed
+  // about pflag: `gh pr list -tL 1` fails at PARSE time on the unknown `t`, while
+  // `-dL 1` parses and reaches the API exactly as `-d -L 1` does.
+  //
+  // `-F` was taken from gh's help as a NAME while the help's own grammar — these are
+  // shorthands, and shorthands cluster — went unread. Third correction of that one
+  // shape in a day. A flag matcher has to follow the PARSER's rules, not the spelling
+  // of whichever example the docs happen to show.
+  //
+  // `F` must end the bundle because pflag gives the value to the FINAL shorthand only.
+  // A bundle with it elsewhere (`-Fd`) hands pflag `d` as the value; this reads `d` as
+  // a path, fails to resolve it and refuses — the same answer gh's own parse implies.
+  if (!isApi) {
+    for (const m of cmd.matchAll(/(?:^|\s)-[A-Za-z]*F[=\s]*("[^"]+"|'[^']+'|[^\s]+)/g)) {
+      readInto('-F', unquote(m[1]));
     }
   }
+
+  // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to
+  // key on; before 2027-01-01 the file was never opened.
+  //
+  // This branch is deliberately NOT fail-closed when a token does not resolve, and the
+  // asymmetry with the flags above is the whole design. A bare token may be a flag's
+  // value (`--desc "ship it"`) rather than a path, and refusing every publish over an
+  // unrecognised word is the cry-wolf failure this file's header warns about: the guard
+  // gets switched off, and after that the real key gets through. The residual risk is
+  // bounded — a path neither we nor `gh` can read publishes nothing, because `gh`
+  // refuses the gist itself. A token that DOES resolve and then fails to read is a
+  // different thing: a real file we cannot scan, so that one refuses.
+  //
+  // GENERALISED 2027-01-01, after `gh gist create` was given this branch and
+  // `gh release create <tag> <asset>…` was not. Both publish from positional paths, both
+  // are in PUBLISHING, and the release assets were uploaded without ever being opened.
+  // Adding one positional source and not its sibling is the hand-maintained-list defect
+  // this repo keeps paying for: it fails SILENTLY and in the safe-looking direction.
+  // So the subcommands are a table and the reader is one rule — a third positional
+  // source is a row, not a fourth copy of this loop. `skipFirst` exists because a
+  // release's first positional is its TAG, not a file.
+  const POSITIONAL = [
+    { verb: 'gist', label: 'gist file', skipFirst: 0 },
+    { verb: 'release', label: 'release asset', skipFirst: 1 },
+  ];
+
+  const toks = tokenize(cmd);
+  for (const { verb, label, skipFirst } of POSITIONAL) {
+    const at = toks.findIndex((t, i) => t === verb && toks[i + 1] === 'create');
+    if (at === -1) continue;
+    let skipped = 0;
+    for (const t of toks.slice(at + 2)) {
+      // A bare `-` is not a flag here: it is gh's stdin spelling, handled by readInto.
+      if (t === '-') {
+        readInto(label, '-');
+        continue;
+      }
+      if (t.startsWith('-')) continue;
+      if (skipped < skipFirst) {
+        skipped += 1; // the release tag
+        continue;
+      }
+      // `gh release create v1 dist.zip#Installer` labels an asset with a trailing
+      // `#text`; the path is what precedes it.
+      const raw = unquote(t).split('#')[0];
+      const found = resolveCandidate(raw);
+      if (!found) continue;
+      try {
+        parts.push(readFileSync(found, 'utf8'));
+      } catch (e) {
+        notes.push(`${label} ${raw} unreadable: ${e.message}`);
+      }
+    }
+  }
+
+  // `gh api` is matched by PUBLISHING via its `-X POST` arm, and the REST way to post a
+  // long body is to hand it a FILE: `-F body=@notes.md`, or `--input payload.json`.
+  // Neither was read before 2027-01-01 — measured, with the inline value on the same
+  // command as the positive control: inline exited 2, both file forms exited 0.
+  //
+  // Keyed on gh's own `@` marker rather than on the field being named `body`, because
+  // `-F note=@file` publishes exactly as far, and an exact list of field names is the
+  // kind that fails OPEN for the next name (LESSONS rule 4). A field whose value has no
+  // `@` is not a file and is left alone, so an ordinary inline field is never refused.
+  //
+  // CORRECTED 2027-01-01, same day: this first matched `name=@path` anchored to a
+  // preceding space, and the comment here claimed that "covers the attached shorthand
+  // (`-Fbody=@f`)". It did not — the anchor required the name to start the token, so
+  // `-Fbody=@file` and `--field=body=@file` both exited 0. Strix flagged it on #1663 and
+  // was right; a comment asserting coverage it did not have is the same defect as the
+  // header that described a guard reading one source. Matching the `=@` marker alone
+  // covers every spelling gh accepts — spaced, attached, equals, long and raw-field —
+  // with no list to go stale.
+  if (isApi) {
+    // WIDENED 2027-01-01: the `["']?` is the whole fix. `-F body="@notes.md"` is
+    // ORDINARY shell quoting, not an evasion, and the marker it looks for sits one
+    // character further in than this pattern assumed, so the file was never opened.
+    // `-F "body=@notes.md"` — the same command quoted one character earlier — was
+    // matched throughout, which is how a reader convinces itself the source is covered.
+    for (const m of cmd.matchAll(/=["']?@([^\s'"]+)/g)) {
+      readInto('gh api field =@', m[1]);
+    }
+    for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
+      readInto('--input', unquote(m[1]));
+    }
+  }
+
   return { text: parts.join('\n'), unreadable: notes };
 }
 

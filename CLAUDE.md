@@ -90,8 +90,15 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   names are an incident.
 > - Secrets in git HISTORY are public even after the file is deleted from `HEAD`.
 >   Deletion is not rotation.
-> - `scripts/hooks/publication-guard.js` blocks the shapes it can recognise. It cannot
->   recognise prose, so the judgement about metrics and identifiers is yours.
+> - `scripts/hooks/publication-guard.js` **stops accidents, not adversaries** — the
+>   claim was narrowed to exactly that by Sean on 2027-01-01, after six rounds of
+>   review, and the hook's own header carries the reasoning and the four measured
+>   limits. It blocks the shapes it can recognise in the sources it knows how to open.
+>   It cannot recognise prose, so the judgement about metrics and identifiers is yours.
+>   **Do not cite it as the control that stops a determined leak.** For that, the
+>   file-scanning controls (`gitleaks` over the push range, `resident-secrets` over the
+>   tree) and a rotated key are what stand up; a hook inside the agent's own process is
+>   the wrong place to stand against someone who controls that process's input.
 >   **It recognises Supabase's CURRENT formats as of 2027-01-01, and did not before.**
 >   Its Supabase pattern was the legacy JWT shape (`eyJ….eyJ…`) alone, so it returned
 >   ALLOWED for an `sb_secret_…` value — the one string the section below names as
@@ -102,6 +109,38 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   not blocked: it is public by design and ships in browser bundles.
 >   **Three controls recognising the old format is not three controls.** They were not
 >   independent — one prefix list and one scanner — and nothing said so out loud.
+>   **It also reads MORE THAN ONE content source as of 2027-01-01, and did not before.**
+>   Two questions live in that hook — which commands publish, and where their text comes
+>   from — and only the first was kept current. It matched `gh release create`,
+>   `gh gist create` and `gh api -X POST` from the start, while reading exactly one flag,
+>   `--body-file`. So a release's notes file, a gist's file and a `-F body=@file` were
+>   matched as publishes, scanned as command text, and allowed: **not a gap in coverage
+>   but a false one**, since the hook promises in its own header to fail CLOSED on a body
+>   it cannot read, and for those it did not look at all. Measured, with `--body-file` as
+>   the positive control. It now reads `--notes-file`, gist positionals, `name=@path`
+>   fields and `--input`, plus `gh release create` positional assets and a `=@` marker
+>   behind ordinary shell quotes — those last two added 2027-01-01 after review, and
+>   both reachable without any evasion at all. The release one is worth the line: the
+>   gist positional branch was written for exactly that shape and its sibling two lines
+>   away in the same list was not given one, so release ASSETS went unopened while
+>   release NOTES were read. **Adding the instance instead of the rule is this repo's
+>   house defect one level in**; the subcommands are now a table over one loop.
+>   **Ask of any scanner: which SOURCES does it open, not only which SHAPES does it
+>   know.** Both halves go stale, and the source half goes stale silently against the
+>   command list in the same file.
+>   **What it does NOT see is now four measured, pinned limits, not a vague caveat.**
+>   The old wording here — "content named nowhere in the command, which is the shape of
+>   the hook, not a to-do" — was true and far too comfortable: it implied the only gap
+>   was content the command never mentions. Measured, the gaps include content the
+>   command mentions plainly, in spellings the regexes misread — an unquoted heredoc the
+>   shell expands before `gh` runs, an escaped quote that desynchronises the guard's own
+>   quote-blanking (which defeated the fix written for it one round earlier), an
+>   unquoted chained `gh api` that mutes the `-F` reader, and an unresolvable positional
+>   that is skipped by design rather than refused. `tests/publication-guard.test.ts`
+>   asserts all four still behave as the header describes, in BOTH directions: a limit
+>   that closes turns the suite red, and so does a fifth limit added to the header with
+>   no test behind it. That pin exists because **a stale caveat is worse than none** —
+>   it sends a reader to a control that no longer covers what they think it does.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
