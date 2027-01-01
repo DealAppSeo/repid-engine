@@ -2238,9 +2238,11 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
         'api',
         'gist',
         'issue',
+        'label',
         'pr',
         'project',
         'release',
+        'repo',
       ]);
       expect(guard.PUBLISHING_SUBCOMMANDS['api']).toEqual([]);
     });
@@ -3589,5 +3591,82 @@ describe('the mask desync fallback keeps reading content flags', () => {
   ])('reads a content flag on a line after the desync point: %s', (_l, command) => {
     expect(runIn(plant55b(true), command).code).toBe(2);
     expect(runIn(plant55b(false), command).code).toBe(0);
+  });
+});
+
+describe('nouns whose descriptive flags publish inline text', () => {
+  // THE QUESTION WAS NARROWER THAN THE ANSWER FOR THE THIRD TIME [MEASURED 2027-01-01,
+  // gh 2.89.0, filed by review]. The first enumeration asked which subcommands take a
+  // content FILE flag; the second asked for the comment/body/notes/message spellings.
+  // Neither asked for --description, --readme, --homepage or a bare --title, so three
+  // nouns that publish text to a public surface were never named.
+  //
+  // PRE-EXISTING: main and every commit of this branch fail all seven identically.
+  // 7/14 before, 14/14 after. These publish inline, so no reader is needed -- the text is
+  // in the command, which is scanned once the gate arms.
+  const PLANTED56 = `sb_secret_${'Mn4Bv8Cx2Zl6Kj0Hg5Fd9Sa3Pw7Qe1Ry5Tu9Io3I'}`;
+
+  it.each([
+    ['label create', 'gh label create bug -d'],
+    ['label edit', 'gh label edit bug --description'],
+    ['repo create', 'gh repo create app -d'],
+    ['repo edit homepage', 'gh repo edit -h'],
+    ['project create', 'gh project create --title'],
+    ['project edit readme', 'gh project edit 1 --readme'],
+    ['project copy', 'gh project copy 1 --title'],
+  ])('arms the gate so inline descriptive text is scanned: %s', (_label, prefix) => {
+    expect(run(`${prefix} "${PLANTED56}"`).code).toBe(2);
+    expect(run(`${prefix} "nothing of interest"`).code).toBe(0);
+  });
+
+  it('CONTROL: `gh project gh` is not a verb, it is my enumeration misreading help text', () => {
+    // The noun's help text names the tool, so a loose grep produced a `gh` verb that does
+    // not exist -- `gh project gh --help` simply prints that help. Checking the binary is
+    // what kept a parse artifact of my own script out of the table.
+    expect(guard.PUBLISHING_SUBCOMMANDS['project']).not.toContain('gh');
+  });
+
+  it('CONTROL: reading a repository is not publishing to one', () => {
+    expect(run('gh repo list --limit 5').code).toBe(0);
+    expect(run('gh repo view owner/name').code).toBe(0);
+  });
+
+  it('CONTROL: adding an SSH key is not publishing its title', () => {
+    // Deliberately excluded by the same enumeration: `ssh-key add` and `gpg-key add` take
+    // a --title, but the positional is a PUBLIC key by design and the title is a label on
+    // the user's own account, not a publication. Refusing them would be cry-wolf.
+    expect(run(`gh ssh-key add k.pub -t "${PLANTED56}"`).code).toBe(0);
+  });
+});
+
+describe('two reported parse desyncs that do not reproduce', () => {
+  // Both were filed against commits of this branch and neither is real. Measured on main
+  // and on every commit here: all four block with the value planted and allow it clean.
+  //
+  // A newline-spanning double-quoted substitution is ONE argument to bash (`printf` prints
+  // `[--title][a\nb][--body-file][f.md]`), and the guard reads the flag after it.
+  // `$$` before a quoted run is the PID followed by a PLAIN run (`[--title][<pid>x]`), and
+  // it does not disturb the backtick parity the previous commit added -- pinned here
+  // precisely because that commit is what the report named.
+  const PLANTED56B = `sb_secret_${'Mn4Bv8Cx2Zl6Kj0Hg5Fd9Sa3Pw7Qe1Ry5Tu9Io3I'}`;
+  const BODY56 = `--body${'-'}file`;
+  const FIELD56 = `-${'F'} body=${'@'}f.md`;
+  const SUB56 = '"$(echo a\necho b)"';
+  const PID56 = `$$'x'`;
+
+  const plant56 = (planted: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-nosync-'));
+    writeFileSync(join(r, 'f.md'), planted ? `${PLANTED56B}\n` : 'nothing of interest\n');
+    return r;
+  };
+
+  it.each([
+    ['newline substitution, flag', `gh pr create --title ${SUB56} ${BODY56} f.md`],
+    ['newline substitution, api', `gh api repos/o/r/x --template ${SUB56} -X POST ${FIELD56}`],
+    ['PID then quoted run, flag', `gh pr create --title ${PID56} ${BODY56} f.md`],
+    ['PID, quoted run and backticks, api', `gh api repos/o/r/x --template ${PID56} -t \`echo q\` -X POST ${FIELD56}`],
+  ])('still reads the content it is handed: %s', (_l, command) => {
+    expect(runIn(plant56(true), command).code).toBe(2);
+    expect(runIn(plant56(false), command).code).toBe(0);
   });
 });

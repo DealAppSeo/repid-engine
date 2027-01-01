@@ -1381,6 +1381,44 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   this branch for fixing something the probe never tested.
 >   Red-first 2 of 8 new assertions; the other 6 are controls, a count taken rather than
 >   assumed. 481 guard tests.
+>   **THE QUESTION WAS NARROWER THAN THE ANSWER FOR THE THIRD TIME, AND THE THIRD TIME WAS
+>   MY OWN CORRECTION OF THE SECOND** [MEASURED 2027-01-01, gh 2.89.0, filed by review].
+>   The first enumeration asked which subcommands take a content FILE flag. The entry above
+>   records that as too narrow and widens it to "ANY publishable-content flag" -- but what
+>   that pass actually ran was a grep for the comment, body, notes, message and add
+>   spellings. Neither asked for `--description`, `--readme`, `--homepage` or a bare
+>   `--title`, so three nouns that publish text to a PUBLIC surface were never named at
+>   all: `label create/edit -d`, `repo create/edit -d/-h`, and `project create/edit/copy`.
+>   The gate never armed and the text was never scanned -- **exit 0 having scanned nothing**.
+>   7/14 before, 14/14 after, PRE-EXISTING on main and on every commit of this branch.
+>   **"Enumerate the tool, not the report" is not a method until you write down what you
+>   asked it.** Both earlier passes were enumerations; both recorded their conclusion and
+>   not their QUESTION, so neither reader could see the gap, and the second one's own
+>   header claims a breadth it did not have. A list is only as wide as the grep behind it.
+>   **AND THE ENUMERATION INVENTED A VERB THAT DOES NOT EXIST.** It reported `project gh`,
+>   because the noun's help text names the tool and a loose grep read that line as a
+>   subcommand; `gh project gh --help` simply prints the help. Checking the binary kept a
+>   parse artifact of my own script out of the table -- the same habit that has separated a
+>   gap from invalid usage five times here, turned on my own instrument for once.
+>   Two findings are deliberately excluded and pinned as controls: `ssh-key add` and
+>   `gpg-key add` take a `--title`, but their positional is a PUBLIC key by design and the
+>   title is a label on the user's own account, not a publication. Reading a repository
+>   (`repo list`, `repo view`) is pinned too, because the new nouns are the first whose
+>   READ verbs are everyday commands.
+>   **THE SAME REVIEW'S OTHER TWO FINDINGS WERE BOTH FILED AGAINST THIS BRANCH'S OWN NEW
+>   COMMITS, AND NEITHER REPRODUCES.** A newline-spanning double-quoted substitution was
+>   said to truncate the invocation: bash makes it ONE argument (`printf` prints
+>   `[--title][a<newline>b][--body-file][f.md]`) and the guard reads the flag after it, on
+>   main and on every commit here. `$$` before a quoted run was said to desync the backtick
+>   parity added one commit earlier: it is the PID followed by a PLAIN run, it disturbs
+>   nothing, and all four spellings block. Both are pinned in both directions, the parity
+>   one precisely because that commit is what the report named. **Three findings, two
+>   verdicts, and the flattering reading was available for the two that named my own
+>   work** -- measuring each separately is the only thing that tells a regression from a
+>   report that is simply wrong.
+>   Red-first 8 of 14 new assertions (7 shapes and the noun pin, which went red for the
+>   second time and was updated with its reason rather than deleted); the other 6 are
+>   controls. 495 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

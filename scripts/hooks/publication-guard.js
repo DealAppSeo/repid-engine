@@ -597,7 +597,26 @@ const PUBLISHING_SUBCOMMANDS = {
   // content on one verb and a mode on another, as `-a` already is across nouns.
   pr: ['create', 'edit', 'comment', 'review', 'merge', 'revert', 'close', 'reopen'],
   issue: ['create', 'edit', 'comment', 'close', 'reopen'],
-  project: ['item-create', 'item-edit'],
+  // THE QUESTION WAS NARROWER THAN THE ANSWER FOR THE THIRD TIME [MEASURED 2027-01-01,
+  // gh 2.89.0, filed by review]. The first pass asked which subcommands take a content
+  // FILE flag; the second asked for the comment/body/notes/message spellings. Neither
+  // asked for `--description`, `--readme`, `--homepage` or a bare `--title`, so three
+  // nouns that publish text to a public surface were never named. Re-enumerated for ANY
+  // flag carrying human-readable text: `label create/edit -d`, `repo create/edit
+  // -d/-h`, and `project create/edit/copy`. 7/14 before, 14/14 after, and PRE-EXISTING --
+  // main and every commit of this branch fail all seven identically.
+  //
+  // These publish INLINE, so they need no reader: the text is in the command, which is
+  // scanned once the gate arms. Over-detecting is free at the gate, and the positional
+  // reader has no entry for these nouns, so a repository or label name is never opened
+  // as a path.
+  //
+  // `project gh` is NOT a verb: it appeared in the enumeration because the noun's help
+  // text names the tool, and `gh project gh --help` just prints that help. Checking the
+  // binary is what kept a parse artifact of my own script out of this table.
+  project: ['item-create', 'item-edit', 'create', 'edit', 'copy'],
+  label: ['create', 'edit'],
+  repo: ['create', 'edit'],
   // `edit` rewrites the notes of a PUBLISHED release; `upload` adds asset FILES to one.
   // Both were absent while `create` was present — the same sibling-shaped hole this
   // file's header already records twice (release assets unopened beside release notes
