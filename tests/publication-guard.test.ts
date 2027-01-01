@@ -757,3 +757,73 @@ describe('gh api detection must not disable the body-file read', () => {
     expect(run(`gh api repos/o/r/issues -X POST -F body=@${secret}`).code).toBe(2);
   });
 });
+
+describe('publication sources that need no evasion at all', () => {
+  // Strix Review 4 on #1663 filed these two, and they are a different class from the
+  // shell-semantics findings in the same review. Neither needs an adversary: quoting a
+  // value is ordinary, and attaching an asset positionally is the DOCUMENTED way to use
+  // `gh release create`. Both are the gap this PR exists to close — a content source the
+  // guard matched as a publish and then never opened.
+  let secret: string;
+  let clean: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  beforeAll(() => {
+    secret = join(dir, 'r4-secret.md');
+    clean = join(dir, 'r4-clean.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+    writeFileSync(clean, 'ordinary notes, nothing sensitive\n');
+  });
+
+  // --- a shell quote between `=` and `@` ---------------------------------------------
+  // `-F "body=@f"` was matched from the start and `-F body="@f"` was not, which is the
+  // same command quoted one character earlier. A guard that covers one spelling of
+  // ordinary quoting and not the other reads as covered while it is not.
+  it('reads a gh api field whose @ marker is inside double quotes', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body="@${secret}"`).code).toBe(2);
+  });
+
+  it('reads a gh api field whose @ marker is inside single quotes', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body='@${secret}'`).code).toBe(2);
+  });
+
+  it('still reads the unquoted spelling (control)', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body=@${secret}`).code).toBe(2);
+  });
+
+  it('still reads the outer-quoted spelling (control)', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F "body=@${secret}"`).code).toBe(2);
+  });
+
+  // --- gh release create positional assets --------------------------------------------
+  // The gist positional branch was added by this PR; its sibling was not. Same shape,
+  // same PUBLISHING entry, never opened.
+  it('reads a positional release asset', () => {
+    expect(run(`gh release create v1 ${secret}`).code).toBe(2);
+  });
+
+  it('reads a positional release asset alongside a clean notes file', () => {
+    expect(run(`gh release create v1 ${secret} --notes-file ${clean}`).code).toBe(2);
+  });
+
+  it('reads a positional release asset carrying a #label', () => {
+    // gh labels an asset as `path#Display Name`; the path is what precedes the #.
+    expect(run(`gh release create v1 ${secret}#Installer`).code).toBe(2);
+  });
+
+  it('does not mistake the release TAG for a file', () => {
+    // The first positional is the tag. If the tag were read as a path, a repo with a
+    // file named after the tag would be scanned instead of the asset — and, worse, an
+    // unreadable tag would refuse every release. Clean asset, so a pass here means the
+    // tag skip worked rather than that nothing was read.
+    expect(run(`gh release create v1 ${clean}`).code).toBe(0);
+  });
+
+  it('still allows a release with no file arguments at all', () => {
+    expect(run(`gh release create v1 --title 'v1' --generate-notes`).code).toBe(0);
+  });
+
+  it('still allows a gist positional (the sibling source is unaffected)', () => {
+    expect(run(`gh gist create ${secret}`).code).toBe(2);
+  });
+});

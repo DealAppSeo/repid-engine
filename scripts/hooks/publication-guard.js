@@ -101,21 +101,33 @@
  * publish and did not know where their text came from.
  *
  * THE SOURCES READ, as of this date: `--body-file` and `--notes-file` and their shared
- * short alias `-F`, a `gh gist create` positional path, any `gh api` field carrying
- * gh's `=@` file marker in any spelling, and `gh api --input`. A heredoc or here-string
- * needs no reading: its text is part of the command, which is scanned anyway.
+ * short alias `-F`, the positional paths of `gh gist create` AND `gh release create`,
+ * any `gh api` field carrying gh's `=@` file marker in any spelling, and
+ * `gh api --input`. A heredoc or here-string needs no reading: its text is part of the
+ * command, which is scanned anyway.
+ *
+ * `gh release create` joined that list last, and how it was missed is the reusable part.
+ * The gist branch was written for exactly this defect — a path named positionally, with
+ * no flag to key on — and its sibling, two lines away in the same PUBLISHING list, was
+ * not given one. Release ASSETS were uploaded unopened while the release's NOTES were
+ * read, so the command looked covered. That is the hand-maintained-list failure this
+ * repo keeps paying for, one level in: adding the instance instead of the rule. The
+ * subcommands are now a table and the reader is one loop, so a third positional source
+ * is a row rather than a third copy. Ask of any source list: what ELSE has this shape?
  *
  * STDIN (`-`) is REFUSED rather than read, because a hook cannot reach it. What is
  * neither read nor refused is content the command does not name at all — a wrapper
  * script, an env var, a file another process opens. That is the boundary of a hook
  * given one command string, not a gap to be closed here.
  *
- * Three of the sources above were added only after review, and the pattern in how they
+ * Most of the sources above were added only after review, and the pattern in how they
  * were missed is worth more than the list: `-F` is gh's own documented alias for the
- * very flag this guard was built around, and two `=@` spellings were missed by a regex
- * whose comment claimed to cover them. Both were "obviously" handled. Neither was, and
- * only running every spelling showed it. Enumerate from the TOOL'S OWN `--help`, not
- * from the spellings that came to mind.
+ * very flag this guard was built around, and four `=@` spellings were missed by a regex
+ * whose comment claimed to cover them — the last two being `body="@f"` and `body='@f'`,
+ * which are the SAME command as the long-matched `"body=@f"` with the quote moved one
+ * character. All were "obviously" handled. None was, and only running every spelling
+ * showed it. Enumerate from the TOOL'S OWN `--help`, not from the spellings that came
+ * to mind, and treat ordinary shell quoting as a spelling rather than an evasion.
  *
  * The stdin refusal then had to be tightened the same day, for the same reason one level
  * down: its first version asked only whether `<<` appeared anywhere, which a quoted
@@ -411,23 +423,45 @@ function gatherText(cmd) {
   // bounded — a path neither we nor `gh` can read publishes nothing, because `gh`
   // refuses the gist itself. A token that DOES resolve and then fails to read is a
   // different thing: a real file we cannot scan, so that one refuses.
+  //
+  // GENERALISED 2027-01-01, after `gh gist create` was given this branch and
+  // `gh release create <tag> <asset>…` was not. Both publish from positional paths, both
+  // are in PUBLISHING, and the release assets were uploaded without ever being opened.
+  // Adding one positional source and not its sibling is the hand-maintained-list defect
+  // this repo keeps paying for: it fails SILENTLY and in the safe-looking direction.
+  // So the subcommands are a table and the reader is one rule — a third positional
+  // source is a row, not a fourth copy of this loop. `skipFirst` exists because a
+  // release's first positional is its TAG, not a file.
+  const POSITIONAL = [
+    { verb: 'gist', label: 'gist file', skipFirst: 0 },
+    { verb: 'release', label: 'release asset', skipFirst: 1 },
+  ];
+
   const toks = tokenize(cmd);
-  const gistAt = toks.findIndex((t, i) => t === 'gist' && toks[i + 1] === 'create');
-  if (gistAt !== -1) {
-    for (const t of toks.slice(gistAt + 2)) {
+  for (const { verb, label, skipFirst } of POSITIONAL) {
+    const at = toks.findIndex((t, i) => t === verb && toks[i + 1] === 'create');
+    if (at === -1) continue;
+    let skipped = 0;
+    for (const t of toks.slice(at + 2)) {
       // A bare `-` is not a flag here: it is gh's stdin spelling, handled by readInto.
       if (t === '-') {
-        readInto('gist file', '-');
+        readInto(label, '-');
         continue;
       }
       if (t.startsWith('-')) continue;
-      const raw = unquote(t);
+      if (skipped < skipFirst) {
+        skipped += 1; // the release tag
+        continue;
+      }
+      // `gh release create v1 dist.zip#Installer` labels an asset with a trailing
+      // `#text`; the path is what precedes it.
+      const raw = unquote(t).split('#')[0];
       const found = resolveCandidate(raw);
       if (!found) continue;
       try {
         parts.push(readFileSync(found, 'utf8'));
       } catch (e) {
-        notes.push(`gist file ${raw} unreadable: ${e.message}`);
+        notes.push(`${label} ${raw} unreadable: ${e.message}`);
       }
     }
   }
@@ -451,7 +485,12 @@ function gatherText(cmd) {
   // covers every spelling gh accepts — spaced, attached, equals, long and raw-field —
   // with no list to go stale.
   if (isApi) {
-    for (const m of cmd.matchAll(/=@([^\s'"]+)/g)) {
+    // WIDENED 2027-01-01: the `["']?` is the whole fix. `-F body="@notes.md"` is
+    // ORDINARY shell quoting, not an evasion, and the marker it looks for sits one
+    // character further in than this pattern assumed, so the file was never opened.
+    // `-F "body=@notes.md"` — the same command quoted one character earlier — was
+    // matched throughout, which is how a reader convinces itself the source is covered.
+    for (const m of cmd.matchAll(/=["']?@([^\s'"]+)/g)) {
       readInto('gh api field =@', m[1]);
     }
     for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
