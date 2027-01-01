@@ -292,6 +292,14 @@ function stripHeredocs(cmd) {
   let i = 0;
   while (i < cmd.length) {
     const ch = cmd[i];
+    // A backslash escapes the next character OUTSIDE quotes and inside DOUBLE quotes.
+    // Inside SINGLE quotes bash does no escape processing at all, so this must not apply
+    // there. Without this the scanner read an escaped quote as a closing one.
+    if (quote !== "'" && ch === '\\' && i + 1 < cmd.length) {
+      out += ch + cmd[i + 1];
+      i += 2;
+      continue;
+    }
     if (quote) {
       // Inside quotes nothing opens a heredoc — see the fail-open note above.
       if (ch === quote) quote = null;
@@ -303,6 +311,17 @@ function stripHeredocs(cmd) {
       quote = ch;
       out += ch;
       i += 1;
+      continue;
+    }
+    // An unquoted `#` that STARTS a word begins a comment; bash ignores the rest of the
+    // line, so neither a quote nor a flag in it is one. Comments have to be handled in
+    // this same pass: a comment can hold an unbalanced quote, so quotes cannot be
+    // tracked without skipping comments, nor comments found without tracking quotes.
+    if (ch === '#' && (i === 0 || /[\s;&|(]/.test(cmd[i - 1]))) {
+      const nl = cmd.indexOf('\n', i);
+      out += ' ';
+      if (nl === -1) break;
+      i = nl + 1;
       continue;
     }
     const m = ch === '<' ? OPENER.exec(cmd.slice(i)) : null;
@@ -325,9 +344,30 @@ function stripHeredocs(cmd) {
 }
 
 /**
- * Split a command into tokens, respecting quotes, so that `-d "a description"` is two
- * tokens and not three. Deliberately not a shell: it does not expand variables, globs
- * or escapes, because the only question here is which tokens are paths.
+ * Split a command into tokens, respecting quotes and backslash escapes, so that
+ * `-d "a description"` is two tokens and not three.
+ *
+ * ── THIS COMMENT USED TO LICENSE A FAIL-OPEN, AND DID [2027-01-01] ───────────────
+ * It read: *"Deliberately not a shell: it does not expand variables, globs or escapes,
+ * because the only question here is which tokens are paths."* The reasoning is sound for
+ * variables and globs and WRONG for escapes, because escapes decide where a quoted
+ * argument ENDS. Treating `\"` as a closing quote put this scanner's quote state out of
+ * step with bash, so in `--title "say \"hi" --body-file f` the flag was swallowed into an
+ * unterminated token and `f` published unscanned — verified against bash, which yields
+ * argv `--title | say "hi | --body-file | f`. A REGRESSION: main's raw regex matched the
+ * flag whatever the quote state, so tokenizing bought immunity to prose mentions and
+ * paid for it here. Raised as MEDIUM by Strix on review 2.
+ *
+ * The lesson is the sentence shape, not the bug: "deliberately not X, because Y" states
+ * a limit without stating its DIRECTION. An omission that fails closed is a design
+ * choice; one that fails open is a defect wearing a rationale. Variables and globs still
+ * are not expanded — that omission over-blocks at worst.
+ *
+ * Escapes follow bash: a backslash escapes the next character outside quotes and inside
+ * DOUBLE quotes, and is literal inside single quotes.
+ *
+ * Returns `open`, the quote the scan ended inside, so the caller can fail closed rather
+ * than report on flags it never saw.
  *
  * `q` records that part of the token came from inside quotes. It is what separates a
  * shell operator from a word that merely starts with one.
@@ -341,7 +381,17 @@ function tokenize(text) {
   let cur = '';
   let quote = null;
   let quoted = false;
+  let escaped = false;
   for (const ch of text) {
+    if (escaped) {
+      cur += ch; // the backslash itself is not part of the value, as in bash
+      escaped = false;
+      continue;
+    }
+    if (quote !== "'" && ch === '\\') {
+      escaped = true; // single quotes take no escapes; everywhere else one does
+      continue;
+    }
     if (quote) {
       if (ch === quote) quote = null;
       else cur += ch;
@@ -361,7 +411,10 @@ function tokenize(text) {
     cur += ch;
   }
   if (quoted || cur) out.push({ v: cur, q: quoted });
-  return out;
+  // `open` is the quote character the scan ended inside, if any. A caller must treat it
+  // as "I could not parse this", which belongs on the same side as "I could not read
+  // this" — see gatherText.
+  return { toks: out, open: quote };
 }
 
 /** `|`, `&&`, `;`, `>out` — where this command ends and another begins. */
@@ -498,7 +551,16 @@ function gatherText(cmd) {
     }
   };
 
-  const toks = tokenize(stripHeredocs(cmd));
+  const { toks, open } = tokenize(stripHeredocs(cmd));
+  // FAIL CLOSED on a quote state this scanner could not resolve. Each specific
+  // divergence from bash found so far (a `<<` inside quotes, an escaped quote, an
+  // apostrophe in a comment) was a fail-OPEN discovered one at a time; this catches the
+  // NEXT one without knowing what it is, because every such divergence ends the same
+  // way — mid-quote, with the remaining flags swallowed. bash refuses an unterminated
+  // quote outright, so no command that would really publish is lost here.
+  if (open) {
+    notes.push('command ends inside an unterminated quote, so later flags could not be parsed');
+  }
 
   for (let i = 0; i < toks.length; i++) {
     const eq = toks[i].v.indexOf('=');

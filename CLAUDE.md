@@ -131,7 +131,20 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   regex over the raw command, so a body that merely MENTIONED one (`--body "we now read
 >   -F nope.md too"`) was parsed as carrying it and refused — and the old `--body-file`
 >   matcher had the same defect. Flags are now read as whole TOKENS, so quoted prose
->   cannot impersonate one. Secrets are still scanned in the full command text, heredoc
+>   cannot impersonate one. **But tokenizing introduced a fail-open of its own, and a
+>   security review caught it: the scanners ignored backslash ESCAPES**, so `\"` read as a
+>   closing quote, the quote state fell out of step with bash, and a real `--body-file`
+>   after it was swallowed and its file published unscanned. Main's raw regex had matched
+>   the flag whatever the quote state, so this was a regression — the trade that bought
+>   immunity to prose mentions paid for it here. The function's own comment licensed it:
+>   *"deliberately not a shell: it does not expand variables, globs or escapes"* — sound
+>   for variables and globs, wrong for escapes, which decide where a quoted argument ENDS.
+>   **"Deliberately not X, because Y" states a limit without stating its DIRECTION**; an
+>   omission that fails closed is a choice, one that fails open is a defect wearing a
+>   rationale. Fixed with bash-compatible escaping, `#` comments skipped (an apostrophe in
+>   one did the same thing), and — the part that matters beyond this instance — a scan
+>   that ends inside an UNTERMINATED QUOTE now fails closed, because every such divergence
+>   ends the same way and the next one need not be known in advance. Secrets are still scanned in the full command text, heredoc
 >   bodies included; only flag parsing skips them.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by

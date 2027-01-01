@@ -578,3 +578,130 @@ describe('behaviour Strix raised that is CORRECT, pinned so nobody "fixes" it', 
     expect(run('gh pr create --title t --body-file some-relative-name.md').code).toBe(2);
   });
 });
+
+describe('the quote scanners follow bash escaping — MEDIUM from review 2, 2027-01-01', () => {
+  // Strix review 2 on b48a1e9, verified here against bash itself: for
+  // `--title "say \"hi" --body-file f`, bash yields argv
+  //   --title | say "hi | --body-file | f
+  // so `--body-file` IS a flag and f publishes. Both scanners treated the escaped quote
+  // as a CLOSING quote, so their state diverged from the shell, the flag was swallowed
+  // into an unterminated token, and the hook exited 0.
+  //
+  // This one is a REGRESSION this branch introduced: main's raw regex matched the flag
+  // whatever the quote state. Tokenizing bought immunity to prose mentions and paid for
+  // it with escape-correctness, and the function's own comment licensed the trade --
+  // "it does not expand variables, globs or escapes" -- without checking which DIRECTION
+  // the omission failed in. That is the whole defect class this file exists to document.
+  const planted = (name = 'esc.md') => {
+    const p = join(dir, name);
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    return p;
+  };
+
+  it('reads --body-file after an escaped quote in a title (control beside it)', () => {
+    const p = planted();
+    expect(run(`gh pr create --title "ordinary" --body-file ${p}`).code).toBe(2);
+    expect(run(`gh pr create --title "say \\"hi" --body-file ${p}`).code).toBe(2);
+  });
+
+  it('reads a gist positional after an escaped quote in --desc', () => {
+    expect(run(`gh gist create -d "say \\"hi" ${planted('esc-gist.md')}`).code).toBe(2);
+  });
+
+  it('reads a flag after a backslash-escaped quote OUTSIDE quotes', () => {
+    expect(run(`gh pr create --title t\\" --body-file ${planted('esc-out.md')}`).code).toBe(2);
+  });
+
+  it('ignores a # comment, so an apostrophe in one cannot swallow a later flag', () => {
+    const p = planted('esc-comment.md');
+    expect(run(`gh pr create --title t # don't\ngh pr create --body-file ${p}`).code).toBe(2);
+  });
+
+  it('takes no escapes inside SINGLE quotes, as bash does not', () => {
+    // In bash `'a\'` ends at the second quote and the backslash is literal, so escape
+    // handling here must not apply inside single quotes.
+    expect(run(`gh pr create --title 'plain' --body-file ${planted('esc-sq.md')}`).code).toBe(2);
+  });
+
+  it('resolves a path whose space is backslash-escaped', () => {
+    const p = join(dir, 'esc space.md');
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    expect(run(`gh pr create --title t --body-file ${p.replace(/ /g, '\\ ')}`).code).toBe(2);
+  });
+
+  it('still ignores a flag NAME inside quoted prose (the fix must not undo this)', () => {
+    expect(run('gh pr create --body "see --body-file nope.md someday" --title t').code).toBe(0);
+  });
+});
+
+describe('an unterminated quote fails CLOSED — the class, not just the instance', () => {
+  // The four rows above were each a specific divergence between this lexer and bash.
+  // Rather than only patch them, a scan that ENDS inside an open quote is now refused:
+  // if the lexer lost track of quoting, it cannot be trusted to have found the flags,
+  // and "I could not parse this" must land on the same side as "I could not read this".
+  // bash rejects an unterminated quote outright, so nothing legitimate publishes here.
+  it('refuses a command that ends inside an open quote', () => {
+    const r = run('gh pr create --title "unclosed --body-file whatever.md');
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/unterminated quote/i);
+  });
+
+  it('does not refuse ordinary balanced quoting', () => {
+    expect(run(`gh pr create --title "fine" --body "also fine"`).code).toBe(0);
+  });
+});
+
+describe('escaped quotes PARSE, rather than merely fail closed — 2027-01-01', () => {
+  // The escape tests above all assert code 2, and code 2 has two causes: the flag was
+  // parsed and its file scanned, or the lexer lost the quote state and the
+  // unterminated-quote net refused it. Both are safe; only the first is CORRECT, and
+  // only the first lets an ordinary escaped quote publish at all. Breaking tokenize's
+  // escape handling left all of them green, so they had measured nothing about it
+  // (rule 5, against my own tests). A CLEAN file behind an escaped quote separates the
+  // two: it is allowed only when the command actually parsed.
+  it('allows a clean body file after an escaped quote in the title', () => {
+    const p = join(dir, 'clean-after-escape.md');
+    writeFileSync(p, 'ordinary release notes\n');
+    const r = run(`gh pr create --title "say \\"hi" --body-file ${p}`);
+    expect(r.stderr).not.toMatch(/unterminated quote/i);
+    expect(r.code).toBe(0);
+  });
+
+  it('allows a clean gist after an escaped quote in --desc', () => {
+    const p = join(dir, 'clean-gist-escape.md');
+    writeFileSync(p, 'ordinary notes\n');
+    const r = run(`gh gist create -d "say \\"hi" ${p}`);
+    expect(r.stderr).not.toMatch(/unterminated quote/i);
+    expect(r.code).toBe(0);
+  });
+
+  it('allows a clean publish after an apostrophe in a # comment', () => {
+    const p = join(dir, 'clean-after-comment.md');
+    writeFileSync(p, 'ordinary notes\n');
+    const r = run(`gh pr create --title t # don't\ngh pr create --body-file ${p}`);
+    expect(r.stderr).not.toMatch(/unterminated quote/i);
+    expect(r.code).toBe(0);
+  });
+});
+
+describe('stripHeredocs escaping is load-bearing too — 2027-01-01', () => {
+  // Breaking the escape handling in stripHeredocs ALONE left every other test green,
+  // so nothing measured it. It only matters where an escaped quote and a `<<` share one
+  // quoted argument: read the escaped quote as closing, and the `<<` that follows looks
+  // like a heredoc opener, truncating the rest of the command — including a real content
+  // flag. The command still gets refused, by the unterminated-quote net rather than by
+  // parsing, so only a CLEAN file shows the difference.
+  it('parses a title holding both an escaped quote and a <<, and allows a clean file', () => {
+    const p = join(dir, 'clean-escape-heredoc.md');
+    writeFileSync(p, 'ordinary notes\n');
+    const r = run(`gh pr create --title "say \\"hi <<EOF" --body-file ${p}`);
+    expect(r.stderr).not.toMatch(/unterminated quote/i);
+    expect(r.code).toBe(0);
+  });
+
+  it('still blocks the same shape when the file carries a key', () => {
+    const p = join(dir, 'secret-escape-heredoc.md');
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    expect(run(`gh pr create --title "say \\"hi <<EOF" --body-file ${p}`).code).toBe(2);
+  });
+});
