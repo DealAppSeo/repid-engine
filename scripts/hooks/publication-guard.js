@@ -332,6 +332,25 @@
  * guard's documented direction where it cannot tell a command from its text, and the
  * interior of a substitution genuinely can be a publishing command. Pinned by a test.
  *
+ * THE GATE GUESSED WHICH TOKENS A FLAG CONSUMES, AND A FLAG'S VALUE IS A TOKEN. The verb
+ * was "the first token that is not a flag", so `gh pr -R owner/repo create` -- the
+ * spelling gh's own help gives -- handed back `owner/repo` as the verb, matched no
+ * subcommand, and the gate called an ordinary publish not-publishing. No reader ran at
+ * all, which is the widest shape of failure here. Five nouns, both flag spellings, and a
+ * quoted path after a `gh api` field marker: 4/12 on main and on the two commits before
+ * this one, 12/12 after. BOTH PRE-EXISTING.
+ *
+ * gh resolves its command by finding a SUBCOMMAND NAME among the arguments, skipping
+ * flags and their values, so the verb is now the first token that IS one of the noun's
+ * verbs -- the question is answered rather than guessed, for the third time on this file.
+ * Over-detecting is free at the gate and nowhere else: arming only means the readers run.
+ *
+ * The `=@` field reader and the positional reader answer the SAME question -- which name
+ * did the shell hand over -- and only one of them had the four rounds of corrections that
+ * question took. They share `shellPath` now. A fourth copy of a rule is how the house
+ * defect recurs, and this file has already recorded it recurring one commit after naming
+ * it.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -625,8 +644,36 @@ function ghSubcommands(toks) {
   if (ghAt === -1) return out;
   for (let i = ghAt + 1; i < toks.length; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, toks[i])) continue;
-    const verb = toks.slice(i + 1).find((t) => !t.startsWith('-'));
-    out.push({ noun: toks[i], verb: verb ?? null, nounAt: i });
+    // THE VERB WAS "THE FIRST TOKEN THAT IS NOT A FLAG", AND A FLAG'S VALUE IS A TOKEN
+    // [MEASURED 2027-01-01, filed by review]. `gh pr -R owner/repo create` -- the
+    // spelling gh's own help gives for that flag -- handed `owner/repo` back as the verb,
+    // which is in no subcommand's list, so the gate called an ordinary publish
+    // not-publishing and NO reader ran at all. Five nouns, both flag spellings, exit 0 on
+    // a planted key; PRE-EXISTING, 4/12 identically on main and on the two commits
+    // before this one, so it is a standing gap and not a regression of either.
+    //
+    // Guessing which tokens a flag consumes is the same defect as guessing the
+    // subcommand, one argument along: over-detect and a reader is skipped, under-detect
+    // and the gate misses. So the question is not asked. gh resolves its command by
+    // looking for a SUBCOMMAND NAME among the arguments, skipping flags and their values
+    // (verified against the binary: `gh pr -R o/r create --help` prints the same help as
+    // `gh pr create --help`, with the bare spelling as the control). This does the same:
+    // the verb is the first token that IS one of this noun's publishing verbs.
+    //
+    // Over-detecting is free HERE and nowhere else: arming only means the readers run,
+    // and a command with no content flag then reads nothing and allows. `gh pr list
+    // --search create` arms the gate and exits 0, which a control pins -- the cost is a
+    // few wasted microseconds, against a gate that saw nothing at all.
+    const verbs = PUBLISHING_SUBCOMMANDS[toks[i]];
+    let verbAt = -1;
+    for (let j = i + 1; j < toks.length; j += 1) {
+      if (SHELL_BOUNDARY.test(toks[j])) break; // a later command's verb is not this one's
+      if (verbs.includes(toks[j])) { verbAt = j; break; }
+    }
+    // verbAt travels with the verb so the positional reader cannot look it up again and
+    // disagree -- the mistake this file already made twice, once with a regex beside a
+    // token walk and once with two spellings of the same token list.
+    out.push({ noun: toks[i], verb: verbAt === -1 ? null : toks[verbAt], nounAt: i, verbAt });
   }
   return out;
 }
@@ -835,6 +882,27 @@ function resolveCandidate(raw) {
  * read files the command never publishes.
  */
 const BODY_FILE_FLAGS = ['--body-file', '--notes-file'];
+
+/**
+ * WHICH NAME THE SHELL ACTUALLY HANDED TO `gh`, for a token that may carry its own quotes.
+ *
+ * This rule was written for the positional reader over four measured rounds, and the `=@`
+ * field reader -- which answers the SAME question one argument along -- had none of it.
+ * It is one function now, because adding the instance instead of the rule is this file's
+ * house defect and a fourth copy of four rounds of corrections is how it recurs.
+ *
+ * Quoted: the literal only. bash hands `gh` the name with its delimiters, so a cut path is
+ * a file that does NOT publish, and scanning it is the wrong-file failure with the sides
+ * swapped. Unquoted: the cut, since that is what gh receives, with the literal as a
+ * fallback for when the cut resolves to nothing, where it can only add coverage. Cut at
+ * the FIRST delimiter, never from the end: an operator that continues the token leaves the
+ * path buried mid-token (`f.md)|cat`).
+ */
+function shellPath(token, base) {
+  if (/^["']/.test(token)) return base;
+  const cut = base.split(/[)`;&|<>]/)[0] ?? '';
+  return resolveCandidate(cut).kind === 'absent' ? base : cut;
+}
 
 function gatherText(cmd) {
   const parts = [cmd];
@@ -1206,7 +1274,7 @@ function gatherText(cmd) {
   for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
     const hit = named.find((c) => c.noun === noun && c.verb === verb);
     if (!hit) continue;
-    const at = unqToks.indexOf(verb, hit.nounAt + 1);
+    const at = hit.verbAt; // from the same walk the gate used; see ghSubcommands
     if (at === -1) continue;
     let skipped = 0;
     for (const t of toks.slice(at + 1)) {
@@ -1281,7 +1349,7 @@ function gatherText(cmd) {
       // one operator that ends the token and left the seven that do not. Over-cutting is
       // free only because the literal token is tried FIRST, so a filename that genuinely
       // contains one of these characters still resolves.
-      const stripped = base.split(/[)`;&|<>]/)[0] ?? '';
+      // (the cut itself now lives in shellPath, with this reasoning.)
       // WHICH CANDIDATE THE SHELL ACTUALLY HANDS OVER IS DECIDED BY QUOTING, and trying
       // the literal first was a heuristic standing in for that question [MEASURED
       // 2027-01-01, filed by review against the commit that introduced it]. With a clean
@@ -1303,10 +1371,7 @@ function gatherText(cmd) {
       // scanning it is the wrong-file failure again with the sides swapped.
       // Unquoted: the cut, since that is what gh receives; the literal stays a fallback
       // for when the cut resolves to nothing, where it can only add coverage.
-      const quotedToken = /^["']/.test(t);
-      const raw = quotedToken
-        ? base
-        : (resolveCandidate(stripped).kind === 'absent' ? base : stripped);
+      const raw = shellPath(t, base); // the rule above; `stripped` is its cut, inlined there
       const found = resolveCandidate(raw);
       // 'absent' is KNOWN LIMIT 4: a bare token may be a flag's value or prose, and
       // refusing every unrecognised word is the cry-wolf failure. 'special' is NOT that
@@ -1351,8 +1416,20 @@ function gatherText(cmd) {
     // character further in than this pattern assumed, so the file was never opened.
     // `-F "body=@notes.md"` — the same command quoted one character earlier — was
     // matched throughout, which is how a reader convinces itself the source is covered.
-    for (const m of cmd.matchAll(/=["']?@([^\s'"]+)/g)) {
-      readInto('gh api field =@', m[1]);
+    // A QUOTE WAS ALLOWED BEFORE THE MARKER AND NOT AFTER IT [MEASURED 2027-01-01, filed
+    // by review]. The value group refused a quote, so `-F body=@"notes.md"` matched
+    // nothing at all and the file published unscanned at exit 0 -- in both quote styles
+    // and on the long `--field` spelling, with the bare marker blocking as the control.
+    // That is the NATURAL spelling for a path containing a space, so it needs no evasion;
+    // PRE-EXISTING, 4/12 identically on main and on the two commits before this one.
+    //
+    // An earlier report paired this reader with the quoted-FLAG fail-opens and was half
+    // right: quoting the flag cannot hide this one, because the match is anchored to the
+    // `=@` marker rather than to the flag. Measuring each half separately is what kept
+    // that verdict honest -- and is also why the other half came back a round later.
+    for (const m of cmd.matchAll(/=["']?@("[^"]*"|'[^']*'|[^\s'"]+)/g)) {
+      const tok = m[1];
+      readInto('gh api field =@', shellPath(tok, unquote(tok)));
     }
     readFlagValue('--input');
   }

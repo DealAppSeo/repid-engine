@@ -513,6 +513,30 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   is now read as real, so `--body "$(echo --body-file nope.md)"` is REFUSED though bash
 >   would publish that command's output and not the file. Fail-closed is the documented
 >   direction where the guard cannot tell a command from its text, and a test pins it.
+>   **THE GATE GUESSED WHICH TOKENS A FLAG CONSUMES, AND A FLAG'S VALUE IS A TOKEN**
+>   [MEASURED 2027-01-01, filed by review]. The verb was "the first token that is not a
+>   flag", so `gh pr -R owner/repo create` — the spelling gh's own help gives for that
+>   flag — handed back `owner/repo` as the verb, which matches no subcommand, and the gate
+>   called an ordinary publish not-publishing. **No reader ran at all**, which is the
+>   widest failure available here. Five nouns × both flag spellings, plus a quoted path
+>   after a `gh api` field marker (`-F body=@"notes.md"`, the natural spelling for a path
+>   with a space in it): **4/12 → 12/12**, and **BOTH PRE-EXISTING** — identical on main
+>   and on the two commits before, so neither is a regression of this branch.
+>   **Checking the binary is what made these findings real rather than invalid usage.**
+>   `gh pr -R o/r create --help` prints the same help as `gh pr create --help`, with the
+>   bare spelling as the control — the check this file already prescribes after a probe of
+>   this very shape was nearly dismissed on a 403 that had nothing to do with the flag.
+>   **Third time a guess at the gate has been replaced by the question gh itself answers**,
+>   after the method spellings and the subcommand walk. gh finds a SUBCOMMAND NAME among
+>   the arguments, skipping flags and their values, so the verb is now the first token that
+>   IS one of the noun's verbs. **Over-detecting is free at the gate and nowhere else** —
+>   arming only means the readers run — and a control pins that `gh pr list --search
+>   create` still exits 0, so the fix does not buy coverage with the cry-wolf failure.
+>   **And the two path readers answered the same question with different rules.** The `=@`
+>   reader and the positional reader both ask which name the shell handed over; only the
+>   positional one carried the four rounds of corrections that question took here. They
+>   share one function now. A fourth copy is how the house defect recurs — which this file
+>   has already recorded happening one commit after it named it.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

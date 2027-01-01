@@ -1512,6 +1512,59 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('a flag between the noun and the verb, and a quote after =@ — 2027-01-01', () => {
+  // Two gaps review 25 confirmed at the head, both PRE-EXISTING: 4/12 identically on main
+  // and on the two commits before this one, so neither is a regression of this branch.
+  const PLANTED15 = `sb_secret_${'Qw7Ef2Rt9Yu4Io6Pa1Sd3Fg5Hj8Kl0Zx2Cv4Bn6M'}`;
+  const plant = () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-verb-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED15}\n`);
+    return r;
+  };
+
+  // gh resolves its command by finding a SUBCOMMAND NAME among the arguments, skipping
+  // flags and their values. Verified against the binary before treating these as real:
+  // `gh pr -R o/r create --help` prints the same help as `gh pr create --help`, with the
+  // bare spelling as the control -- the check this repo's own notes say to run, after a
+  // probe of this shape was nearly dismissed as invalid usage on a 403 that had nothing
+  // to do with the flag.
+  it.each([
+    ['CONTROL bare',                 `gh pr create --title x --body-file f.md`],
+    ['--repo before the verb',       `gh pr --repo o/r create --title x --body-file f.md`],
+    ['-R before the verb',           `gh pr -R o/r create --title x --body-file f.md`],
+    ['issue, --repo before verb',    `gh issue --repo o/r create --title x --body-file f.md`],
+    ['release, --repo before verb',  `gh release --repo o/r create v1 --notes-file f.md`],
+    ['gist, --repo before verb',     `gh gist --repo o/r create f.md`],
+    ['CONTROL a valueless flag',     `gh pr --draft create --title x --body-file f.md`],
+  ])('finds the verb past %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(2);
+  });
+
+  it.each([
+    ['CONTROL bare marker',          `gh api repos/o/r -X POST -F body=@f.md`],
+    ['a double quote after =@',      `gh api repos/o/r -X POST -F body=@"f.md"`],
+    ['a single quote after =@',      `gh api repos/o/r -X POST -F body=@'f.md'`],
+    ['CONTROL whole value quoted',   `gh api repos/o/r -X POST -F "body=@f.md"`],
+    ['--field, quoted after =@',     `gh api repos/o/r -X POST --field body=@"f.md"`],
+  ])('reads the field file with %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(2);
+  });
+
+  it('CONTROL: over-detecting the verb does not turn a read command into a block', () => {
+    // Arming the gate only means the readers run. A command that names a verb in a flag
+    // VALUE and carries no content flag must still be ALLOWED -- without this, the fix
+    // would trade a fail-open for the cry-wolf failure the header warns about.
+    expect(run(`gh pr list --search create`).code).toBe(0);
+    expect(run(`gh pr view 12 --json title`).code).toBe(0);
+  });
+
+  it('CONTROL: a verb after a shell boundary does not belong to this command', () => {
+    // The walk stops at a boundary, so a later command cannot lend its verb to an
+    // earlier noun and make the readers scan the wrong invocation's arguments.
+    expect(run(`gh pr list ; echo create`).code).toBe(0);
+  });
+});
+
 describe('a quoted substitution is a COMMAND to the mask too — 2027-01-01', () => {
   // The tokenizer learned this asymmetry two commits back and the quote mask did not, so
   // the gate armed on a quoted `$(gh ... --body-file <file>)` while every flag reader
@@ -2000,9 +2053,16 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
   describe('the unit behind the gate', () => {
     it('ghSubcommands reports every candidate pair, in order', () => {
       const toks = 'gh --repo gist pr create --title x'.split(' ');
+      // UPDATED 2027-01-01 with the verb rule: the verb is the first token that IS one of
+      // the noun's publishing verbs, not the first token that is not a flag. So the `gist`
+      // candidate -- which is only here because `gist` is this command's REPO name -- now
+      // reports `create` as well. That adds a candidate, never suppresses one: each pair
+      // gets its own turn in the positional loop, so the `pr` reader is unaffected and a
+      // spurious pair can only offer extra paths, which then fail to resolve and are
+      // skipped. The gate's answer for this command is identical, via the `pr` pair.
       expect(guard.ghSubcommands(toks)).toEqual([
-        { noun: 'gist', verb: 'pr', nounAt: 2 },
-        { noun: 'pr', verb: 'create', nounAt: 3 },
+        { noun: 'gist', verb: 'create', nounAt: 2, verbAt: 4 },
+        { noun: 'pr', verb: 'create', nounAt: 3, verbAt: 4 },
       ]);
     });
 
