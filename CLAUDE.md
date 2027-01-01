@@ -128,6 +128,29 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   **Ask of any scanner: which SOURCES does it open, not only which SHAPES does it
 >   know.** Both halves go stale, and the source half goes stale silently against the
 >   command list in the same file.
+>   **And there was a THIRD question, upstream of both, wrong in sixteen places
+>   [MEASURED 2027-01-01].** Shapes and sources only matter once the hook has decided to
+>   look, and that decision — `isPublishing` — was five regexes of the form
+>   `\bgh\s+pr\s+create\b`. Each answered two things at once: which subcommand
+>   publishes, and how the command is SPELT. Only the first was ever revisited, so
+>   sixteen ordinary spellings were classified as NOT publishing and the hook exited 0
+>   having scanned nothing at all — no pattern, no source, no note, no trace. Four
+>   method spellings (`--method POST`, `--method=POST`, `-X=POST`, the clustered
+>   `-iX POST`); six where a flag sits between `gh` and its subcommand, which is where
+>   gh's own help puts `-R owner/repo`; and six subcommands never named, among them
+>   `gh pr review`, `gh release edit`, `gh release upload` and `gh gist edit`. Not one
+>   needs an adversary or an unusual shell. **A gate failing silently is worse than a
+>   reader failing silently**, because the reader at least leaves a note. The fix is a
+>   subcommand table plus one token walk (`ghSubcommands`) that the gate and the
+>   positional reader both call, so the two can no longer disagree about what command
+>   they are looking at — the disagreement that left release ASSETS unopened.
+>   **`-iX POST` is the third clustering hole in this one file**, after `-dF notes.md`;
+>   three occurrences of one shape is a missing rule, not bad luck. And the `-R` row was
+>   nearly dismissed as invalid usage because a probe of it failed — with an HTTP 403
+>   from this session's GitHub policy, identical WITHOUT the flag. **A negative control
+>   only controls if the path you are reading passes through the mechanism you are
+>   testing**; `gh -Q x/y pr create` answering "unknown shorthand flag" is what settled
+>   it.
 >   **What it does NOT see is now four measured, pinned limits, not a vague caveat.**
 >   The old wording here — "content named nowhere in the command, which is the shape of
 >   the hook, not a to-do" — was true and far too comfortable: it implied the only gap
@@ -328,6 +351,36 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   `tail -1` in the sweep made a passing probe look like a 7/7 → 6/7 regression. **An
 >   instrument's output format is part of the instrument** — the number was real and
 >   belonged to a different guard.
+>   **THE THIRD MERGE WAS THE FIRST WHERE NEITHER SIDE WAS BETTER, AND MEASURING IS WHAT
+>   SHOWED IT** [MEASURED 2027-01-01]. A rewrite of the entry gate landed on main while
+>   this branch was fixing the content readers. On a 21-case union built from BOTH gap
+>   lists the two scored **13/21 each**, and the failures did not overlap by a single
+>   case: main failed every reader shape, this branch failed every gate shape. There was
+>   no side to pick, so the resolution was the union, which scores 21/21. **Build the
+>   matrix from both gap lists before deciding which side wins** — the one time a matrix
+>   here was built from one branch's own fixes, it scored that branch 23/23 against a base
+>   that was in fact stronger.
+>   **The entry gate is WIDER than every reader at once, so a gap there costs more.** If
+>   `isPublishing` says no, the hook exits 0 having scanned nothing: no reader runs, and
+>   no amount of work on them matters.
+>   **AND GIT'S CLEAN AUTO-MERGE SILENTLY DROPPED THREE FIXES.** Only the test file
+>   conflicted; the guard merged without complaint and scored 18/21, better than either
+>   side and quietly missing three positional fixes, because git resolved that hunk toward
+>   main. **A merge that git calls clean is not a merge that keeps your coverage** — run
+>   the probes against the merged file, not against the diff.
+>   **The gate rewrite itself regressed a fix its own resolved list credits.**
+>   `toks.indexOf('gh')` wanted the token to BE `gh`, so every spelling the shell glues
+>   together — `(gh`, `true&&gh`, `true;gh`, a backticked `gh`, `/usr/bin/gh` — hid the
+>   command: **1/6 blocked**, including `true&&gh`, the exact shape recorded as fixed
+>   weeks of commits earlier. Anchoring the match at the END, with only a wrapper
+>   character or a path separator allowed before it, restores 6/6 without arming on a word
+>   that merely ends in `gh`. Reverting it turns **18 tests red**, 11 of them pre-existing.
+>   **A fix recorded as resolved is not a fix that is still there**; only a test that runs
+>   keeps it, which is this file's oldest lesson arriving at the gate.
+>   **My own union matrix missed that regression, for the reason this file names twice
+>   above**: its one subshell case used a CLEAN file, so a guard that never read the file
+>   at all scored the same as one that read it and found nothing. The case that found it
+>   planted a key. **A control proves nothing about a path it does not exercise.**
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
