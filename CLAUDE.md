@@ -1186,6 +1186,42 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   correcting the body claim above -- a content flag named beside an expansion. Reworded
 >   (rule 9), never loosened, and counted because the cry-wolf cost is only honest when it
 >   is counted on oneself.
+>   **THE REPORT HAD THE MECHANISM RIGHT AND THE DIRECTION WRONG, FOR THE FOURTH TIME**
+>   [MEASURED 2027-01-01, filed by review]. `readFlagTokens`' ATTACHED branches sliced the
+>   already-decoded word and handed the slice to `shellPath`, which decoded a SECOND time, so a
+>   name holding a backslash or a quote was stripped to a shorter one. The review called that a
+>   decoy scan at exit 0. It is not: the planted file is read too -- by the REGEX reader, which
+>   resolves it correctly -- so those cases BLOCK. The cost is a **FALSE BLOCK**: with the value
+>   only in the shorter-named file, a clean publish was REFUSED, in four spellings. **A
+>   REGRESSION of the commit that added the token reader**; main and the commit before it allow
+>   all four, 12/12 against its 8/12. The space-separated path was already right, because the
+>   `pathAt` fix one round earlier reads the RAW token -- so the defect was the one spelling that
+>   fix did not cover, which is this file's house defect inside the very function written to
+>   remove it.
+>   **Coverage that holds only because a SECOND reader gets it right is not coverage**, and that
+>   is why this was worth fixing at a low severity: if the regex reader were ever scoped
+>   differently, the attached spellings become a genuine wrong-file fail-open. Both directions
+>   are pinned. The fix needed no new rule -- `shellPath`'s `after` parameter exists for exactly
+>   this, to take the WHOLE raw word and the marker the path follows, so the quote and escape
+>   rules are applied once, to the word bash built. **A fix that looks like it needs new parsing
+>   is often a caller not using the mechanism that is already there.**
+>   **AND THE SIBLING WALK HAD THE FIX'S SIBLING DEFECT** [MEASURED 2027-01-01, filed by review].
+>   `invocationTokens` was taught that an operator inside a quoted substitution ends the INNER
+>   command; `ghSubcommands`, which asks the identical question a few lines away, kept the bare
+>   test. So an operator written between `gh <noun>` and its verb -- where gh's own help puts
+>   `-R owner/repo` -- ended the verb search early, the gate armed on nothing and **no reader ran
+>   at all**, the widest failure available here. **PRE-EXISTING in outcome, by a DIFFERENT
+>   mechanism, and only running main says so**: main scores 0/4, failing even the no-operator
+>   control, because it does not lift substitution interiors at all. So the lifting commit fixed
+>   the control and left the three operator shapes -- an incomplete fix, not a regression, and
+>   both flattering readings were available. One predicate (`endsCommandAt`) now, so a third
+>   caller is a call.
+>   **THE SWEEP ATE A CODE CHANGE, WHICH IS A NEW COST OF AN OLD MISTAKE.** This file already
+>   records that two instruments must not share a file one of them rewrites, after jest read a
+>   guard the sweep was swapping. This time the sweep's own restore step overwrote the WORKING
+>   TREE and silently removed the shared-predicate fix; the tell was a `grep -c` returning 0 for
+>   a function added minutes earlier. A reading can be re-taken, an unnoticed revert ships.
+>   **Check the tree still holds your change after any tool that writes to it.**
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

@@ -3080,3 +3080,110 @@ describe('the comment mask knows ANSI-C quoting', () => {
     expect(runIn(plant48(false), `gh pr create --title 'a' # b ${BODY48} f.md`).code).toBe(0);
   });
 });
+
+describe('an attached content value is decoded once, not twice', () => {
+  // `word` is already decoded, so slicing it and handing the slice to shellPath decoded a
+  // SECOND time: a name holding a backslash or a quote was stripped to a shorter one and a
+  // clean file of THAT name was read as well.
+  //
+  // The review filed this as a decoy-scan at exit 0. MEASURED, the direction is the other
+  // one -- the planted file is read too (the regex reader resolves it correctly), so those
+  // cases block. The cost is a FALSE BLOCK: with the value only in the decoy, a clean
+  // publish was refused. A REGRESSION of the commit that added the token reader; main and
+  // the commit before it allow all four.
+  //
+  // Coverage that holds only because a SECOND reader gets it right is not coverage -- it
+  // disappears the moment that reader is scoped differently -- so both directions are
+  // pinned here.
+  const PLANTED49 = `sb_secret_${'Jt4Qy7Nw2Bk9Mz1Hx6Pd3Rf8Vg5Lc0Su2Ae7Zo4D'}`;
+  const BODY49 = `--body${'-'}file`;
+  const F49 = `-${'F'}`;
+
+  // the name gh receives, and the shorter name a second decode produces
+  const PAIRS: Array<[string, string, string]> = [
+    ['backslash', 'a\\b.md', 'ab.md'],
+    ['double quote', 'say"x.md', 'sayx.md'],
+  ];
+
+  const plant49 = (real: string, decoy: string, valueInReal: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-attached-'));
+    writeFileSync(join(r, real), valueInReal ? `${PLANTED49}\n` : 'nothing of interest\n');
+    writeFileSync(join(r, decoy), valueInReal ? 'nothing of interest\n' : `${PLANTED49}\n`);
+    return r;
+  };
+
+  const SPELLINGS: Array<[string, (n: string) => string]> = [
+    ['attached long', (n) => `gh pr create --title t ${BODY49}='${n}'`],
+    ['attached short', (n) => `gh pr create --title t ${F49}'${n}'`],
+  ];
+
+  for (const [nlabel, real, decoy] of PAIRS) {
+    for (const [slabel, make] of SPELLINGS) {
+      it(`allows a clean publish when only the shorter name holds a value: ${nlabel}, ${slabel}`, () => {
+        expect(runIn(plant49(real, decoy, false), make(real)).code).toBe(0);
+      });
+
+      it(`CONTROL: still blocks when the published file holds it: ${nlabel}, ${slabel}`, () => {
+        expect(runIn(plant49(real, decoy, true), make(real)).code).toBe(2);
+      });
+    }
+  }
+
+  it('CONTROL: the space-separated spelling was already correct and stays correct', () => {
+    const [, real, decoy] = PAIRS[0] as [string, string, string];
+    const command = `gh pr create --title t ${BODY49} '${real}'`;
+    expect(runIn(plant49(real, decoy, false), command).code).toBe(0);
+    expect(runIn(plant49(real, decoy, true), command).code).toBe(2);
+  });
+});
+
+describe('both walks agree about what ends a command', () => {
+  // bash runs the interior of a quoted `$(...)` as its own command, so an operator there
+  // ends the INNER command, not the outer one. invocationTokens was taught that one commit
+  // ago; ghSubcommands, which asks the identical question a few lines away, kept the bare
+  // test -- so an operator inside a quoted substitution written between `gh <noun>` and its
+  // verb (where gh's own help puts `-R owner/repo`) ended the verb search early. The gate
+  // armed on nothing and NO READER RAN, the widest failure available here.
+  //
+  // PRE-EXISTING in outcome, by a different mechanism: main scores 0/4 on these, failing
+  // even the no-operator control, because it does not lift substitution interiors at all.
+  // So this is not a regression of the commit that added the lifting -- that commit fixed
+  // the control and left the three operator shapes, which is an incomplete fix.
+  //
+  // There is one predicate now, so a third caller is a call rather than a copy.
+  const PLANTED50 = `sb_secret_${'Wd6Fk1Ns8Bt3My7Qz2Hp9Rv4Lg0Xc5Ju3Ae8Zo1R'}`;
+  const BODY50 = `--body${'-'}file`;
+
+  const plant50 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-verbwalk-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED50}\n`);
+    return r;
+  };
+
+  // `gh pr -R <owner/repo> create --help` prints the same help as `gh pr create --help`,
+  // so the flag-before-verb spelling is ordinary usage, and `bash -n` parses each of these.
+  const inner = (op: string): string =>
+    `gh pr -R "$(echo o ${op} echo r)" create --title t ${BODY50} f.md`;
+
+  it.each([
+    ['&&', inner('&&')],
+    [';', inner(';')],
+    ['|', inner('|')],
+  ])('an operator inside a quoted substitution does not end the verb search: %s', (_op, command) => {
+    expect(runIn(plant50(false), command).code).toBe(2);
+  });
+
+  it.each([
+    ['&&', inner('&&')],
+    [';', inner(';')],
+    ['|', inner('|')],
+  ])('CONTROL: a clean file at the same spelling publishes: %s', (_op, command) => {
+    expect(runIn(plant50(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: the same command with no operator inside was already read', () => {
+    const command = `gh pr -R "$(echo or)" create --title t ${BODY50} f.md`;
+    expect(runIn(plant50(false), command).code).toBe(2);
+    expect(runIn(plant50(true), command).code).toBe(0);
+  });
+});

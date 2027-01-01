@@ -898,7 +898,7 @@ function ghSubcommands(toks, raw = toks) {
     const verbs = PUBLISHING_SUBCOMMANDS[toks[i]];
     let found = 0;
     for (let j = i + 1; j < toks.length; j += 1) {
-      if (isShellBoundary(toks[j], raw[j])) break; // a later command's verb is not this one's
+      if (endsCommandAt(toks, raw, j)) break; // a later command's verb is not this one's
       // THE ALIAS IS RESOLVED HERE, AT THE ONE PLACE THE VERB IS RECORDED, AND NOT BY
       // ADDING `new` TO EVERY LIST ABOVE [MEASURED 2027-01-01, filed by review]. Adding
       // it to the lists arms the gate and leaves `POSITIONAL`, which looks up
@@ -987,13 +987,25 @@ function isShellBoundary(unq, raw) {
   return shellWord(raw ?? unq).bareStart && SHELL_BOUNDARY.test(unq);
 }
 
-function invocationTokens(toks, from, raw = toks) {
-  // `raw.inner` marks tokens lifted out of a quoted substitution: their operators belong
-  // to that inner command, not to this invocation. See tokenize().
+// Does token `j` end the command being read? `raw.inner` marks tokens lifted out of a
+// quoted substitution by tokenize(): bash runs that interior as its OWN command, so an
+// operator there ends the INNER command and not this one.
+//
+// BOTH WALKS ASK THIS, AND ONLY ONE WAS TAUGHT IT [MEASURED 2027-01-01, filed by review].
+// invocationTokens learned the rule one commit ago; ghSubcommands, which asks the identical
+// question and sits a few lines away, kept the bare test -- so an operator inside a quoted
+// substitution written between `gh <noun>` and its verb (which is where gh's own help puts
+// `-R owner/repo`) ended the verb search early. The gate then armed on nothing and NO READER
+// RAN, the widest failure available here. Adding the instance instead of the rule is this
+// repo's house defect, so there is one predicate now and a third caller is a call.
+function endsCommandAt(toks, raw, j) {
   const inner = raw.inner ?? new Set();
-  const end = toks.findIndex(
-    (t, i) => i > from && !inner.has(i) && isShellBoundary(t, raw[i]),
-  );
+  return !inner.has(j) && isShellBoundary(toks[j], raw[j]);
+}
+
+function invocationTokens(toks, from, raw = toks) {
+  const inner = raw.inner ?? new Set();
+  const end = toks.findIndex((t, i) => i > from && endsCommandAt(toks, raw, i));
   return toks.slice(from, end === -1 ? toks.length : end);
 }
 
@@ -1904,12 +1916,29 @@ function gatherText(cmd) {
       };
       for (const flag of flags) {
         if (word === flag) { hit = flag; rest = pathAt(next(i)); break; }
-        if (word.startsWith(`${flag}=`)) { hit = flag; rest = shellPath(word.slice(flag.length + 1)); break; }
+        // DECODE ONCE. `word` is already decoded, so slicing it and handing the slice to
+        // shellPath decoded a SECOND time: a name holding a backslash or a quote was
+        // stripped to a shorter one, and a clean file of THAT name was read as well.
+        // shellPath's `after` exists for exactly this -- hand it the whole RAW word and
+        // name the marker the path follows, so the quote and escape rules are applied
+        // once, to the word bash actually built. [MEASURED 2027-01-01, filed by review]
+        if (word.startsWith(`${flag}=`)) {
+          hit = flag;
+          rest = shellPath(rawTokens[i] ?? word, null, `${flag}=`);
+          break;
+        }
       }
       if (hit === null && short) {
         // Clustered and attached short forms, e.g. `-dF notes.md` and `-Fnotes.md`.
         const m = short.exec(word);
-        if (m) { hit = label ?? m[0]; rest = m[1] === '' ? pathAt(next(i)) : shellPath(m[1]); }
+        if (m) {
+          hit = label ?? m[0];
+          // Same single decode for the attached short value. The marker is the flag
+          // prefix of the DECODED word, and `after` looks for it in shellPath's own
+          // decoding of the raw token, so a flag spelt across quoted runs still matches.
+          const marker = word.slice(0, word.length - (m[1] ?? '').length);
+          rest = m[1] === '' ? pathAt(next(i)) : shellPath(rawTokens[i] ?? word, null, marker);
+        }
       }
       if (hit === null) continue;
       // The same lexical skip the regex reader applies, so the two agree about what is a
