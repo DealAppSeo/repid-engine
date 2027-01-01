@@ -15,6 +15,7 @@ import {
 } from '../services/peer-verify-consensus';
 import crypto from 'crypto';
 import { agentVoteKeys, voteText } from '../config/agent-vote-keys';
+import { restrictedAgents, restrictedVoteText, verifyRestrictedVote } from '../config/restricted-agents';
 import rateLimit from 'express-rate-limit';
 
 // /respond rate limit, keyed on the AUTHENTICATED principal (authMiddleware sets
@@ -188,23 +189,26 @@ router.post('/respond', respondLimiter, async (req: Request, res: Response) => {
     // An API key that belongs to one agent can vote only as that agent. There is no voting for someone else, even
     // with a grant: a panel counts independent judgments, so one agent must never supply two of them.
     const voterId = verifierUuid.toLowerCase();
-    const caller = (req as any).agent_id;
-    if (caller && String(caller).toLowerCase() !== voterId) {
+    const callers = [(req as any).restrictedAgent?.id, (req as any).agent_id].filter(Boolean);
+    if (callers.some((c) => String(c).toLowerCase() !== voterId)) {
       return res.status(403).json({ error: 'This API key belongs to a different agent; an agent can vote only as itself' });
     }
+    // An agent with its own key signs text that names it, so the secret the others share cannot vote for it.
+    // A malformed list refuses every vote: we could not tell who is on it.
+    let restricted;
     let ownKey: crypto.KeyObject | undefined;
     try {
+      restricted = restrictedAgents().get(voterId);
       ownKey = agentVoteKeys().get(voterId);
     } catch (e: any) {
       console.error(`[peer-verify/respond] ${e.message}`);
       return res.status(503).json({ error: 'The list of agent keys is unreadable; peer verdicts are refused (fail closed)' });
     }
-    const check = ownKey
-      ? {
-          configured: true,
-          valid: crypto.verify(null, Buffer.from(voteText({ queueId: queue_id, verifierId: voterId, responseId: verifier_response_id, verdict })), ownKey, Buffer.from(signature, 'hex')),
-          matched_via: 'agent-key' as const,
-        }
+    const vote = { queueId: queue_id, verifierId: voterId, responseId: verifier_response_id, verdict };
+    const check = restricted
+      ? { configured: true, valid: verifyRestrictedVote(restricted, restrictedVoteText(vote), signature), matched_via: 'agent-key' as const }
+      : ownKey
+      ? { configured: true, valid: crypto.verify(null, Buffer.from(voteText(vote)), ownKey, Buffer.from(signature, 'hex')), matched_via: 'agent-key' as const }
       : verifyPeerSignature(`${queue_id}:${verifier_response_id}:${verdict}`, signature);
     if (!check.configured) {
       return res.status(503).json({
@@ -216,6 +220,27 @@ router.post('/respond', respondLimiter, async (req: Request, res: Response) => {
         `[peer-verify/respond] signature reject queue_id=${queue_id} verifier=${verifierName}`
       );
       return res.status(401).json({ error: 'Invalid verifier signature' });
+    }
+    if (restricted) {
+      // Five failed queries in a row close the shared client in direct-pg to every caller for five minutes, so
+      // a value Postgres would reject must not become a query. The agent chooses all three.
+      const { provider } = req.body;
+      const queueOk = (typeof queue_id === 'number' && Number.isSafeInteger(queue_id) && queue_id > 0)
+        || (typeof queue_id === 'string' && /^[1-9]\d{0,14}$/.test(queue_id));
+      if (!queueOk || typeof verifier_response_id !== 'string' || !UUID_RE.test(verifier_response_id)
+        || (provider != null && (typeof provider !== 'string' || !/^[\w.:/-]{1,64}$/.test(provider)))) {
+        return res.status(400).json({ error: 'queue_id, verifier_response_id or provider is malformed' });
+      }
+      // The reader gives each verifier a task naming the queue row. Without one, a taken-over agent could
+      // settle any open review. A failed lookup throws, and nothing is recorded.
+      const given = await pgQuery(
+        `SELECT 1 AS ok FROM peer_verification_queue pq JOIN trinity_tasks t ON t.created_at >= pq.created_at
+            AND t.task_type = 'peer_verify' AND t.agent_assigned = $2 AND t.metadata->>'peer_verification_queue_id' = pq.id::text
+          WHERE pq.id = $1 LIMIT 1`,
+        [queue_id, verifierName],
+        { label: 'restricted-vote-assignment', retries: 1, timeoutMs: 2000 }
+      );
+      if (!given.length) return res.status(403).json({ error: 'A restricted agent can vote only on reviews assigned to it' });
     }
 
     // =========================================================================

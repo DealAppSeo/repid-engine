@@ -417,6 +417,7 @@ helmet()
 → express.json(...)                       1mb body limit
 → attestationExtractorMiddleware          reads an optional RepID attestation header
 → globalRateLimit()                       src/middleware/rate-limit.ts
+→ restrictedAgentGate                     confines a restricted agent's key; does nothing while RESTRICTED_AGENTS is unset
 → JSON parse-error handler                malformed JSON becomes a 400
 → fullAccountRouter                       ahead of the sanitizer on purpose
 → SQL-keyword sanitizer                   POST bodies only, with per-path exemptions

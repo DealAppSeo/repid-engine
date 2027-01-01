@@ -83,6 +83,7 @@ const MAX_FILE_BYTES = 2 * 1024 * 1024;
  * @type {Record<string, string>}
  */
 const ALLOWLIST = {
+  LOG_READ_URL: 'scripts/audit/tool-log-fingerprint.ts reads it; the registry covers src/ only',
   TRUSTRAILS_HMAC_SECRET:
     'No longer read by src/ since #1368 (the peer-verify verifier accepts PEER_VERIFY_HMAC_SECRET only). Still named in SPRINT_BOARD.md as the TrustRails (Vercel) secret, which is a different surface.',
   // ── composed / indirect src/ reads the generator cannot see ──────────────
