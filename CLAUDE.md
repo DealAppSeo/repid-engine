@@ -560,6 +560,41 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   positional one carried the four rounds of corrections that question took here. They
 >   share one function now. A fourth copy is how the house defect recurs — which this file
 >   has already recorded happening one commit after it named it.
+>   **AND THE SAME GUESS WAS STILL THERE ONE TOKEN ALONG, TWICE** [MEASURED 2027-01-01,
+>   filed by review]. Finding the verb by name fixed which token is read and left two
+>   one-character tests in place. The walk tested a flag's VALUE as a shell operator, so a
+>   quoted `;` passed to `-R` ENDED it and the gate called an ordinary publish
+>   not-publishing — no reader ran at all. And it took the FIRST verb name it met, so a
+>   `-R edit` before the real verb resolved to `edit`, and the positional reader, which
+>   looks up `release create`, found nothing and never opened the asset. The path rule had
+>   the same shape: it tested a token's first character for a quote and then cut at every
+>   delimiter, so an ESCAPED one (an ordinary file whose name contains a semicolon) was cut
+>   to a path that does not exist. **9/15 → 15/15, and PRE-EXISTING in every case** —
+>   identical on main and on every commit of this branch, so neither is a regression.
+>   **Both fixes delete the question rather than tune it, for the third and fourth time on
+>   this file.** A quote character is not part of a value, a backslash protects the
+>   character after it, and a delimiter is syntax only where it is neither quoted nor
+>   escaped: one walk (`shellWord`) answers all three, so the cases stop competing. At the
+>   gate, every verb candidate is recorded instead of the first — over-detecting is free
+>   there and nowhere else, since arming only means the readers run.
+>   **MEASURING EACH HALF SEPARATELY PAID FOR THE FOURTH TIME, AND IN THE OTHER
+>   DIRECTION.** The review called the escaped-delimiter shape a fail-open that scans a
+>   clean prefix decoy. Measured, it fails CLOSED — and REFUSES a clean file of that name,
+>   which is the cry-wolf cost this header warns about, not a leak. The fail-open it
+>   described is real one reader along, where a quote INSIDE a token — ordinary bash that
+>   publishes the concatenated name — ended the capture, so the guard scanned a clean decoy
+>   matching the prefix while the planted file published. **Half a finding can be wrong in
+>   the direction that sounds worse**, and both halves came from one wrong model, the
+>   signature this file already records.
+>   **THREE INSTRUMENT ERRORS IN ONE ROUND, ONE OF THEM NEW AND WORTH THE LINE.** Reading
+>   `tail -1` of a multi-guard probe reported the BASELINE's score for the third time. A
+>   probe handed a RELATIVE guard path while it runs in a temp directory exited 1 on every
+>   case and scored 0/7, which reads exactly like a catastrophic fail-open until you notice
+>   the clean control failed too. And two substitutions written to BREAK a mechanism
+>   silently did not match, so the suite stayed green on a mechanism that was never broken
+>   — **"green after breaking" and "the test measures nothing" are the same output**, and
+>   only asserting that the edit applied tells them apart. A red-first check needs its own
+>   control.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

@@ -2139,6 +2139,66 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
       }
     });
 
+    it('a flag VALUE is not a shell operator, and not the verb either', () => {
+      // `gh pr -R ';' create` and `gh release -R edit create` are both accepted by the
+      // real binary, which resolves the verb in each (checked with --help, bare spelling
+      // as the control, `-Q` as the negative control). The guard stopped its walk at the
+      // quoted `;` and took the first verb NAME it saw, so one shape blinded the gate
+      // entirely and the other sent the positional reader to the wrong pair.
+      const planted = `sb_secret_${'Qa2Ws3Ed4Rf5Tg6Yh7Uj8Ik9Ol0Pz1Xc2Vb3Nm'}`;
+      const d = mkdtempSync(join(tmpdir(), 'pg-verbval-'));
+      writeFileSync(join(d, 'f.md'), `${planted}\n`);
+      expect(runIn(d, `gh pr -R ';' create --title x --body-file f.md`).code).toBe(2);
+      expect(runIn(d, `gh issue -R ';' create --title x --body-file f.md`).code).toBe(2);
+      expect(runIn(d, `gh release -R ';' create v1 --notes-file f.md`).code).toBe(2);
+      expect(runIn(d, `gh release -R edit create v1 f.md`).code).toBe(2);
+      rmSync(d, { recursive: true, force: true });
+    });
+
+    it('CONTROL: a clean file, and a verb named only in a search, still allow', () => {
+      // Without these the fix above is indistinguishable from a guard that refuses every
+      // command carrying a quoted argument, or that arms on any word in any position.
+      const d = mkdtempSync(join(tmpdir(), 'pg-verbval-ok-'));
+      writeFileSync(join(d, 'f.md'), 'nothing of interest\n');
+      expect(runIn(d, `gh pr -R ';' create --title x --body-file f.md`).code).toBe(0);
+      expect(runIn(d, `gh pr list --search create`).code).toBe(0);
+      rmSync(d, { recursive: true, force: true });
+    });
+
+    it('every verb candidate is recorded, so a later pair is still found', () => {
+      expect(guard.ghSubcommands('gh release -R edit create v1 f.md'.split(' '))).toEqual([
+        { noun: 'release', verb: 'edit', nounAt: 1, verbAt: 3 },
+        { noun: 'release', verb: 'create', nounAt: 1, verbAt: 4 },
+      ]);
+    });
+
+    it('a quote INSIDE a token does not end the =@ value at a clean decoy', () => {
+      // `-F body=@pre"fix.md"` publishes `prefix.md`. The capture stopped at the quote,
+      // so the guard resolved a clean `pre` beside it and allowed — a scan of the wrong
+      // file, which looks exactly like a clean scan.
+      const planted = `sb_secret_${'Mn3Bv4Cx5Zl6Kj7Hg8Fd9Sa0Pq1Wo2Ei3Ru4Ty'}`;
+      const d = mkdtempSync(join(tmpdir(), 'pg-interior-'));
+      writeFileSync(join(d, 'prefix.md'), `${planted}\n`);
+      writeFileSync(join(d, 'pre'), 'nothing of interest\n');
+      expect(runIn(d, `gh api repos/o/r -X POST -F body=@pre"fix.md"`).code).toBe(2);
+      rmSync(d, { recursive: true, force: true });
+    });
+
+    it('an ESCAPED delimiter is part of the name, in both directions', () => {
+      // `f\;.md` is an ordinary file named `f;.md`. Cutting at the `;` produced a path
+      // that does not exist, so a CLEAN file of that name was REFUSED — the cry-wolf
+      // failure — while the planted one blocked only by failing closed.
+      const planted = `sb_secret_${'Gh5Jk6Lp7Zx8Cv9Bn0Mq1We2Rt3Yu4Io5Pa6Sd'}`;
+      const d = mkdtempSync(join(tmpdir(), 'pg-esc-'));
+      writeFileSync(join(d, 'f;.md'), `${planted}\n`);
+      writeFileSync(join(d, 'my notes.md'), `${planted}\n`);
+      expect(runIn(d, `gh api repos/o/r -X POST -F body=@f\\;.md`).code).toBe(2);
+      expect(runIn(d, `gh api repos/o/r -X POST -F body=@my\\ notes.md`).code).toBe(2);
+      writeFileSync(join(d, 'f;.md'), 'nothing of interest\n');
+      expect(runIn(d, `gh api repos/o/r -X POST -F body=@f\\;.md`).code).toBe(0);
+      rmSync(d, { recursive: true, force: true });
+    });
+
     it('the table is a table, so a new subcommand is a row and not a regex', () => {
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
         'api',

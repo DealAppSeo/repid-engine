@@ -373,6 +373,14 @@
  * 1/10 on main, 3/10 before the unmask, 4/10 with it, 7/10 with the path rule, 10/10 here
  * -- monotonic, so every round improved something and none went backwards.
  *
+ * THE SHELL ANSWERS BOTH QUESTIONS THIS FILE KEPT GUESSING AT [MEASURED 2027-01-01].
+ * Two readers each looked at one character to decide something bash defines exactly: the
+ * verb walk tested a flag's VALUE as a shell operator and took the first verb NAME as the
+ * verb, and the path rule tested a token's first character for a quote and then cut at
+ * every delimiter. `shellWord` and a candidate list replace both. Neither is a new idea
+ * here -- it is the third and fourth place on this file where deleting the guess, rather
+ * than tuning it, was the fix.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -660,7 +668,7 @@ const GH_TOKEN = /(?:^|[(`;&|])(?:[^\s]*\/)?gh$/;
  */
 const isGhToken = (t) => GH_TOKEN.test(t) || GH_TOKEN.test(t.replace(/[)`'"]+$/, ''));
 
-function ghSubcommands(toks) {
+function ghSubcommands(toks, raw = toks) {
   const out = [];
   const ghAt = toks.findIndex((t) => isGhToken(t));
   if (ghAt === -1) return out;
@@ -686,16 +694,39 @@ function ghSubcommands(toks) {
     // and a command with no content flag then reads nothing and allows. `gh pr list
     // --search create` arms the gate and exits 0, which a control pins -- the cost is a
     // few wasted microseconds, against a gate that saw nothing at all.
+    // AND THE SAME GUESS CAME BACK ONE TOKEN ALONG [MEASURED 2027-01-01, filed by
+    // review]. Two questions were still being answered by looking at one token at a
+    // time. (1) A flag's VALUE was tested as a shell operator, so `gh pr -R ';' create`
+    // -- a quoted argument, which bash never treats as syntax -- ENDED the walk, the
+    // verb came back null, and the gate called an ordinary publish not-publishing: no
+    // reader ran at all, the widest failure available here. (2) The FIRST verb name
+    // found was taken as THE verb, so `gh release -R edit create v1 <file>` resolved to
+    // `edit` and the positional reader, which looks up `release create`, found nothing
+    // and never opened the asset. Four shapes, exit 0 on a planted key, and PRE-EXISTING
+    // -- 9/15 identically on main and on every commit of this branch.
+    //
+    // Both stop being guesses the same way. A delimiter that BEGINS inside quotes is an
+    // argument, which is the rule `shellWord` already applies one level down, so the
+    // walk is handed the raw tokens as well. And every verb candidate is recorded rather
+    // than the first: the gate arms if any of them publishes, and the positional reader
+    // finds the pair it is looking for wherever it sits. Over-detecting is free HERE and
+    // nowhere else -- arming only means the readers run, and a command with no content
+    // flag then reads nothing and allows, which a control pins.
     const verbs = PUBLISHING_SUBCOMMANDS[toks[i]];
-    let verbAt = -1;
+    let found = 0;
     for (let j = i + 1; j < toks.length; j += 1) {
-      if (SHELL_BOUNDARY.test(toks[j])) break; // a later command's verb is not this one's
-      if (verbs.includes(toks[j])) { verbAt = j; break; }
+      const quoted = /^["']/.test(raw[j] ?? toks[j]);
+      if (!quoted && SHELL_BOUNDARY.test(toks[j])) break; // a later command's verb is not this one's
+      if (verbs.includes(toks[j])) {
+        out.push({ noun: toks[i], verb: toks[j], nounAt: i, verbAt: j });
+        found += 1;
+      }
     }
+    if (found > 0) continue;
     // verbAt travels with the verb so the positional reader cannot look it up again and
     // disagree -- the mistake this file already made twice, once with a regex beside a
     // token walk and once with two spellings of the same token list.
-    out.push({ noun: toks[i], verb: verbAt === -1 ? null : toks[verbAt], nounAt: i, verbAt });
+    out.push({ noun: toks[i], verb: null, nounAt: i, verbAt: -1 });
   }
   return out;
 }
@@ -770,8 +801,9 @@ function hasContentArgument(toks) {
 }
 
 function isPublishing(cmd) {
-  const toks = tokenize(cmd).map(unquote);
-  for (const hit of ghSubcommands(toks)) {
+  const raw = tokenize(cmd);
+  const toks = raw.map(unquote);
+  for (const hit of ghSubcommands(toks, raw)) {
     const { noun, verb } = hit;
     if (noun === 'api') {
       // A METHOD SPELLING IS NOT THE ONLY WAY gh api PUBLISHES [MEASURED 2027-01-01].
@@ -913,17 +945,63 @@ const BODY_FILE_FLAGS = ['--body-file', '--notes-file'];
  * It is one function now, because adding the instance instead of the rule is this file's
  * house defect and a fourth copy of four rounds of corrections is how it recurs.
  *
- * Quoted: the literal only. bash hands `gh` the name with its delimiters, so a cut path is
- * a file that does NOT publish, and scanning it is the wrong-file failure with the sides
- * swapped. Unquoted: the cut, since that is what gh receives, with the literal as a
- * fallback for when the cut resolves to nothing, where it can only add coverage. Cut at
- * the FIRST delimiter, never from the end: an operator that continues the token leaves the
- * path buried mid-token (`f.md)|cat`).
+ * The rule is bash's own, and `shellWord` below is where it lives: a quote character is
+ * not part of the value, a backslash protects the character after it, and a delimiter is
+ * syntax only where it is neither quoted nor escaped. Cut at the FIRST such delimiter,
+ * never from the end: an operator that continues the token leaves the path buried
+ * mid-token (`f.md)|cat`).
  */
-function shellPath(token, base) {
-  if (/^["']/.test(token)) return base;
-  const cut = base.split(/[)`;&|<>]/)[0] ?? '';
-  return resolveCandidate(cut).kind === 'absent' ? base : cut;
+const SHELL_DELIM = ')`;&|<>';
+
+/**
+ * The token as bash would hand it over: its literal value, and where its value would END
+ * if a delimiter in it is really syntax.
+ *
+ * This replaces a `/^["']/` test plus a `split` on delimiter characters, which answered
+ * the question by looking at the token's FIRST character and then at every delimiter
+ * regardless of context. Measured consequences of that guess, both PRE-EXISTING on main:
+ * an ESCAPED delimiter (`f\;.md`, an ordinary file named `f;.md`) was cut to a path that
+ * does not exist, so a CLEAN file of that name was REFUSED; and a quote INSIDE a token
+ * (`pre"fix.md"`) ended the old `=@` capture early, so the guard resolved a clean `pre`
+ * sitting beside the planted `prefix.md` and allowed the publish -- a scan of the wrong
+ * file, which reads exactly like a clean scan.
+ *
+ * Both are the same defect as every other one on this file: a heuristic standing in for a
+ * question the shell already answers. A quote character is not part of the value, a
+ * backslash protects the character after it, and a delimiter is syntax only where it is
+ * neither quoted nor escaped. One walk answers all three, so the cases stop competing.
+ */
+function shellWord(token) {
+  let literal = '';
+  let cutAt = -1;
+  let q = null;
+  for (let i = 0; i < token.length; i += 1) {
+    const ch = token[i];
+    if (q !== "'" && ch === '\\' && i + 1 < token.length) {
+      literal += token[i + 1]; // escaped: part of the NAME, never syntax
+      i += 1;
+      continue;
+    }
+    if (q === null && (ch === '"' || ch === "'")) { q = ch; continue; }
+    if (q !== null && ch === q) { q = null; continue; }
+    if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
+    literal += ch;
+  }
+  return { literal, cut: cutAt === -1 ? literal : literal.slice(0, cutAt) };
+}
+
+function shellPath(token, splitAt = null) {
+  let { literal, cut } = shellWord(token);
+  if (splitAt) {
+    literal = literal.split(splitAt)[0] ?? '';
+    cut = cut.split(splitAt)[0] ?? '';
+  }
+  // No unquoted, unescaped delimiter: there is nothing to cut, which is what makes the
+  // quoted and escaped cases correct without a rule of their own. Otherwise prefer the
+  // cut -- that is the word gh received -- and keep the literal as a fallback for when
+  // the cut resolves to nothing, where it can only add coverage.
+  if (cut === literal) return literal;
+  return resolveCandidate(cut).kind === 'absent' ? literal : cut;
 }
 
 function gatherText(cmd) {
@@ -1181,7 +1259,7 @@ function gatherText(cmd) {
         // wrong-file shape, which reads exactly like a clean scan. INCOMPLETE FIX, not a
         // regression: main and the two commits before fail it identically (1/10, 3/10,
         // 4/10, this 5/10 -- monotonic, so every round improved and none regressed).
-        const value = shellPath(m[1], unquote(m[1]));
+        const value = shellPath(m[1]);
         // Not a path at all: another reader's job. See the -F call site.
         if (skip && skip.test(value)) continue;
         readInto(label, value);
@@ -1329,7 +1407,7 @@ function gatherText(cmd) {
   // `toks`, so the positional loop below keeps the RAW token it needs for its quoting
   // rule. PRE-EXISTING: main fails these three shapes too.
   const unqToks = toks.map(unquote);
-  const named = ghSubcommands(unqToks);
+  const named = ghSubcommands(unqToks, toks);
   for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
     const hit = named.find((c) => c.noun === noun && c.verb === verb);
     if (!hit) continue;
@@ -1430,7 +1508,7 @@ function gatherText(cmd) {
       // scanning it is the wrong-file failure again with the sides swapped.
       // Unquoted: the cut, since that is what gh receives; the literal stays a fallback
       // for when the cut resolves to nothing, where it can only add coverage.
-      const raw = shellPath(t, base); // the rule above; `stripped` is its cut, inlined there
+      const raw = shellPath(t, splitLabel ? '#' : null); // the one rule, escapes and interior quotes included
       const found = resolveCandidate(raw);
       // 'absent' is KNOWN LIMIT 4: a bare token may be a flag's value or prose, and
       // refusing every unrecognised word is the cry-wolf failure. 'special' is NOT that
@@ -1486,9 +1564,12 @@ function gatherText(cmd) {
     // right: quoting the flag cannot hide this one, because the match is anchored to the
     // `=@` marker rather than to the flag. Measuring each half separately is what kept
     // that verdict honest -- and is also why the other half came back a round later.
-    for (const m of cmd.matchAll(/=["']?@("[^"]*"|'[^']*'|[^\s'"]+)/g)) {
-      const tok = m[1];
-      readInto('gh api field =@', shellPath(tok, unquote(tok)));
+    // The capture takes the WHOLE remaining word and lets `shellWord` decide what of it
+    // is the value. It used to stop at the first quote character, so `=@pre"fix.md"` --
+    // ordinary bash that publishes `prefix.md` -- was read as `pre`, and a clean decoy of
+    // that name was scanned instead while the planted file published at exit 0.
+    for (const m of cmd.matchAll(/=["']?@(\S+)/g)) {
+      readInto('gh api field =@', shellPath(m[1]));
     }
     readFlagValue('--input');
   }
