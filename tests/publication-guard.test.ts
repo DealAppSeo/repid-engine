@@ -1509,6 +1509,74 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('stdin spelling, and the gate reading CONTENT rather than a method — 2027-01-01', () => {
+  // Two findings from review 19, both measured, both PRE-EXISTING (main fails each the
+  // same way), and both with their own controls because a crash in this hook blocks
+  // everything and therefore looks exactly like a correct refusal.
+  const PLANTED9 = `sb_secret_${'Mk9Pl3Qa7Zs1Xd5Cf8Vg2Bh6Nj0Tr4Yu8Iw2Oe6L'}`;
+
+  describe('a QUOTED `-` is still gh stdin', () => {
+    // The refusal compared the RAW token, so ordinary quoting of gh's documented stdin
+    // spelling fell through to the positional reader, resolved to nothing and was
+    // SKIPPED -- piped content published at exit 0 while the bare `-` refused.
+    it('refuses the bare spelling, as the control', () => {
+      expect(run(`gh gist create -`).code).toBe(2);
+    });
+
+    it.each([
+      ['double-quoted', '"-"'],
+      ['single-quoted', "'-'"],
+    ])('refuses a %s `-`', (_label, tok) => {
+      expect(run(`gh gist create ${tok}`).code).toBe(2);
+    });
+
+    it('refuses a quoted `-` in a release positional too', () => {
+      expect(run(`gh release create v1 "-"`).code).toBe(2);
+    });
+  });
+
+  describe('gh api publishes by CONTENT, not by a method spelling', () => {
+    // gh's help: the default method is GET "and POST if any parameters were added".
+    // Measured against the live CLI, because the help attaches that switch to request
+    // PARAMETERS and leaves `--input` looking like a GET -- it is not.
+    const plant = (r: string) => {
+      writeFileSync(join(r, 'f.md'), `${PLANTED9}\n`);
+      return r;
+    };
+
+    it.each([
+      ['--input with no method flag',   (f: string) => `gh api  repos/o/r/issues --input ${f}`],
+      ['-F =@ with no method flag',     (f: string) => `gh api  repos/o/r/issues -F body=@${f}`],
+      ['--field =@ with no method flag', (f: string) => `gh api  repos/o/r/issues --field body=@${f}`],
+      ['an explicit -X POST, as the control', (f: string) => `gh api  -X POST repos/o/r/issues --input ${f}`],
+    ])('blocks %s', (_label, build) => {
+      const r = plant(mkdtempSync(join(tmpdir(), 'pg-api-')));
+      expect(runIn(r, build('f.md')).code).toBe(2);
+    });
+
+    // CONTROLS. Without these a guard that refused every `gh api` on sight would pass
+    // every assertion above, and so would one that crashed.
+    it.each([
+      ['--method GET sends parameters as a query string', 'gh api  repos/o/r/issues --method GET -f state=open'],
+      ['-X GET likewise',                                  'gh api  repos/o/r/issues -X GET -f state=open'],
+      ['--method=GET likewise',                            'gh api  repos/o/r/issues --method=GET -f state=open'],
+      ['a plain read with no fields at all',               'gh api  repos/o/r/issues'],
+      ['--jq is not a content flag',                       'gh api  repos/o/r/issues --jq .name'],
+    ])('allows %s', (_label, cmd) => {
+      expect(run(cmd).code).toBe(0);
+    });
+
+    it('CONTROL: a clean file through an implicit POST is allowed, not refused', () => {
+      // The guard fails CLOSED when it throws, so a crash refuses every publish and
+      // mimics a correct block. The first probe of this fix read 8/8 on exactly that:
+      // a ReferenceError, nothing scanned. This case is what tells the two apart.
+      const r = mkdtempSync(join(tmpdir(), 'pg-api2-'));
+      writeFileSync(join(r, 'clean.md'), 'nothing secret here\n');
+      expect(runIn(r, `gh api  repos/o/r/issues -F body=@clean.md`).code).toBe(0);
+    });
+  });
+});
+
 describe('the entry gate finds `gh` in the spellings a SHELL produces — 2027-01-01', () => {
   // Filed against the entry-gate rewrite on merge, measured on the union of both
   // branches' gap lists. `toks.indexOf('gh')` wanted the token to BE `gh`, so a wrapper

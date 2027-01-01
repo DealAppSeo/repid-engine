@@ -255,6 +255,30 @@
  * to stand against an adversary who controls that process's input.
  *
  * ════════════════════════════════════════════════════════════════════════════════
+ * THE GATE ASKS THREE QUESTIONS, AND THE THIRD WAS ADDED 2027-01-01. Which subcommand
+ * publishes, how the command is SPELT, and -- for `gh api` -- whether it carries
+ * CONTENT at all. The first two were revisited; the third was never asked, so
+ * `gh api <path> -F body=@secret.md` spelt no method, matched nothing, and exited 0
+ * having scanned nothing. gh's own help settles it: the default method is GET "and POST
+ * if any parameters were added". Measured against the live CLI rather than read off
+ * that help, because the help attaches the switch to request PARAMETERS and leaves
+ * `--input` looking like a GET -- with `--input`, and with `-f x=1`, the same endpoint
+ * is classified a WRITE, while the bare path returns its JSON. The bare path is the
+ * negative control, and without it a 403 from a session policy says nothing at all.
+ * An explicit `--method GET` still wins, since that is gh's documented way to send
+ * parameters as a query string. PRE-EXISTING; four shapes this file's own probes had
+ * recorded as fail-open closed with it.
+ *
+ * AND A QUOTED `-` IS STILL STDIN. The positional reader's stdin refusal compared the
+ * RAW token while every other branch in that loop worked on the unquoted one, so `"-"`
+ * was neither refused nor read as a path: it resolved to nothing and was SKIPPED, and
+ * piped content published at exit 0 while the bare `-` refused as the control. The fix
+ * first named a const declared eleven lines further down, which threw, and the guard's
+ * own fail-CLOSED handler then refused EVERY publish -- so the planted cases still
+ * exited 2 and the probe read 8/8 on a guard that was scanning nothing. A CLEAN-file
+ * control is what separates a crash from a correct refusal, and it is why one sits
+ * beside every planted case in the tests.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -523,11 +547,62 @@ function hasMutatingMethod(toks) {
   return false;
 }
 
+const SAFE_METHOD = /^(GET|HEAD|OPTIONS)$/i;
+
+/** An explicit `--method GET`: gh's documented way to send parameters as a query string. */
+function hasExplicitSafeMethod(toks) {
+  for (let i = 0; i < toks.length; i += 1) {
+    const t = toks[i];
+    const joined = /^(?:--method|-[A-Za-z]*X)[=]?(.+)$/.exec(t);
+    if (joined && SAFE_METHOD.test(joined[1])) return true;
+    if ((t === '--method' || /^-[A-Za-z]*X$/.test(t)) && SAFE_METHOD.test(toks[i + 1] ?? '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Any argument that gives `gh api` a request body, in the spellings gh documents:
+ * the field flags (long, short and clustered) and `--input`. Their mere presence makes
+ * the request a publish, with no method flag anywhere in the command.
+ */
+function hasContentArgument(toks) {
+  return toks.some(
+    (t) =>
+      t === '--input' ||
+      t.startsWith('--input=') ||
+      t === '--field' ||
+      t === '--raw-field' ||
+      t.startsWith('--field=') ||
+      t.startsWith('--raw-field=') ||
+      /^-[A-Za-z]*[fF]$/.test(t) ||
+      /^-[A-Za-z]*[fF]=?\S*=/.test(t),
+  );
+}
+
 function isPublishing(cmd) {
   const toks = tokenize(cmd).map(unquote);
   for (const { noun, verb } of ghSubcommands(toks)) {
     if (noun === 'api') {
-      if (hasMutatingMethod(toks)) return true;
+      // A METHOD SPELLING IS NOT THE ONLY WAY gh api PUBLISHES [MEASURED 2027-01-01].
+      // The gate asked only how the method was SPELT, and `gh api <path> -F body=@f.md`
+      // spells none at all: gh's own help says the default method is GET "and POST if
+      // any parameters were added", so the publish is implicit in the content flags.
+      //
+      // Measured against the live CLI rather than read off the help, because the help
+      // attaches that switch to request PARAMETERS and leaves `--input` looking like a
+      // GET -- so the obvious reading is that `--input` does not publish. It does: with
+      // `--input`, and with `-f x=1`, this session's GitHub policy classifies the same
+      // endpoint as a WRITE, while the bare path returns its JSON as a GET. That bare
+      // path is the negative control, and without it the 403 says nothing at all -- a
+      // mistake this file records one level up.
+      //
+      // So the test is CONTENT, not spelling: an explicit non-mutating method still
+      // wins, because `--method GET` is the documented way to send parameters as a
+      // query string.
+      if (hasExplicitSafeMethod(toks)) continue;
+      if (hasMutatingMethod(toks) || hasContentArgument(toks)) return true;
       continue;
     }
     if (verb && PUBLISHING_SUBCOMMANDS[noun].includes(verb)) return true;
@@ -914,7 +989,20 @@ function gatherText(cmd) {
     let skipped = 0;
     for (const t of toks.slice(at + 1)) {
       // A bare `-` is not a flag here: it is gh's stdin spelling, handled by readInto.
-      if (t === '-') {
+      // UNQUOTE BEFORE COMPARING [MEASURED 2027-01-01]. This read the RAW token, so
+      // `"-"` and `'-'` -- ordinary quoting of gh's documented stdin spelling -- were
+      // neither refused as stdin nor read as a path: they fell through to the positional
+      // reader, resolved to nothing and were SKIPPED, so piped content published at exit
+      // 0 while the bare `-` refused as the control. PRE-EXISTING: main fails the same
+      // three shapes. Every other branch in this loop already works on `unq`; this one
+      // line did not, which is the anchoring mistake of this file in its smallest form.
+      // `unquote(t)`, not the `unq` below: that const is declared eleven lines down, and
+      // naming it here threw a temporal-dead-zone ReferenceError. The guard's own
+      // fail-CLOSED handler then refused EVERY publish, so the planted cases still
+      // exited 2 and the first probe of this fix read 8/8 -- green because nothing was
+      // scanned at all. The CLEAN-file controls are what caught it, which is the whole
+      // reason they are in the probes.
+      if (unquote(t) === '-') {
         readInto(label, '-');
         continue;
       }

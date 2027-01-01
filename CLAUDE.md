@@ -381,6 +381,30 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   above**: its one subshell case used a CLEAN file, so a guard that never read the file
 >   at all scored the same as one that read it and found nothing. The case that found it
 >   planted a key. **A control proves nothing about a path it does not exercise.**
+>   **THE THIRD QUESTION AT THE GATE WAS NEVER ASKED AT ALL** [MEASURED 2027-01-01].
+>   Which subcommand publishes, and how it is spelt, were both revisited above; whether a
+>   `gh api` call carries CONTENT was not. `gh api <path> -F body=@secret.md` spells no
+>   method, so it matched nothing and exited 0 — and gh's own help says the default method
+>   is GET "and POST if any parameters were added", which makes the publish implicit in the
+>   content flags. **PRE-EXISTING** (main fails it identically), and closing it turned four
+>   shapes this repo's own probes had recorded as fail-open. **Ask what a gate reads, not
+>   only what it matches** — the reading half goes stale silently, for the third time on
+>   this file.
+>   **The help text was wrong about `--input`, and measuring is what caught it.** The help
+>   attaches the POST switch to request PARAMETERS, so `--input` reads like a GET that does
+>   not publish; a first pass recorded the bot's finding as "half right" on exactly that
+>   reasoning. Measured: with `--input`, and with `-f x=1`, the same endpoint is classified
+>   a WRITE, while the bare path returns its JSON. **A primary source is still a claim**,
+>   and the bare path is the negative control without which a 403 from a session policy
+>   says nothing — the mistake this file already records one level up.
+>   **A GUARD THAT CRASHES LOOKS EXACTLY LIKE A GUARD THAT BLOCKS** [MEASURED 2027-01-01].
+>   The companion fix — a quoted `-` is still gh's stdin, so the refusal must compare the
+>   UNQUOTED token, as every other branch in that loop already did — first named a const
+>   declared eleven lines below it. That threw, the guard's own fail-CLOSED handler refused
+>   every publish, and the probe read **8/8 on a guard that scanned nothing**. The planted
+>   cases cannot tell the two apart; only the CLEAN-file controls can, and they are what
+>   caught it across four separate probes at once. **Fail-closed behaviour is the one place
+>   a green measurement is least trustworthy** — pair every planted case with a clean one.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
