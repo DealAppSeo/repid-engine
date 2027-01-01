@@ -359,17 +359,23 @@ describePg('an agent with its own database identity', () => {
     expect(await traces()).toBe(before);
   });
 
+  // 24 calls over a short while, and a cut-off point among them: once a random number have succeeded, however
+  // fast or slow the API is. A fixed delay raced nothing against the real PostgREST.
+  const spread = (call: (i: number) => ReturnType<typeof rpc>) => Array.from({ length: 24 }, async (_, i) => { await sleep(Math.random() * 60); return call(i); });
+  const someSucceeded = (calls: ReturnType<typeof rpc>[]) => new Promise<void>((done) => {
+    let left = 1 + Math.floor(Math.random() * 12);
+    for (const c of calls) void c.then((r) => { if (r.status < 300 && --left === 0) done(); });
+    void Promise.allSettled(calls).then(() => done());
+  });
+
   it('a halt set at a random moment leaves nothing to commit after it', async () => {
     let committed = 0;
     let refused = 0;
     for (let round = 0; round < 12; round++) {
       await halt(false);
       for (let i = 0; i < 8; i++) await task();
-      const calls = Array.from({ length: 24 }, async (_, i) => {
-        await sleep(Math.random() * 30);
-        return rpc(NAMES[i % 9], ...[ACTIONS[0], ACTIONS[2], ACTIONS[3]][i % 3][1](0, 0));
-      });
-      await sleep(Math.random() * 30);
+      const calls = spread((i) => rpc(NAMES[i % 9], ...[ACTIONS[0], ACTIONS[2], ACTIONS[3]][i % 3][1](0, 0)));
+      await someSucceeded(calls);
       await halt(true);
       const then = await traces();
       for (const r of await Promise.all(calls)) { if (r.status < 300) committed++; else refused++; }
@@ -497,13 +503,12 @@ describePg('an agent with its own database identity', () => {
       + (SELECT count(*) FROM tool_call_log WHERE tool_name = 'raced') AS n`)).n;
     for (let round = 0; round < 12; round++) {
       await owner.query(`UPDATE fleet_agents SET credential_id = 'cred-gcm', enabled = true WHERE agent_name = 'trinity-gcm'`);
-      const calls = Array.from({ length: 24 }, async (_, i) => {
-        await sleep(Math.random() * 30);
+      const calls = spread((i) => {
         if (i % 3 === 0) return rpc('gcm', 'fleet_create_task', { p: { description: 'raced' } });
         if (i % 3 === 1) return rpc('gcm', 'fleet_report', { p_kind: 'log', p: { action: 'raced', message: 'm' } });
         return rpc('gcm', 'fleet_log_tool_call', { p_tool: 'raced', p_input: {}, p_output_hash: 'h', p_repid: 1, p_confidence: 0.5, p_autonomy_tier: null, p_hitl_required: false, p_hitl_decision: null });
       });
-      await sleep(Math.random() * 30);
+      await someSucceeded(calls);
       await owner.query(round % 2 ? `UPDATE fleet_agents SET enabled = false WHERE agent_name = 'trinity-gcm'` : `UPDATE fleet_agents SET credential_id = 'cred-gcm-2' WHERE agent_name = 'trinity-gcm'`);
       const then = await wrote();
       for (const r of await Promise.all(calls)) { if (r.status < 300) committed++; else refused++; }
