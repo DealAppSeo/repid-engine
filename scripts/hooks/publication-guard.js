@@ -1349,7 +1349,16 @@ function gatherText(cmd) {
       // publish, so this branch traded a false block for a leak on one valid character.
       // Fourth time a matcher has been anchored to the author's idea of a separator
       // rather than to what the shell produces.
-      if (ch === '#' && (i === 0 || (i !== afterEsc && / |\t|\n|[;&|(]/.test(cmd[i - 1])))) {
+      // `|` AND `(` ARE NOT ALWAYS OPERATORS, AND INSIDE `[[ =~ ]]` THEY ARE REGEX
+      // [MEASURED 2027-01-01, filed by review]. A `#` after either was read as opening a
+      // comment, which masked to end of line and dropped a real content flag further
+      // along the SAME line: exit 0 on a planted key, in both spellings, where main
+      // blocks. bash's own word separators are space, tab and newline; `;` and `&`
+      // unambiguously end a command wherever they are unquoted. After a genuine pipe a
+      // `#` really does begin a comment, so dropping `|` and `(` costs the mask that
+      // case -- it now reads such a comment's text as real, which is the fail-CLOSED
+      // direction this guard documents and the direction main takes here.
+      if (ch === '#' && (i === 0 || (i !== afterEsc && / |\t|\n|[;&]/.test(cmd[i - 1])))) {
         const nl = cmd.indexOf('\n', i);
         const end = nl === -1 ? cmd.length : nl;
         for (; i < end; i++) mask[i] = 1; // a flag written in a comment is not used
@@ -1379,7 +1388,13 @@ function gatherText(cmd) {
   // what separated the halves: that reader matches the `=@` MARKER rather than the flag,
   // so quoting the flag cannot hide it. Both spellings blocked, before and after. A fix
   // there would have been a change with no defect under it.
-  const readFlagValue = (flag, label = flag, gap = '[=\\s]+', skip = null) => {
+  // A LINE CONTINUATION SEPARATES A FLAG FROM ITS VALUE, AND THE GAP DID NOT KNOW IT
+  // [MEASURED 2027-01-01, filed by review]. bash removes `\\` + newline outright, so a
+  // flag continued onto the next line reaches gh as the ordinary pair -- printf proves
+  // it. The gap wanted `[=\\s]+`, which the backslash is not, so the reader matched
+  // nothing and a planted key published at exit 0. A REGRESSION: main blocks it, by
+  // failing CLOSED. The default now accepts the continuation as the separator it is.
+  const readFlagValue = (flag, label = flag, gap = '(?:[=\\s]|\\\\\\n)+', skip = null) => {
     // WHETHER A QUOTE AFTER THE FLAG BELONGS TO THE FLAG OR TO THE VALUE IS DECIDED BY
     // WHERE THE QUOTED RUN BEGINS, not by what follows the quote. Three attempts, two of
     // them measured fail-opens, all because that question was answered from the wrong

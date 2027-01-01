@@ -806,6 +806,26 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   reader resolved a repo file that legitimately names the project ref. Fixed by rewording
 >   the input (LESSONS rule 9), and recorded because it is the cry-wolf cost this header
 >   warns about, measured on its own author again.
+>   **A LINE CONTINUATION IS A SEPARATOR, AND NOT EVERY `|` OR `(` IS AN OPERATOR**
+>   [MEASURED 2027-01-01, filed by review, BOTH REGRESSIONS of this branch]. bash removes
+>   `\\` + newline outright, so a flag continued onto the next line reaches gh as the
+>   ordinary pair -- `printf` prints `[--body-file][f.md]`. The reader's gap between a flag
+>   and its value wanted `[=\\s]+`, which a backslash is not, so it matched nothing and a
+>   planted key published at **exit 0**. And inside `[[ =~ ]]` a `|` or `(` is REGEX, not a
+>   shell operator, so a `#` after either opens no comment; the mask read one, masked to end
+>   of line and dropped a real content flag further along the SAME line, in both spellings.
+>   **main blocks all three, by failing CLOSED**, which is what made them regressions rather
+>   than standing gaps -- 6/8 against this branch's 5/8, and 8/8 after. The cost is stated:
+>   after a genuine pipe a `#` really does begin a comment, and the mask now reads that
+>   comment's text as real. Sixth and seventh separator mistakes on this file, both from
+>   deciding what ends a word without asking bash.
+>   **AND ONE OF THE SAME REPORT'S FINDINGS WAS STALE AGAINST THE BRANCH IT WAS FILED ON.**
+>   An ANSI-C quoted flag (`$'--body-file'`) was reported as publishing unscanned; measured,
+>   it BLOCKS here in both directions and **fails open on main**. It is now pinned as a
+>   control, so main's gap cannot be reintroduced quietly. A report names the commit it ran
+>   against, and on a branch that moves every few minutes that commit is often not HEAD --
+>   **re-measure a finding on the code you actually have before crediting or refuting it**,
+>   which cuts both ways: three of this report's findings were real and this one was not.
 >   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
 >   comment is still read, so a publish that the shell would never perform is refused. It is
 >   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —

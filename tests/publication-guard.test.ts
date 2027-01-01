@@ -2581,3 +2581,43 @@ describe('bash builds the word, and the binary has another name on Windows', () 
     expect(runIn(r, `weigh --title t --body-file f.md`).code).toBe(0);
   });
 });
+
+describe('a continuation separates, and not every |( is an operator', () => {
+  // Two shapes from review 35, both REGRESSIONS of this branch -- main blocks all three
+  // planted cases, by failing CLOSED. Verified against bash first [2027-01-01]:
+  //   printf '[%s]' --body-file \\<newline> f.md        -> [--body-file][f.md]
+  //   [[ $x =~ (a|#b) ]] && printf ... --body-file f.md -> the flag really is delivered
+  // bash removes a line continuation outright, and inside `[[ =~ ]]` a `|` or `(` is regex,
+  // so the `#` after one opens no comment. 5/8 before, 8/8 after.
+  const PLANTED38 = `sb_secret_${'Mn4Bv7Cx0Zl3Ka6Jh9Gf2Ds5Ap8Qw1Er4Ty7Ui0O'}`;
+
+  const plant38 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-cont-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED38}\n`);
+    return r;
+  };
+
+  it('a flag continued onto the next line still names its value', () => {
+    expect(runIn(plant38(false), `gh pr create --title t --body-file \\\n  f.md`).code).toBe(2);
+  });
+
+  it('CONTROL: the same continuation with a clean file is allowed', () => {
+    expect(runIn(plant38(true), `gh pr create --title t --body-file \\\n  f.md`).code).toBe(0);
+  });
+
+  it.each([
+    ['pipe', '(a|#b)'],
+    ['paren', '(#a|b)'],
+  ])('a # after a regex %s inside [[ =~ ]] opens no comment', (_l, re) => {
+    const cmd = `x=ab; [[ $x =~ ${re} ]] && gh pr create --title t --body-file f.md`;
+    expect(runIn(plant38(false), cmd).code).toBe(2);
+    expect(runIn(plant38(true), cmd).code).toBe(0);
+  });
+
+  it('CONTROL: an ANSI-C quoted flag is read, and main is the side that misses it', () => {
+    // Review 35 filed this against the branch; measured, it blocks here and FAILS OPEN on
+    // main. Kept as a control so a later change cannot quietly reintroduce main's gap.
+    expect(runIn(plant38(false), `gh pr create --title t $'--body-file' f.md`).code).toBe(2);
+    expect(runIn(plant38(true), `gh pr create --title t $'--body-file' f.md`).code).toBe(0);
+  });
+});
