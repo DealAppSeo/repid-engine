@@ -859,6 +859,27 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   prose did not**, which is rule 10 and the same sub-class as the fourth. The cheapest guard is
 >   the one that caught it: re-read the body against the counts it cites, every round, because a
 >   claim that was true when written needs re-measuring exactly as much as a new one.
+>   **"A PARTNER IN THE SAME WORD" WAS THE WRONG QUESTION, AND THE FIX FOR IT TRADED A FALSE
+>   BLOCK FOR A LEAK** [MEASURED 2027-01-01, filed by review against the commit that added it].
+>   A backtick substitution whose body holds a SPACE has its partner in a later token: bash
+>   builds ONE word from it -- `printf` prints `[fx.md]` -- while this tokenizer splits it in
+>   two. So no token held a pair, the trailing-delimiter cut ran, the path became a bare prefix,
+>   and a clean decoy of that name beside the planted file was scanned. **A REGRESSION in the
+>   direction that matters: main REFUSES that command** -- a false block, by failing closed on a
+>   path it cannot resolve -- **and this branch ALLOWED it.** Measuring main is what separated
+>   those; calling it a standing gap was the flattering reading and was available.
+>   **The test that holds is POSITIONAL and has nothing to do with pairing.** A backtick at a
+>   token's END closes a substitution wrapping the command, which is the shape the earlier commit
+>   was written for; anywhere else it OPENS one, whether or not its partner landed in this token,
+>   and an unresolvable expansion is the documented limit -- fail CLOSED, where main already sat.
+>   Eighth separator-or-delimiter mistake on this file, and the second in the same three lines.
+>   **The cost is pinned rather than implied**: a CLEAN file of that name is refused too, and a
+>   test says so, so if it ever allows, the guard has started resolving expansions and the header
+>   must be rewritten. Two of the reported shapes did NOT need fixing and saying so took probes:
+>   `$'gh.exe'` and `$"gh.exe"` already blocked here (the commit before closed them), and the
+>   two-heredoc quote-mask shape blocks on main and on every commit of this branch. **Three of
+>   four reported shapes reproduce only if you run them** -- and the fourth, an unresolvable
+>   positional, is KNOWN LIMIT 4 working as written, not a defect.
 >   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
 >   comment is still read, so a publish that the shell would never perform is refused. It is
 >   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —

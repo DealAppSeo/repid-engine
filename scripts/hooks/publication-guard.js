@@ -1118,7 +1118,25 @@ function shellWord(token) {
     // partner follows it in the same word; `$(` needs no such test, since it only ever
     // opens one. Caught by probes written for other shapes: the sweep rule earning its
     // keep for the second time on this file.
-    if (q === null && ((ch === '`' && token.indexOf('`', i + 1) !== -1)
+    //
+    // CORRECTED 2027-01-01, by review, against the commit above: "a partner in the same
+    // WORD" is the wrong test, because a substitution whose body contains a SPACE has its
+    // partner in a later token -- `f` + backticks around `echo x` + `.md` is one word to
+    // bash (printf prints [fx.md]) and two tokens to this tokenizer. No token then held a
+    // pair, so the cut ran, the path became a bare `f`, and a clean decoy of that name
+    // beside the planted file was scanned: the publish was ALLOWED.
+    //
+    // A REGRESSION of that commit in the direction that matters. main REFUSES the flag
+    // spelling -- a false block, because it withholds the cut and the unresolvable path
+    // then fails closed -- while this branch allowed it. Measured both ways rather than
+    // assumed: calling it a standing gap would have been the flattering reading.
+    //
+    // The test that holds is POSITIONAL, not about pairing at all. A backtick at the very
+    // END of a token is the closer of a substitution wrapping the command, which is the
+    // shape the commit above was written for. A backtick ANYWHERE ELSE opens one, whether
+    // or not its partner landed in this token, and an unresolvable substitution is the
+    // documented expansion limit: fail CLOSED, which is where main sat.
+    if (q === null && ((ch === '`' && i !== token.length - 1)
         || (ch === '$' && token[i + 1] === '('))) hasSubst = true;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
     if (bareStart === null) bareStart = true;

@@ -2672,3 +2672,36 @@ describe('gist edit has content flags, and the binary has quoted spellings', () 
     expect(runIn(plant39(false), `weigh pr create --title t --body-file f.md`).code).toBe(0);
   });
 });
+
+describe('a substitution spanning whitespace is still a substitution', () => {
+  // Filed by review 37 against the commit that added the backtick PAIRING test, and a
+  // REGRESSION of it: "a partner in the same word" is the wrong question, because a
+  // substitution whose body holds a space has its partner in a later token. bash builds
+  // ONE word from it -- printf prints [fx.md] -- so no token held a pair, the cut ran,
+  // and the path became a bare prefix. main REFUSES this (a false block, by failing
+  // closed on a path it cannot resolve); this branch ALLOWED it, which is the worse
+  // direction. The test that holds is positional: a backtick at a token's END closes a
+  // wrapper, anywhere else it opens a substitution.
+  const PLANTED40 = `sb_secret_${'Hk5Mn8Pq1Sv4Yb7Ef0Jt3Lx6Cz9Dw2Gr5Nu8Ai1B'}`;
+
+  const plant40 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-span-'));
+    writeFileSync(join(r, 'fx.md'), clean ? 'nothing of interest\n' : `${PLANTED40}\n`);
+    writeFileSync(join(r, 'f'), 'clean decoy\n'); // the prefix the cut used to resolve
+    return r;
+  };
+
+  const SPAN = 'gh pr create --title t --body-file f`echo x`.md';
+
+  it('refuses it rather than scanning the prefix decoy beside it', () => {
+    expect(runIn(plant40(false), SPAN).code).toBe(2);
+  });
+
+  it('PINS THE COST: a clean file of that name is refused too', () => {
+    // An unresolvable expansion is the documented limit -- no scanner that declines to
+    // run the command can know what it produces -- so the refusal is the fail-CLOSED
+    // direction and not a defect to tune away. main refuses this identically. If this
+    // ever allows, the guard started resolving expansions and the header must say so.
+    expect(runIn(plant40(true), SPAN).code).toBe(2);
+  });
+});
