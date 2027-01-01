@@ -1333,4 +1333,44 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
   it('allows that shape when the file is clean', () => {
     expect(run(`(gh gist create ${cold('wrap-c.md')});`).code).toBe(0);
   });
+
+  // ---- a quote belongs to the FLAG only when a space or `=` follows it ----
+  // 2027-01-01. The quoted-flag reader accepted an optional quote right after the flag
+  // so that `"-F" path` would match. It took that quote unconditionally, so an
+  // ATTACHED quoted value whose path contains a space lost its opening quote: the value
+  // matched only as far as the space, resolved to nothing, and the publish was REFUSED.
+  // A clean file, ordinary quoting, allowed by the commit before -- the cry-wolf
+  // direction, not a leak. ONE assertion below goes red without the fix, measured: the
+  // attached short-flag clean case.
+
+  it('allows an attached quoted path containing a space when the file is clean', () => {
+    expect(run(`gh pr create --title t -F"${cold('sep a.md')}"`).code).toBe(0);
+  });
+
+  it('still reads that same attached quoted path when the file is planted', () => {
+    // The control: without it, a reader that simply stopped matching attached values
+    // would pass the assertion above.
+    expect(run(`gh pr create --title t -F"${hot('sep b.md')}"`).code).toBe(2);
+  });
+
+  // The two below are CONTROLS for the `=` path, not measurements of the fix: with an `=`
+  // present the optional quote matches empty and the value keeps its own quote, so they
+  // pass with and without the lookahead. Measured -- reverting the fix turns exactly ONE
+  // assertion in this block red, the attached one above. They are kept because they pin
+  // that the `=` spelling still reads in both directions, and labelled because a test
+  // that cannot go red has measured nothing (LESSONS rule 5), which is the defect this
+  // file's own header names one level up.
+  it('reads a long flag whose =value is quoted and contains a space (control)', () => {
+    expect(run(`gh pr create --title t --body-file="${cold('sep c.md')}"`).code).toBe(0);
+  });
+
+  it('blocks that same long =value when the file is planted (control)', () => {
+    expect(run(`gh pr create --title t --body-file="${hot('sep d.md')}"`).code).toBe(2);
+  });
+
+  it('keeps reading a flag quoted as its own argument', () => {
+    // The case the optional quote was added for. It must survive the lookahead, or the
+    // fix above would have traded one fail-open for another.
+    expect(run(`gh pr create --title t "-F" ${hot('sep e.md')}`).code).toBe(2);
+  });
 });

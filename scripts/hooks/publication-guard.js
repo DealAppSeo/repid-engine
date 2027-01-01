@@ -604,11 +604,22 @@ function gatherText(cmd) {
   // what separated the halves: that reader matches the `=@` MARKER rather than the flag,
   // so quoting the flag cannot hide it. Both spellings blocked, before and after. A fix
   // there would have been a change with no defect under it.
-  const readFlagValue = (flag, label = flag, sep = '["\']?[=\\s]+') => {
-    // The `["']?` closes a flag quoted as its own argument: a quoted flag token followed by
-    // a path is ordinary quoting that bash hands to gh as one flag, and without it the
-    // regex wanted `=` or a space right after the flag, met the closing quote, and never
-    // matched at all.
+  const readFlagValue = (flag, label = flag, sep = '(?:["\'](?=[=\\s])|)[=\\s]+') => {
+    // The optional quote closes a flag quoted as its own argument: a quoted flag token
+    // followed by a path is ordinary quoting that bash hands to gh as one flag, and
+    // without it the regex wanted `=` or a space right after the flag, met the closing
+    // quote, and never matched at all.
+    //
+    // IT IS GATED ON A LOOKAHEAD, and the first version without one was a FALSE BLOCK
+    // [MEASURED 2027-01-01]. A quote belongs to the FLAG only when a space or `=` follows
+    // it; otherwise it is the VALUE's own opening quote. Consuming it unconditionally
+    // meant an attached quoted path CONTAINING A SPACE lost its opening quote, so the
+    // value matched only as far as the space, resolved to nothing, and the publish was
+    // REFUSED -- a clean file, ordinary quoting, allowed by the commit before. Found by
+    // asking what else the change breaks rather than only whether it blocks what it was
+    // written for, which is how the fail-open two commits earlier surfaced as well. A
+    // guard that refuses ordinary commands gets switched off, so a false block is a
+    // defect here and not merely an inconvenience.
     const re = new RegExp(`${flag}${sep}("[^"]+"|'[^']+'|\\S+)`, 'g');
     for (const m of cmd.matchAll(re)) {
       // A flag inside a quoted run is PROSE -- unless it begins that run, in which case the
@@ -673,7 +684,7 @@ function gatherText(cmd) {
     // quoted-run filter inside the reader can tell an argument from prose -- which also
     // removes a false block this reader had, since a flag written inside a title was
     // read as a real one before.
-    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '["\']?[=\\s]*');
+    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '(?:["\'](?=[=\\s])|)[=\\s]*');
   }
 
   // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to

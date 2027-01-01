@@ -246,6 +246,22 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   **Twice in one file, a matcher was anchored to the spelling in front of the author rather
 >   than to what the shell produces.** Widening it is safe only because the literal name is
 >   tried first — that ordering, added the commit before, is what makes over-stripping free.
+>   **THE FIX FOR THAT FAIL-OPEN CARRIED A FALSE BLOCK IN THE SAME EXPRESSION** [MEASURED
+>   2027-01-01]. To read a flag quoted as its own argument, the reader was allowed an optional
+>   quote straight after the flag. It took that quote unconditionally, so an ATTACHED quoted
+>   value whose path contains a space — `-F"my notes.md"`, ordinary quoting with no evasion —
+>   lost its opening quote: the value matched only as far as the space, resolved to nothing,
+>   and a CLEAN file was REFUSED, where the commit before allowed it. A quote belongs to the
+>   FLAG only when a space or `=` follows it, which is a lookahead, so both cases now pass.
+>   **Each of the last three rounds found the defect in the previous round's fix, not in the
+>   gap that was reported** — the useful habit is asking what else a change breaks rather than
+>   only whether it blocks what it was written for, which is how the quoted-flag fail-open
+>   surfaced too. And **the tests written for this fix were mostly undiscriminating**: of the
+>   five, reverting the fix turns exactly ONE red, because the two `--body-file=` cases keep
+>   their own quote and never exercise the changed code. That is the transformation/input
+>   lesson three paragraphs up, reproduced in the tests for the very commit that cites it — so
+>   they are labelled as controls rather than left looking like measurements. **Count the red
+>   assertions; do not assume a test measures the thing it was written for.**
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
