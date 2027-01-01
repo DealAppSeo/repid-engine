@@ -493,6 +493,26 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   parser. A limit that reads as unclosable is worth re-reading after any change to the
 >   mechanism underneath it; the pin exists because a stale caveat sends a reader to a
 >   control that no longer covers what they think it does.
+>   **ONE END WIRED IS WORSE THAN NEITHER, AND THAT WAS THIS GUARD FOR TWO COMMITS**
+>   [MEASURED 2027-01-01, filed by review]. The tokenizer was taught that a substitution
+>   inside DOUBLE quotes is a command bash runs; the quote mask, which every content-flag
+>   reader consults, was not. So the gate armed on a quoted `$(gh … --body-file <file>)`
+>   while each flag reader skipped the interior as prose — **exit 0 after arming, which
+>   reads exactly like a clean scan**. LESSONS rule 2 names this shape: a half-wired
+>   mechanism turns a known gap into false coverage, so you stop looking.
+>   **What made it half-wired is worth the line:** the POSITIONAL reader worked in that
+>   position from the start, because it reads tokens rather than raw text, so the same
+>   commit improved one reader and left the other. **INCOMPLETE FIX, not a regression** —
+>   the flag shapes fail open identically on the commit before, measured both ways, and
+>   calling it a regression would have been the flattering error in the other direction.
+>   **Ask which REPRESENTATION each consumer reads, not only whether they share a rule.**
+>   Two commits earlier this file recorded that sharing a function is not sharing a view;
+>   here the rule was written down in one place and simply never reached the other, which
+>   is the same defect with no function in common at all.
+>   The cost is recorded rather than implied: a content flag written INSIDE a substitution
+>   is now read as real, so `--body "$(echo --body-file nope.md)"` is REFUSED though bash
+>   would publish that command's output and not the file. Fail-closed is the documented
+>   direction where the guard cannot tell a command from its text, and a test pins it.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

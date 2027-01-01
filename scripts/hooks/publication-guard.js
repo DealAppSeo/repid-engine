@@ -317,6 +317,21 @@
  * parse but whether the token `gh` is VISIBLE in the command text: it is, so a scanner
  * that runs nothing can read it. A shell variable holding it is not, and never will be.
  *
+ * ONE END WIRED IS WORSE THAN NEITHER, AND THAT WAS THIS FILE FOR TWO COMMITS. The
+ * tokenizer was taught that a substitution inside DOUBLE quotes is a command bash runs,
+ * and the quote mask was not. So the gate armed on a quoted `$(gh … --body-file <file>)`
+ * while every flag reader skipped its interior as prose: exit 0 after arming, which reads
+ * exactly like a clean scan. The POSITIONAL reader worked there all along, because it
+ * reads tokens rather than raw text — which is precisely what made this half-wired rather
+ * than simply missing. INCOMPLETE FIX, not a regression: the flag shapes fail open
+ * identically on the commit before the tokenizer change, measured both ways.
+ *
+ * The cost is stated rather than implied: a content flag written INSIDE a substitution is
+ * now read as real, so `--body "$(echo --body-file nope.md)"` is REFUSED even though bash
+ * would publish that command's output and not the file. It fails CLOSED, which is this
+ * guard's documented direction where it cannot tell a command from its text, and the
+ * interior of a substitution genuinely can be a publishing command. Pinned by a test.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -947,6 +962,33 @@ function gatherText(cmd) {
     for (let i = 0; i < cmd.length; i++) {
       const ch = cmd[i];
       if (q !== "'" && ch === '\\') { mask[i] = 1; if (i + 1 < cmd.length) mask[++i] = 1; continue; }
+      // A SUBSTITUTION INSIDE DOUBLE QUOTES IS A COMMAND, NOT PROSE, and this mask called
+      // it prose [MEASURED 2027-01-01, filed by review]. The tokenizer was taught that
+      // asymmetry two commits back and the mask was not, so the gate armed on a quoted
+      // `$(gh ... --body-file <file>)` while every flag reader skipped the interior as
+      // prose and the hook exited 0 having scanned nothing -- the POSITIONAL reader works
+      // there, because it reads tokens rather than the raw text, so one half of that fix
+      // was wired and the other was not. LESSONS rule 2: one wired end turns a uniform
+      // gap into false coverage. INCOMPLETE FIX, not a regression -- the flag shapes fail
+      // open identically on the commit before the tokenizer change, measured both ways.
+      //
+      // Single quotes stay masked, because bash performs no substitution inside them.
+      // That is bash's own rule, which is why it keeps the literal case correct rather
+      // than merely safer -- the same sentence the tokenizer carries.
+      if (q === '"' && ((ch === '$' && cmd[i + 1] === '(') || ch === '`')) {
+        const backtick = ch === '`';
+        mask[i] = 1;
+        let j = i + (backtick ? 1 : 2);
+        if (!backtick) mask[i + 1] = 1;
+        let depth = backtick ? 0 : 1;
+        for (; j < cmd.length; j++) {
+          if (backtick) { if (cmd[j] === '`') break; continue; }
+          if (cmd[j] === '(') depth += 1;
+          else if (cmd[j] === ')') { depth -= 1; if (depth === 0) break; }
+        }
+        if (j < cmd.length) { mask[j] = 1; i = j; continue; } // interior left unmasked
+        // Unterminated: fall through and mask it, which is the older, stricter behaviour.
+      }
       if (q) { mask[i] = 1; if (i === runAt) starts[i] = 1; if (ch === q) q = null; continue; }
       if (ch === '"' || ch === "'") { q = ch; mask[i] = 1; runAt = i + 1; continue; }
       if (ch === '#' && (i === 0 || /[\s;&|(]/.test(cmd[i - 1]))) {

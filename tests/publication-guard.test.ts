@@ -1512,6 +1512,54 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('a quoted substitution is a COMMAND to the mask too — 2027-01-01', () => {
+  // The tokenizer learned this asymmetry two commits back and the quote mask did not, so
+  // the gate armed on a quoted `$(gh ... --body-file <file>)` while every flag reader
+  // skipped its interior as prose. The POSITIONAL reader worked there, because it reads
+  // tokens rather than raw text -- one end wired, the other not, which LESSONS rule 2
+  // calls worse than the uniform gap. INCOMPLETE FIX, not a regression: the flag shapes
+  // fail open identically on the commit before the tokenizer change.
+  const PLANTED14 = `sb_secret_${'Mk9Pl3Qa7Zs1Xd5Cf8Vg2Bh6Nj0Tr4Yu8Iw2Oe6L'}`;
+  const plant = () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-sub2-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED14}\n`);
+    return r;
+  };
+
+  it.each([
+    ['CONTROL bare',                    `gh pr create --title x --body-file f.md`],
+    ['a quoted $( ) run',               `"$(gh pr create --title x --body-file f.md)"`],
+    ['a quoted backtick run',           '"`' + `gh pr create --title x --body-file f.md` + '`"'],
+    ['a quoted $( ) with the short -F', `"$(gh pr create --title x -F f.md)"`],
+    ['CONTROL an unquoted $( ) run',    `$(gh pr create --title x --body-file f.md)`],
+    ['a gist positional in a quoted $( )', `"$(gh gist create f.md)"`],
+  ])('reads the content flag inside %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(2);
+  });
+
+  it('CONTROL: a SINGLE-quoted substitution stays literal and is not read', () => {
+    // bash performs no substitution inside single quotes, so the text really is prose
+    // there. Keeping that case masked is what makes this bash's rule rather than
+    // "unmask anything that looks wrapped".
+    expect(run(`gh pr create --title x --body 'see $(echo --body-file nope.md)'`).code).toBe(0);
+  });
+
+  it('CONTROL: prose AFTER the substitution is still prose', () => {
+    // The run re-closes at the `)`, so a flag written later in the same quoted string
+    // must not be read -- this is the false block the position filter exists to prevent.
+    expect(run(`gh pr create --title x --body "ran $(date) then --body-file nope.md"`).code).toBe(0);
+  });
+
+  it('the cost, pinned: a flag written INSIDE the substitution is read as real', () => {
+    // bash would run `echo ...` and publish its OUTPUT, so the named file is not
+    // published and refusing is a false positive. It fails CLOSED, which is the
+    // documented direction when the guard cannot tell a command from its text, and the
+    // interior of a substitution genuinely can be a publishing command. Stated here so
+    // the trade is visible rather than discovered later.
+    expect(run(`gh pr create --title x --body "$(echo --body-file nope.md)"`).code).toBe(2);
+  });
+});
+
 describe('the -F reader does not guess the subcommand — 2027-01-01', () => {
   // Filed by review against the commit that introduced it. Deciding `isApi` from the
   // shared token walk counted any token spelled like the api noun, a FLAG'S VALUE
