@@ -2,6 +2,7 @@ import express from 'express';
 import crypto from 'crypto';
 import { createClient } from '@supabase/supabase-js';
 import { handleHitlCallback } from '../services/hitl-callback-handler';
+import { handleSpendAnswer } from '../services/spend-answer';
 import { listAgentControls, setAgentEnabled } from '../services/agent-controls';
 import { fetchVerticalLeaderboard } from '../services/vertical-leaderboard';
 import { getMetricsSnapshot } from '../services/metrics-snapshot';
@@ -126,6 +127,7 @@ router.post('/webhook', async (req, res) => {
       console.warn('[telegram] callback_query refused: not the admin chat, or no admin chat is configured');
       return res.sendStatus(200); // 200 so Telegram does not retry; nothing was decided
     }
+    if (String((req.body as any).callback_query?.data ?? '').startsWith('sg:')) return handleSpendAnswer(req, res);
     return handleHitlCallback(req, res);
   }
 
