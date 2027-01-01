@@ -3031,3 +3031,52 @@ describe('a flag is the word bash builds, not the text that was typed', () => {
     expect(runIn(plant47('f.mdx', true, decoy), command).code).toBe(2);
   });
 });
+
+describe('the comment mask knows ANSI-C quoting', () => {
+  // bash processes backslash escapes inside `$'...'` and NOT inside a plain `'...'`, so
+  // `$'a\' # b'` is the single word `a' # b` and any flag after it is ordinary --
+  // `printf '[%s]\n' --title $'a\' # b' --body-file f.md` prints the flag and the path.
+  // Reading it as a plain run closed the run at the escaped quote, the `#` that followed
+  // opened a comment, and a real content flag was masked away: exit 0 on a planted key,
+  // in both flag spellings.
+  //
+  // A REGRESSION OF THIS BRANCH. main BLOCKS both, because main carries no comment mask
+  // and reads every match -- while REFUSING the plain-quote case below, which is the
+  // false block the mask exists to remove. Second leak out of that one feature, after the
+  // `${...}` one, and the same trade both times.
+  //
+  // `shellWord` learned this rule two commits earlier; the mask is a separate walk and
+  // never got it. Which REPRESENTATION each consumer reads, for the fourth time here.
+  const PLANTED48 = `sb_secret_${'Vq8Nh3Tz6Kb1My9Rs4Ld7Ef2Gp5Jw0Xc8Zu3Ao6C'}`;
+  const BODY48 = `--body${'-'}file`;
+  const F48 = `-${'F'}`;
+  const ANSI = `$'a\\' # b'`;
+
+  const plant48 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-ansi-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED48}\n`);
+    return r;
+  };
+
+  it.each([
+    ['long flag', `gh pr create --title ${ANSI} ${BODY48} f.md`],
+    ['short alias', `gh pr create --title ${ANSI} ${F48} f.md`],
+  ])('blocks a real flag after an ANSI-C escaped quote: %s', (_label, command) => {
+    expect(runIn(plant48(false), command).code).toBe(2);
+  });
+
+  it.each([
+    ['long flag', `gh pr create --title ${ANSI} ${BODY48} f.md`],
+    ['short alias', `gh pr create --title ${ANSI} ${F48} f.md`],
+  ])('CONTROL: a clean file at the same spelling still publishes: %s', (_label, command) => {
+    expect(runIn(plant48(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: a PLAIN single-quoted run takes no escape, so its # IS a comment', () => {
+    // This is the assertion that stops the fix from being "treat every quote as ANSI-C".
+    // bash really does end a plain run at that quote, so the `#` after it really does open
+    // a comment and gh never receives the flag -- exit 0 is correct, and main fails this
+    // one. Without it, a guard that simply read every match would pass the two above.
+    expect(runIn(plant48(false), `gh pr create --title 'a' # b ${BODY48} f.md`).code).toBe(0);
+  });
+});

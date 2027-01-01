@@ -1559,6 +1559,9 @@ function gatherText(cmd) {
     // Index of the character just after an escaped one: that character is part of the
     // word, so a separator test must not read it as a word boundary.
     let afterEsc = -1;
+    // Whether the open single-quote run is ANSI-C (`$'...'`). bash processes backslash
+    // escapes there and NOT in a plain `'...'`, so the two cannot share one test.
+    let ansiQ = false;
     const subs = []; // open substitutions inside double quotes, innermost last
     // A `#` INSIDE `${...}` IS NOT A COMMENT [MEASURED 2027-01-01, filed by review]. bash
     // parses a parameter expansion there, where `#` is an operator (`${#x}`, `${x#pat}`)
@@ -1576,7 +1579,7 @@ function gatherText(cmd) {
     let braceDepth = 0;
     for (let i = 0; i < cmd.length; i++) {
       const ch = cmd[i];
-      if (q !== "'" && ch === '\\') {
+      if ((q !== "'" || ansiQ) && ch === '\\') {
         // AN ESCAPED CHARACTER IS PART OF THE WORD, AND MASKING IT AS PROSE HID A REAL
         // FLAG [MEASURED 2027-01-01, filed by review]. bash drops a backslash before an
         // ordinary character, so `\\--body-file f.md` is the flag `--body-file` -- printf
@@ -1659,7 +1662,36 @@ function gatherText(cmd) {
           if (top.depth === 0) { mask[i] = 1; q = top.restore; subs.pop(); continue; }
         }
       }
-      if (q) { mask[i] = 1; if (i === runAt) starts[i] = 1; if (ch === q) q = null; continue; }
+      if (q) {
+        mask[i] = 1;
+        if (i === runAt) starts[i] = 1;
+        if (ch === q) { q = null; ansiQ = false; }
+        continue;
+      }
+      // ANSI-C AND LOCALE QUOTING, WHICH THIS MASK NEVER KNEW [MEASURED 2027-01-01, filed
+      // by review]. `shellWord` learned this rule two commits ago and the mask did not, so
+      // the two walks disagreed about one character: inside `$'...'` bash processes
+      // backslash escapes, so `$'a\' # b'` is the single word `a' # b` and the flag after
+      // it is ORDINARY -- `printf` prints `[--title][a' # b][--body-file][f.md]`. Reading
+      // it as a plain single-quoted run closed the run at the escaped quote, the `#` that
+      // followed opened a comment, and a real content flag was masked away: a planted key
+      // published at **exit 0** in both flag spellings.
+      //
+      // A REGRESSION OF THIS BRANCH, and measuring main is what says so: main BLOCKS both,
+      // because main carries no comment mask and reads every match -- while failing the
+      // plain-quote control this branch passes, which is the false block the mask was added
+      // to remove. **Second leak out of that same feature**, after the `${...}` one, and the
+      // same trade each time: a fix for a cry-wolf failure opens a hole of its own unless it
+      // models the shell rather than the spelling in front of it.
+      if (ch === '$' && (cmd[i + 1] === "'" || cmd[i + 1] === '"')) {
+        mask[i] = 1;
+        i += 1;
+        q = cmd[i];
+        ansiQ = q === "'";
+        mask[i] = 1;
+        runAt = i + 1;
+        continue;
+      }
       if (ch === '"' || ch === "'") { q = ch; mask[i] = 1; runAt = i + 1; continue; }
       // `x\ #y` is ONE word, so its `#` opens no comment -- measured against bash, which
       // prints `[x #y]`. Reading only the PREVIOUS CHARACTER saw a space and masked the

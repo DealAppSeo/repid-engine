@@ -1143,6 +1143,49 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   versions over the same path, which reported 9 failures that belonged to whichever version
 >   was in place that second: **two instruments must not share a file one of them rewrites.**
 >   Red-first 9 of 16 new assertions, 7 controls; 419 guard tests.
+>   **THE COMMENT MASK LEAKED A SECOND TIME, AND `shellWord` ALREADY KNEW THE RULE**
+>   [MEASURED 2027-01-01, filed by review]. bash processes backslash escapes inside an
+>   ANSI-C run and NOT inside a plain single-quoted one, so `$'a\' # b'` is the single word
+>   `a' # b` -- `printf` prints `[--title][a' # b][--body-file][f.md]` -- and the flag after it
+>   is ordinary. The mask had one test, `q !== "'"`, for both kinds of run, so it closed at
+>   the escaped quote, read the following `#` as a comment, masked to end of line and
+>   dropped a real content flag: a planted key published at **exit 0** in both flag
+>   spellings. **A REGRESSION OF THIS BRANCH** -- main BLOCKS both, because main carries no
+>   comment mask and reads every match, while REFUSING the plain-quote case this branch
+>   passes, which is the false block the mask exists to remove. **Second leak out of that
+>   one feature**, after the `${...}` one, and the same trade both times: a fix for a
+>   cry-wolf failure opens a hole of its own wherever it models the spelling in front of its
+>   author instead of the shell. `shellWord` learned ANSI-C quoting two commits earlier and
+>   the mask is a separate walk that never got it -- **which REPRESENTATION each consumer
+>   reads, for the fourth time on this file.** The control that decides the fix is the plain
+>   single-quoted case, which must still exit 0: without it, a guard that simply read every
+>   match would score the same. 2/4 before, 4/4 after, main 3/4. Red-first 2 of 5; 424 guard
+>   tests.
+>   **A SIXTH FALSE CLAIM IN MY OWN PR BODY, AND THE REVIEWER WAS A DIFFERENT MODEL FAMILY
+>   AGAIN.** The body said *"an unresolvable relative path after `cd` blocks; fail-closed is
+>   the safe end"*, which contradicts KNOWN LIMIT 4 in the guard's own header -- a
+>   `cd`-relative POSITIONAL is skipped rather than refused. Measured, each half separately,
+>   from the directory the command would run in: a cd-relative **flag** path exits 2, and a
+>   cd-relative **positional** exits 0, exactly as the limit documents. So the sentence was
+>   true of one reader and false of the other, and the unqualified form read as coverage the
+>   guard does not have. **Take the contradiction from the reviewer and the direction from
+>   the measurement**: deleting the line would have lost a true half, and accepting the
+>   framing whole would have recorded the flag path as leaking when it does not. Six bodies
+>   now, none invented to flatter -- every one a sentence that stopped being true, or was
+>   never scoped -- and **five of six were caught by a bot rather than by me.**
+>   **AND THE SWEEP RE-RAN THE PREVIOUS ROUND'S COMPARISON, WHICH IS A NEW INSTRUMENT
+>   ERROR.** Its two baseline copies were not updated, so it diffed the commit before last
+>   against last -- reporting 0 lines worse, truthfully, about a change that was not under
+>   test. **The tell is that THIS round's probe was absent from the diff entirely**, and a
+>   probe that does not appear cannot have measured anything. The rule the earlier entries
+>   reached -- diff the whole output rather than selecting a line -- does not cover this:
+>   the output was whole and the baselines were wrong. *Check that the sweep contains this
+>   round's probe before reading its verdict.* Re-run correctly: 56 probes, only r48 moved,
+>   **0 lines worse**.
+>   The guard refused its own author for the NINTH time this session, on the very text
+>   correcting the body claim above -- a content flag named beside an expansion. Reworded
+>   (rule 9), never loosened, and counted because the cry-wolf cost is only honest when it
+>   is counted on oneself.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
