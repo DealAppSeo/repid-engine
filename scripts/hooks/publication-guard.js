@@ -291,8 +291,15 @@ function gatherText(cmd) {
   const notes = [];
 
   /** Add one named file's contents to the scanned text, or record why we could not. */
+  // The names that all mean "this process's standard input". ADDED 2027-01-01 after the
+  // dash-only refusal below was measured against them: each RESOLVED as an ordinary file
+  // and read EMPTY — this process's own stdin is the spent JSON payload — so the guard
+  // saw a clean body and allowed the publish. An absence read as a clean reading is the
+  // defect LESSONS rule 5 names, and it is the worst possible failure for this file.
+  const STDIN_NAMES = new Set(['-', '/dev/stdin', '/dev/fd/0', '/proc/self/fd/0']);
+
   const readInto = (label, raw) => {
-    if (raw === '-') {
+    if (STDIN_NAMES.has(raw)) {
       // `-` is gh's DOCUMENTED "read from standard input" on every one of these flags
       // (`-F, --body-file file  Read body text from file (use "-" to read from standard
       // input)`), so it is an ordinary spelling, not an exotic one.
@@ -346,7 +353,16 @@ function gatherText(cmd) {
   };
 
   // `-F` means different things to different subcommands, so the reading is split on it.
-  const isApi = /\bgh\s+api\b/.test(cmd);
+  // NARROWED 2027-01-01, after this decided api-ness from the WHOLE command string and so
+  // turned the `-F` read off for `gh pr create -F secret.md --title 'see gh api docs'`.
+  // That is a REGRESSION this series introduced, not an old gap: it removed coverage that
+  // worked, which is the one kind of change a guard must never make quietly. Quoted runs
+  // are blanked first, because text inside quotes is not a command.
+  //
+  // An UNQUOTED `gh api` chained beside a `gh pr create -F` in one string would still
+  // misfire. Recorded, not fixed: modelling shell chaining is the structural question
+  // this file keeps running into, and it is not settled by another regex.
+  const isApi = /\bgh\s+api\b/.test(cmd.replace(/'[^']*'|"[^"]*"/g, '""'));
 
   for (const flag of BODY_FILE_FLAGS) {
     const re = new RegExp(`${flag}[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');

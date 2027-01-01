@@ -676,3 +676,84 @@ describe('clustered short flags carrying the body file', () => {
     expect(run(`gh pr create --title x --body 'ordinary' -d`).code).toBe(0);
   });
 });
+
+/**
+ * TWO OF STRIX REVIEW 3's SUB-FINDINGS — measured 2027-01-01, both real.
+ *
+ * 1. STDIN BY PATH. The refusal added earlier keyed on the literal `-`, but `/dev/stdin`
+ *    and `/proc/self/fd/0` name the same stream. They resolved as ordinary files, read
+ *    empty (this process's own stdin is the spent JSON payload), and the publish exited
+ *    0 — an ABSENCE read as a clean body, which is the defect LESSONS rule 5 names.
+ *    This is not a new category: it is the refusal already built here, reached by another
+ *    spelling, so it belongs with it.
+ *
+ * 2. `gh api` ANYWHERE DISABLED THE `-F` READ. Worse than a gap: a REGRESSION introduced
+ *    hours earlier in this same series. `-F` is read for every publishing command except
+ *    `gh api`, where it is a different flag — but api-ness was decided by a regex over the
+ *    whole command, so `gh pr create -F secret.md --title 'see gh api docs'` skipped the
+ *    body file entirely. Narrowing coverage that previously worked is the one kind of
+ *    change a guard must never make quietly.
+ *
+ *    Fixed by deciding api-ness from the command with quoted runs blanked, since text
+ *    inside quotes is not a command. An UNQUOTED `gh api` chained beside a `gh pr create
+ *    -F` in one command string would still misfire; that is recorded rather than fixed,
+ *    because modelling shell chaining is the structural question, not this bug.
+ */
+describe('stdin reached by path rather than by dash', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'r3-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it.each([
+    ['the literal dash (control)', '-'],
+    ['/dev/stdin', '/dev/stdin'],
+    ['/dev/fd/0', '/dev/fd/0'],
+    ['/proc/self/fd/0', '/proc/self/fd/0'],
+  ])('refuses a body redirected from %s', (_l, path) => {
+    const { code, stderr } = run(`gh pr create --title x --body-file ${path} < ${secret}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/stdin/i);
+  });
+
+  it('still reads an ordinary file whose name merely looks device-ish', () => {
+    const odd = join(dir, 'dev-stdin-notes.md');
+    writeFileSync(odd, `the value is ${planted}\n`);
+    // Blocked because the content is scanned and dirty, not because the name was refused.
+    expect(run(`gh pr create --title x --body-file ${odd}`).code).toBe(2);
+  });
+
+  it('does not refuse a clean ordinary file with a device-ish name', () => {
+    const odd = join(dir, 'proc-self-notes.md');
+    writeFileSync(odd, 'ordinary body\n');
+    expect(run(`gh pr create --title x --body-file ${odd}`).code).toBe(0);
+  });
+});
+
+describe('gh api detection must not disable the body-file read', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'r3-api-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it('reads -F when the words "gh api" appear only inside a quoted title', () => {
+    expect(run(`gh pr create --title 'see gh api docs' -F ${secret}`).code).toBe(2);
+  });
+
+  it('reads -F when the words "gh api" appear only inside a quoted echo', () => {
+    expect(run(`echo 'gh api' ; gh pr create --title x -F ${secret}`).code).toBe(2);
+  });
+
+  it('still treats a real gh api field as a field, not a filename', () => {
+    // The cry-wolf control: an inline field must not be read as a path and refused.
+    expect(run(`gh api repos/o/r/issues -X POST -F title=hello -f body=hi`).code).toBe(0);
+  });
+
+  it('still reads a real gh api file-backed field', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body=@${secret}`).code).toBe(2);
+  });
+});
