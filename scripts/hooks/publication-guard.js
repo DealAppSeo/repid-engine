@@ -239,6 +239,12 @@
  *    above. The residual risk is bounded — a path neither we nor `gh` can read
  *    publishes nothing, because `gh` refuses the command itself.
  *
+ *    SCOPED 2027-01-01: this covers a token with NOTHING on disk behind it. A path that
+ *    exists and is not a regular file — a fifo, socket or device — is refused on both
+ *    the flag and positional paths, and is not this limit. The distinction was bought
+ *    the hard way: a commit in this PR collapsed the two, and `gh gist create <fifo>`
+ *    silently went from BLOCKED to ALLOWED for one commit.
+ *
  * Register on Bash in .claude/settings.json.
  */
 
@@ -365,14 +371,40 @@ function resolveCandidate(raw) {
   // refusal. Measured when this very guard blocked the commit describing it — prose
   // naming a publishing verb put `tests` where a positional path goes. A directory never
   // carried the body, so declining to call it a file removes a false BLOCK and no real
-  // one. isFile() also excludes a fifo or device, whose read would hang or throw.
-  return candidates.find((c) => {
+  // one.
+  //
+  // THREE OUTCOMES, not two, and the third was a REGRESSION this file shipped for one
+  // commit [MEASURED 2027-01-01]. An earlier version of this comment claimed isFile()
+  // "also excludes a fifo or device, whose read would hang or throw", and therefore cost
+  // nothing. Measured against the pre-change file with a writer attached:
+  // `gh gist create <fifo>` went from BLOCKED to ALLOWED. readFileSync reads a fifo
+  // perfectly well once something writes to it, so the old code scanned it and refused.
+  // The claim was comfortable, unmeasured, and shipped in a commit message — the exact
+  // failure this guard's own header is about.
+  //
+  //   'file'    — a regular file. Read it.
+  //   'absent'  — resolves to nothing. The caller decides: a FLAG's value is refused
+  //               (fail closed), a POSITIONAL is skipped, because a bare token may be a
+  //               flag's value or prose and refusing every unrecognised word is the
+  //               cry-wolf failure. That asymmetry is documented KNOWN LIMIT 4.
+  //   'special' — EXISTS but is not a regular file and not a directory: a fifo, socket,
+  //               device. The user named a real object that can carry bytes and that we
+  //               will not read. Never skipped, on either path.
+  //
+  // A directory stays 'absent' rather than 'special': that is what keeps the false block
+  // fixed. The line between 'absent' and 'special' is whether the filesystem has an
+  // object there at all, which prose and flag values do not.
+  for (const c of candidates) {
+    let st;
     try {
-      return statSync(c).isFile();
+      st = statSync(c);
     } catch {
-      return false;
+      continue;
     }
-  }) ?? null;
+    if (st.isFile()) return { kind: 'file', path: c };
+    if (!st.isDirectory()) return { kind: 'special', path: c };
+  }
+  return { kind: 'absent', path: null };
 }
 
 /**
@@ -448,7 +480,7 @@ function gatherText(cmd) {
       return;
     }
     const found = resolveCandidate(raw);
-    if (!found) {
+    if (found.kind === 'absent') {
       // FAIL CLOSED. We cannot scan what we cannot read, and the cost of guessing
       // wrong is a published key. Note that OUR failure to resolve a path does not
       // mean `gh` will fail too — it resolves MSYS forms differently — so an
@@ -456,8 +488,12 @@ function gatherText(cmd) {
       notes.push(`${label} ${raw} could not be read`);
       return;
     }
+    if (found.kind === 'special') {
+      notes.push(`${label} ${raw} is not a regular file (fifo, socket or device)`);
+      return;
+    }
     try {
-      parts.push(readFileSync(found, 'utf8'));
+      parts.push(readFileSync(found.path, 'utf8'));
     } catch (e) {
       notes.push(`${label} ${raw} unreadable: ${e.message}`);
     }
@@ -572,9 +608,19 @@ function gatherText(cmd) {
       const unq = unquote(t);
       const raw = splitLabel ? unq.split('#')[0] : unq;
       const found = resolveCandidate(raw);
-      if (!found) continue;
+      // 'absent' is KNOWN LIMIT 4: a bare token may be a flag's value or prose, and
+      // refusing every unrecognised word is the cry-wolf failure. 'special' is NOT that
+      // case and is never skipped — the filesystem has a real object there, the user
+      // named it as a file to publish, and this hook will not read it. Skipping it was a
+      // regression measured on 2027-01-01: `gh gist create <fifo>` had been BLOCKED and
+      // became ALLOWED, because a fifo reads fine once something writes to it.
+      if (found.kind === 'absent') continue;
+      if (found.kind === 'special') {
+        notes.push(`${label} ${raw} is not a regular file (fifo, socket or device)`);
+        continue;
+      }
       try {
-        parts.push(readFileSync(found, 'utf8'));
+        parts.push(readFileSync(found.path, 'utf8'));
       } catch (e) {
         notes.push(`${label} ${raw} unreadable: ${e.message}`);
       }

@@ -984,3 +984,75 @@ describe('a # in a positional path means different things per subcommand', () =>
     expect(run(`gh gist create ${dir}`).code).toBe(0);
   });
 });
+
+describe('a path that EXISTS but is not a regular file is refused, never skipped', () => {
+  // This pins a REGRESSION this PR shipped for one commit, caught by review probing the
+  // change rather than by the suite. Making resolveCandidate require isFile() fixed a
+  // false block on directories and silently removed a real one: `gh gist create <fifo>`
+  // went from BLOCKED to ALLOWED, because readFileSync reads a fifo perfectly well once
+  // something writes to it. The commit message asserted the opposite without measuring.
+  //
+  // The distinction the code now makes, and this suite holds it to:
+  //   absent  — nothing on disk. A FLAG's value is refused; a POSITIONAL is skipped,
+  //             which is documented KNOWN LIMIT 4 and is what stops it crying wolf on
+  //             prose and flag values.
+  //   special — a real object that can carry bytes (fifo, socket, device). Refused on
+  //             BOTH paths: the user named it, and this hook will not read it.
+  // A directory counts as absent, which is what keeps the false-block fix.
+  const mkfifo = process.platform !== 'win32';
+  const maybe = mkfifo ? it : it.skip;
+  let fifo: string;
+  let plain: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  // A fifo with no writer blocks forever on read, so bound the run: the fix refuses it
+  // without opening it, and a version that tried to read would surface as a timeout
+  // rather than hanging the suite.
+  function runBounded(command: string): number {
+    const r = spawnSync(process.execPath, [GUARD], {
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+      encoding: 'utf8',
+      timeout: 10000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return r.status ?? -1;
+  }
+
+  beforeAll(() => {
+    plain = join(dir, 'fifo-control.md');
+    writeFileSync(plain, `the value is ${planted}\n`);
+    if (mkfifo) {
+      fifo = join(dir, 'a-pipe');
+      spawnSync('mkfifo', [fifo]);
+    }
+  });
+
+  it('control: a regular file is still read on both paths', () => {
+    expect(runBounded(`gh gist create ${plain}`)).toBe(2);
+    expect(runBounded(`gh pr create --title x --body-file ${plain}`)).toBe(2);
+  });
+
+  maybe('refuses a fifo named as a gist positional', () => {
+    expect(runBounded(`gh gist create ${fifo}`)).toBe(2);
+  });
+
+  maybe('refuses a fifo named as a release asset', () => {
+    expect(runBounded(`gh release create v1 ${fifo}`)).toBe(2);
+  });
+
+  maybe('refuses a fifo named by a file flag', () => {
+    expect(runBounded(`gh pr create --title x --body-file ${fifo}`)).toBe(2);
+  });
+
+  it('a DIRECTORY is still skipped, not refused — the false-block fix holds', () => {
+    expect(runBounded(`gh gist create ${dir}`)).toBe(0);
+  });
+
+  it('an absent positional is still skipped — KNOWN LIMIT 4 is unchanged', () => {
+    expect(runBounded(`gh gist create ${join(dir, 'no-such-file.md')}`)).toBe(0);
+  });
+
+  it('an absent FLAG value is still refused — the asymmetry is deliberate', () => {
+    expect(runBounded(`gh pr create --title x --body-file ${join(dir, 'nope.md')}`)).toBe(2);
+  });
+});
