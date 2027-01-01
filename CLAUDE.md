@@ -126,14 +126,14 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   anything), the `gh gist new` alias, which the command matcher does not recognise, and
 >   a command nested inside another shell (`bash -c "gh gist create f.md"`), which would
 >   need a shell parsed inside a shell.
->   **SIX ROUNDS, AND THE COUNT DID NOT CONVERGE: 22 SHAPES STILL FAIL OPEN
+>   **SIX ROUNDS, AND THE COUNT DID NOT CONVERGE: 20 SHAPES STILL FAIL OPEN
 >   [MEASURED 2027-01-01, three controls at 2].** Each round found 1, 1, 2, 2, 1, 8 NEW
 >   shapes, and each fix spawned the neighbouring spelling of the same flag — closing
 >   `-F<path>` surfaced `-F=key=@file`, closing the bare `gh` token surfaced `true&&gh`.
 >   Open: a `< file` stdin redirect (3 spellings), `)#` before a heredoc opener (bash
 >   DOES comment there — checked against bash, not taken from the reviewer), `<<E'OF'`
->   and `<<EO"F"`, arguments after `<<EOF` on the opener line, `-F=key=@file`,
->   operator-adjacent `gh` (`true&&gh`, `;gh`), clustered `-iF`, and — the widest one —
+>   and `<<EO"F"`, arguments after `<<EOF` on the opener line, clustered `-iF`,
+>   and — the widest one —
 >   **`gh api` with no literal `-X`**, which `PUBLISHING` does not match at all even
 >   though gh defaults to POST whenever fields are present. Four further shapes a review
 >   asserted did not reproduce, and block for the right reason. **The guard does not
@@ -156,6 +156,21 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   the familiar safe-looking direction. Three spellings that review named DO block, checked
 >   rather than assumed, and so does a variable holding the PATH — by the fail-closed net,
 >   not by a read.
+>   **THE BASELINE MOVED, AND THAT IS THE DURABLE LESSON HERE.** `-F=key=@file` and
+>   operator-adjacent `gh` were recorded above as open gaps while **#1663 — the other fix
+>   for the same report — merged to main catching both**, and catching them by FINDING the
+>   planted value rather than by over-matching. For about an hour the newer branch was
+>   measurably WORSE than its own base on two shapes while its PR body said "strictly better
+>   than main". Both are now fixed (strip the `=` of `-F=key=@path` BEFORE matching
+>   `key=@path`, not after; detect the command from the text after the LAST shell operator,
+>   applied to command detection ONLY, because cutting a filename at an `&` would fail
+>   closed as a false block). Measured on one 23-case matrix: main 20/23 with 1 false
+>   block, the branch 21/23, both together 23/23 with none — so neither approach was
+>   strictly better, and main's raw regex bought its extra coverage with the prose false
+>   block. **A comparison against "main" stops being a measurement the moment someone
+>   else's fix lands.** Re-measure against `origin/main` at the time you state the claim,
+>   and prefer a matrix that names the shapes over a score, because a score cannot show
+>   that two implementations fail in opposite directions.
 >   **"Every content source" was itself too strong for two more rounds** — the same
 >   sentence, wrong twice in the safe-looking direction, which is why it is dated. It read
 >   only the SPACED spelling of a flag, so `-Fnotes.md` and `-Fbody=@notes.md` (which gh's

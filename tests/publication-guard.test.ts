@@ -794,3 +794,57 @@ describe('-F values that contain = — MEDIUM from review 3, 2027-01-01', () => 
       .not.toMatch(/could not be read/);
   });
 });
+
+describe('shapes MAIN catches that this branch must not regress — 2027-01-01', () => {
+  // #1663 landed on main as ac96277 while this PR was open. Measured against both
+  // guards on the same planted synthetic value, main blocked these two and this
+  // branch did NOT -- and main blocked them by actually FINDING the value, not by
+  // over-matching. So merging this branch without them would be a REGRESSION in the
+  // base, which is the PR author's problem regardless of how the rest is resolved.
+  //
+  // Neither is covered by any of the 111 assertions above: the experiment that fixed
+  // them left every one of those green. A test that cannot go red has measured
+  // nothing, so these two exist to be the instrument (LESSONS rule 5).
+  const planted = (name: string) => {
+    const p = join(dir, name);
+    writeFileSync(p, `sb_secret_${'Q'.repeat(40)}\n`);
+    return p;
+  };
+
+  it('reads -F=key=@file, where a leading = hid the attachment', () => {
+    // `-F=body=@path` is gh's own spelling. The leading `=` defeated the key=@path
+    // match (`[^=]+` cannot cross it), so the value fell through to the field branch
+    // and the file was dropped silently -- exit 0 on a planted key.
+    const p = planted('eqkey.md');
+    const r = run(`gh api -X POST repos/o/r/issues -F=body=@${p}`);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/forbidden value/i);
+  });
+
+  it('reads a gist file when gh is fused to a shell operator', () => {
+    // `true&&gh` is one token with the operator in the MIDDLE, so stripping only
+    // LEADING punctuation never made it read `gh`. The rule is the text after the
+    // last shell operator -- applied to command detection alone, because mangling a
+    // filename containing `&` would fail closed as a false block instead.
+    const p = planted('fused.md');
+    const r = run(`true&&gh gist create ${p}`);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/forbidden value/i);
+  });
+
+  it('still blocks the `;gh` spelling, and still resolves a plain path', () => {
+    const p = planted('semi.md');
+    expect(run(`echo x;gh gist create ${p}`).code).toBe(2);
+    // a path containing `&` must keep its own punctuation: scanned, not mangled
+    const amp = planted('a&b.md');
+    expect(run(`gh gist create ${amp}`).code).toBe(2);
+  });
+
+  it('does not turn a -F field value into a phantom file', () => {
+    // The same leading-= strip must not make `-F=a=b` look like a path. A field
+    // whose value is prose is a normal read call and must still be allowed.
+    const r = run('gh api -X POST repos/o/r/issues -F=body=hello');
+    expect(r.code).toBe(0);
+    expect(r.stderr).not.toMatch(/could not be read/i);
+  });
+});

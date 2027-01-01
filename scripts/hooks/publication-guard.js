@@ -134,7 +134,7 @@
  * flag always does. The whole command text is still scanned for secrets — only flag
  * PARSING skips heredoc bodies, and a test pins that distinction.
  *
- * ── "EVERY CONTENT SOURCE" IS STILL FALSE. 22 SHAPES, MEASURED 2027-01-01 ────────
+ * ── "EVERY CONTENT SOURCE" IS STILL FALSE. 20 SHAPES, MEASURED 2027-01-01 ────────
  * Six review rounds on the PR that wrote the above found 1, 1, 2, 2, 1 and 8 NEW
  * fail-open shapes, and each fix here spawned the neighbouring spelling of the same
  * flag: closing `-F<path>` surfaced `-F=key=@file`; closing the bare `gh` token
@@ -147,8 +147,6 @@
  *         --method=POST, each with --input or -F key=@file            0  allowed
  *     cat <<E'OF' ... / cat <<EO"F" ... then a later --body-file       0  allowed
  *     gh pr create <<EOF --title t --body-file f   (opener line)       0  allowed
- *     gh api -X POST ... -F=body=@file                                 0  allowed
- *     true&&gh gist create f   /  echo x;gh gist create f              0  allowed
  *     gh api -X POST ... -iF body=@file   (clustered short flags)      0  allowed
  *     $'--body-file' <file>   (ANSI-C quoting)                         0  allowed
  *     --body-\<newline>file <file>   (continuation inside the flag)     0  allowed
@@ -169,6 +167,19 @@
  * rather than assumed: "--body-file", '--body-file' and \-\-body-file; so does a
  * variable holding the PATH (`--body-file $F`), which fails closed because `$F` names
  * no file — the net, not a read.
+ *
+ * TWO OF THIS TABLE'S ROWS WERE CLOSED BY THE BASE, NOT BY THIS BRANCH [2027-01-01].
+ * `-F=key=@file` and operator-adjacent `gh` (`true&&gh`, `x;gh`) were listed here as
+ * open while #1663 -- the other fix for the same report -- landed on main catching BOTH,
+ * and catching them by FINDING the planted value, not by over-matching. So this branch
+ * was briefly WORSE than its own base on two shapes, which is a regression whoever
+ * resolves the overlap. Fixed here: the `=` of `-F=key=@path` is stripped BEFORE the
+ * key=@path match rather than after, and command detection reads the text after the LAST
+ * shell operator instead of stripping only leading punctuation. Measured on the same
+ * 23-case matrix: main 20/23 with 1 false block, this branch before 21/23, now 23/23
+ * with none. The lesson is about the BASELINE, not the bugs: a comparison against the
+ * main you started from stops being a measurement the moment someone else's fix lands,
+ * and "strictly better than main" was true when written and false an hour later.
  *
  * bash ground truth was checked for the two that look like judgement calls, not taken
  * from the reviewer: bash DOES treat `)#` as a comment (so no heredoc opens there, and
@@ -537,7 +548,15 @@ function gistPositionals(toks) {
   // arrives as `gh` from tokenize. A case list is precisely what fails open on the next
   // spelling — found, again, by a review naming the spellings one at a time.
   // The directory prefix is stripped for the COMMAND only; a positional keeps its path.
-  const isGh = (t) => shellTrim(t).replace(/^.*\//, '') === 'gh';
+  // A token IS this command when the text after the LAST shell operator, with any
+  // directory prefix removed, reads `gh`. `shellTrim` strips only LEADING
+  // punctuation, so the operator INSIDE `true&&gh` and `x;gh` survived it and the
+  // gist went unscanned -- main caught both while this branch did not [2027-01-01].
+  // Deliberately NOT folded into `shellTrim`: that also trims candidate PATHS, and
+  // cutting a filename at an `&` would fail closed as a FALSE BLOCK. The widened
+  // rule belongs only where it can add scanning, never where it can remove a path.
+  const isGh = (t) =>
+    (t.q ? t.v : t.v.replace(/^.*[;&|(){}`]/, '')).replace(/^.*\//, '') === 'gh';
   const out = [];
   for (let k = 0; k + 2 < toks.length; k++) {
     if (!isGh(toks[k])) continue;
@@ -684,12 +703,15 @@ function gatherText(cmd) {
     // claimed `-F` was covered. Found by probing Strix's ruled-out list, 2027-01-01.
     const attached = /^-([Ff])(.+)$/.exec(toks[i].v);
     if (attached) {
-      const rest = attached[2];
+      // The `=` of `-F=key=@path` must go BEFORE the key=@path match, not after:
+      // `[^=]+` cannot cross it, so the attachment was missed and the path fell
+      // through to the field branch and was dropped. [2027-01-01]
+      const rest = attached[2].replace(/^=/, '');
       const at = rest.match(/^[^=]+=@(.+)$/);
       if (at) {
         take(at[1], `-${attached[1]} @file`); // gh api: -Fkey=@path
       } else if (attached[1] === 'F') {
-        const v = rest.replace(/^=/, ''); // also the `-F=path` spelling
+        const v = rest; // the leading `=` is already gone, so `-F=path` works too
         if (v.includes('=')) takeIfFile(v, '-F');
         else take(v, '-F');
       }
