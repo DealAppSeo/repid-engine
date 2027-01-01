@@ -25,6 +25,7 @@
  * (its docs, "Provider selection"). A refused seat is a missing voter, not a leak.
  */
 import { PROVIDER_URLS } from '../egress/provider-hosts';
+import { isProviderDisabled } from '../providers/disabled-providers';
 import type { FactCheckProviderCfg } from './fact-check';
 
 export function freeFirstOn(): boolean {
@@ -38,28 +39,38 @@ export const FREE_GEMMA = 'google/gemma-4-31b-it:free';
 /** Who really answers those two gateway names, so they count as one host with the direct groq seat. */
 const GROQ_HOST = new URL(PROVIDER_URLS.groqChatCompletions).host;
 
-/** Rearrange a built panel. Returns a new list; a seat whose extra key is missing is left exactly as it was. */
+/**
+ * Rearrange a built panel. Returns a new list; a seat whose extra key is missing is left exactly as it was.
+ *
+ * LLM_DISABLED_PROVIDERS reaches every host here, not only the head of a seat. The caller filters by the head's name, so
+ * a switched-off host one step down the chain would still be asked, and "cerebras" off would still bill. "groq",
+ * "cerebras" and "openrouter" each cover all of that vendor's models; groq-120b, groq-qwen and or-gemma work alone.
+ */
 export function applyFreeFirst(panel: FactCheckProviderCfg[]): FactCheckProviderCfg[] {
   const base = process.env.LITELLM_URL?.trim().replace(/\/+$/, '');
   const gatewayKey = process.env.LITELLM_MASTER_KEY?.trim();
   const openRouterKey = process.env.OPENROUTER_API_KEY?.trim();
 
+  const cerebrasOff = isProviderDisabled('cerebras');
+  const billed = (next: FactCheckProviderCfg | undefined): { standIn?: FactCheckProviderCfg } =>
+    next && !cerebrasOff && !isProviderDisabled(next.name) ? { standIn: next } : {};
   const viaGateway = (name: string, model: string, family: string): FactCheckProviderCfg | undefined =>
-    base && gatewayKey
+    base && gatewayKey && !isProviderDisabled('groq') && !isProviderDisabled(name)
       ? { name, endpoint: `${base}/v1/chat/completions`, apiKey: gatewayKey, model, family, tier: 'free', upstream: GROQ_HOST }
       : undefined;
   const out = panel.map((seat): FactCheckProviderCfg => {
     if (seat.name === 'groq' && seat.family === 'openai') {
       const next = viaGateway('groq-120b', GATEWAY_GPT_OSS, 'openai');
-      return next ? { ...seat, standIn: { ...next, ...(seat.standIn ? { standIn: seat.standIn } : {}) } } : seat;
+      const { standIn, ...head } = seat;
+      return next ? { ...head, standIn: { ...next, ...billed(standIn) } } : { ...head, ...billed(standIn) };
     }
     if (seat.name === 'cerebras' && seat.family === 'qwen') {
       const first = viaGateway('groq-qwen', GATEWAY_QWEN, 'qwen');
-      return first ? { ...first, standIn: seat } : seat;
+      return first ? { ...first, ...billed(seat) } : seat;
     }
     return seat;
   });
-  if (openRouterKey && !out.some((s) => s.family === 'gemini')) {
+  if (openRouterKey && !isProviderDisabled('openrouter') && !out.some((s) => s.family === 'gemini')) {
     out.push({
       name: 'or-gemma', endpoint: PROVIDER_URLS.openrouterChatCompletions, apiKey: openRouterKey, model: FREE_GEMMA,
       family: 'gemini', tier: 'free', extraBody: { provider: { data_collection: 'deny' } },

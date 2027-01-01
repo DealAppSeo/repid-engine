@@ -69,6 +69,17 @@ describe('the panel', () => {
     expect(seats(build({ HAL_FREE_FIRST: 'true', LITELLM_MASTER_KEY: '', OPENROUTER_API_KEY: '' }))).toEqual(seats(build()));
   });
 
+  it('a switched-off host is gone from every step of every seat, not only from the front', () => {
+    const on = (off: string) => seats(build({ HAL_FREE_FIRST: 'true', LLM_DISABLED_PROVIDERS: off }));
+    expect(on('cerebras')).toEqual(['groq-qwen', 'groq>groq-120b', 'or-gemma', 'zai']);
+    expect(on('cerebras-gpt-oss')).toEqual(['groq-qwen>cerebras', 'groq>groq-120b', 'or-gemma', 'zai']);
+    expect(on('groq')).toEqual(['cerebras', 'or-gemma', 'zai']);
+    expect(on('groq-120b,groq-qwen')).toEqual(['cerebras', 'groq>cerebras-gpt-oss', 'or-gemma', 'zai']);
+    expect(on('openrouter')).toEqual(on('or-gemma'));
+    expect(on('openrouter').join()).not.toContain('gemma');
+    expect(seats(build({ HAL_FREE_FIRST: 'true', LLM_DISABLED_PROVIDERS: 'cerebras', LITELLM_URL: '' }))).toEqual(['groq', 'or-gemma', 'zai']);
+  });
+
   it('not behind a local base: every prompt stays on that box', () => {
     expect(JSON.stringify(build({ HAL_FREE_FIRST: 'true', LOCAL_LLM_BASE_URL: 'http://localhost:11434/v1' }))).not.toMatch(/gateway\.test|openrouter/);
   });
@@ -94,6 +105,13 @@ describe('a check', () => {
     expect(r.families_used).toBe(4);
     expect(r.verdicts.filter((v) => v.verdict === 'TRUE').map((v) => v.provider).sort()).toEqual(['cerebras-gpt-oss', 'groq-qwen', 'or-gemma', 'zai']);
     expect(r.provider_health!.failed.map((f) => f.name).sort()).toEqual(['groq', 'groq-120b']);
+  });
+
+  it('Cerebras switched off: it is not called even when every free host for its seats is spent', async () => {
+    for (const m of ['openai/gpt-oss-20b', 'hal/gpt-oss-120b', 'hal/qwen3.8-27b']) down[m] = { status: 429, text: DAY_LIMIT };
+    await factCheck('Water boils at 100 C at sea level.', build({ HAL_FREE_FIRST: 'true', LLM_DISABLED_PROVIDERS: 'cerebras' }));
+    expect(calls.length).toBeGreaterThan(3);
+    expect(calls.filter((c) => /cerebras/.test(c.host))).toEqual([]);
   });
 
   it('spent for the day: the next check does not ask those two again, and says so', async () => {
