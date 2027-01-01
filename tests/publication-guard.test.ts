@@ -1312,3 +1312,41 @@ describe('the gate asks what the command DOES, not how it is spelt', () => {
     });
   });
 });
+
+describe('shell quoting inside an attached method value', () => {
+  // From a reviewer's LOW finding on the merged commit that added `--method` support,
+  // measured here before it was acted on: the three reported spellings were ALLOWED while
+  // their unquoted forms were BLOCKED. PRE-EXISTING rather than a regression - the guard
+  // as it stood before the subcommand table allowed `-X"POST"` too.
+  let qbody: string;
+  beforeAll(() => {
+    qbody = join(dir, 'quoted-body.md');
+    writeFileSync(qbody, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+  it.each([
+    ['--method="POST"', '--method="POST"'],
+    ["--method='POST'", "--method='POST'"],
+    ['-X"POST"', '-X"POST"'],
+    ["-X='PATCH'", "-X='PATCH'"],
+    // The shell CONCATENATES, so this really does reach gh as --method=POST. Stripping
+    // only the edge quotes would have left this one open, which is why every quote goes.
+    ['--method=P"OS"T', '--method=P"OS"T'],
+  ])('%s is a publish', (_label, flag) => {
+    expect(run(`gh api repos/o/r/issues ${flag} -F ${'body=@'}${qbody}`).code).toBe(2);
+  });
+
+  it('an explicit QUOTED read method is still a read', () => {
+    // The quote must not turn a GET into a write either: naming GET is a statement about
+    // the request, and it beats the parameter inference whatever quoting it carries.
+    expect(guard.apiPublishes(['gh', 'api', 'r', '--method="GET"', '-f', 'a=b'])).toBe(false);
+    expect(guard.apiPublishes(['gh', 'api', 'r', "-X'GET'", '--input', 'f'])).toBe(false);
+  });
+
+  it('methodValue removes quoting wherever it sits, not only at the edges', () => {
+    expect(guard.methodValue('"POST')).toBe('POST');
+    expect(guard.methodValue("'POST'")).toBe('POST');
+    expect(guard.methodValue('P"OS"T')).toBe('POST');
+    expect(guard.methodValue('POST')).toBe('POST');
+  });
+});

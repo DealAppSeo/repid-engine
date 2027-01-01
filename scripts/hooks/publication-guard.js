@@ -163,12 +163,21 @@
  * them, and it was the widest of the three: when it says no, the hook exits 0 having
  * scanned nothing — no pattern, no source, no note, no trace that a publish went by.
  *
- * TWENTY-EIGHT ordinary spellings were allowed through [MEASURED 2027-01-01, each
- * against four positive controls that stayed blocked on both sides of the change] —
- * sixteen found first, twelve more found by probing the fix, recorded further down. The
- * number is what was measured, not a ceiling; this file has a recorded habit of reporting
- * a smaller surface than the one that is there, three corrections running, which is why
- * the counts here are pinned by tests rather than left in prose:
+ * THIRTY-THREE ordinary spellings were allowed through [MEASURED 2027-01-01, each
+ * against positive controls that stayed blocked on both sides of the change], in three
+ * rounds: sixteen found first; twelve more found by probing that fix; five more from a
+ * reviewer's finding on the merged result, where shell quoting inside an attached method
+ * value (--method="POST") left the value unmatched. All three rounds are recorded below,
+ * and all thirty-three have tests.
+ *
+ * The number is what was measured, NOT a ceiling. This file has a recorded habit of
+ * reporting a smaller surface than the one that is there — four corrections running now,
+ * and the fourth arrived after the sentence here claimed the counts were "pinned by
+ * tests". THEY ARE NOT, and the claim is removed rather than left to be believed: what
+ * the tests pin is the four KNOWN LIMITS, in both directions. A count is a dated
+ * measurement, so re-probe rather than trust it — every probe is reproducible from what
+ * this header records. Claiming a pin that does not exist is this file's own defect one
+ * level up, written by the person fixing it:
  *
  *   4  method spellings   `--method POST`, `--method=POST`, `-X=POST`, `-iX POST`
  *   6  a flag before the subcommand, across pr / issue / release / gist
@@ -553,12 +562,41 @@ function ghSubcommands(toks) {
  * in this file, after `-dF notes.md`. Matching a trailing `X` in a cluster is the rule;
  * listing `-iX` would have been the instance.
  */
+/**
+ * A method value with shell quoting removed.
+ *
+ * ADDED 2027-01-01, from a reviewer's LOW finding on the commit that added `--method`
+ * support, MEASURED and confirmed here: `--method="POST"`, `--method='POST'` and
+ * `-X"POST"` were ALLOWED while their unquoted spellings were BLOCKED. `unquote` runs on
+ * whole TOKENS and strips one quote at each END, but an attached value carries its
+ * opening quote INSIDE the token, so the capture was `"POST` and an anchored
+ * /^(POST|...)$/ could not match it. The separate-token form was never affected, because
+ * there the value IS the token.
+ *
+ * Every quote is stripped, not only the edges, and that is the broader fix on purpose:
+ * the shell concatenates, so `--method=P"OS"T` really does reach gh as `--method=POST`.
+ * Edge-stripping would have closed the three reported spellings and left that one open —
+ * the same "fix the instance, not the rule" shape this file keeps paying for.
+ *
+ * PRE-EXISTING, not a regression [MEASURED against the guard as it was before the
+ * subcommand table]: `-X"POST"` was allowed there too, and `--method` in any spelling was
+ * not recognised at all. Stated because "the fix introduced it" would have been the
+ * convenient reading, and it is not what the measurement says.
+ *
+ * It does NOT see a method assembled by the shell from a variable or a substitution:
+ * documented KNOWN LIMIT 1, unchanged.
+ */
+const methodValue = (s) => s.replace(/['"]/g, '');
+
 function hasMutatingMethod(toks) {
   for (let i = 0; i < toks.length; i += 1) {
     const t = toks[i];
     const joined = /^(?:--method|-[A-Za-z]*X)[=]?(.+)$/.exec(t);
-    if (joined && MUTATING_METHOD.test(joined[1])) return true;
-    if ((t === '--method' || /^-[A-Za-z]*X$/.test(t)) && MUTATING_METHOD.test(toks[i + 1] ?? '')) {
+    if (joined && MUTATING_METHOD.test(methodValue(joined[1]))) return true;
+    if (
+      (t === '--method' || /^-[A-Za-z]*X$/.test(t)) &&
+      MUTATING_METHOD.test(methodValue(toks[i + 1] ?? ''))
+    ) {
       return true;
     }
   }
@@ -1049,6 +1087,7 @@ module.exports = {
   ghSubcommands,
   hasMutatingMethod,
   apiPublishes,
+  methodValue,
 };
 
 /**
