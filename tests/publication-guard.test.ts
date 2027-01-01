@@ -2782,3 +2782,62 @@ describe('an expansion inside double quotes is an expansion, not a name', () => 
     expect(runIn(plant43(false), `gh pr create --title t --body-file 'f${SUB}.md'`).code).toBe(0);
   });
 });
+
+describe("gh's documented `new` aliases are the verbs they alias", () => {
+  // THE ENTRY GATE MISSED gh's OWN DOCUMENTED ALIASES [MEASURED 2027-01-01, filed by
+  // review]. `gh <noun> create --help` prints an ALIASES section naming `gh <noun> new`
+  // for pr, issue, release and gist (gh 2.89.0, read from the binary). The gate compared
+  // the token against the canonical verbs alone, so every alias spelling was judged
+  // not-publishing and the hook exited 0 having scanned nothing at all -- no reader ran,
+  // which is the widest failure available here.
+  //
+  // PRE-EXISTING: main scores 0/6 on these shapes, identically. Not a regression.
+  //
+  // The rejected alternative is worth recording because it was MEASURED, not argued:
+  // adding `new` to each verb list instead scores 4/6 -- the flag readers work, because
+  // they never consult the verb, while BOTH positional readers fail open, since
+  // `POSITIONAL` looks up `gist create` and `release create` and finds `new`. That is a
+  // gate that arms over a reader that skips: the "one end wired" failure, in its worse
+  // direction, because an armed gate reads as coverage. Resolving the alias at the one
+  // place the verb is recorded leaves all four consumers agreeing by construction.
+  const PLANTED45 = `sb_secret_${'Qd7Xk2Mz9Tb4Ny6Hs1Ld3Ef8Gp5Jq0Vx7Zu4Ao2R'}`;
+
+  const plant45 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-alias-'));
+    writeFileSync(join(r, 'notes.md'), clean ? 'nothing of interest\n' : `${PLANTED45}\n`);
+    return r;
+  };
+
+  it.each([
+    ['pr, long flag', 'gh pr new --title t --body-file notes.md'],
+    ['issue, long flag', 'gh issue new --title t --body-file notes.md'],
+    ['release, notes file', 'gh release new v1 --notes-file notes.md'],
+    ['pr, short alias', 'gh pr new --title t -F notes.md'],
+    // The two the half-wired alternative fails open on: these reach POSITIONAL, which
+    // is keyed on the canonical verb.
+    ['gist, positional path', 'gh gist new notes.md'],
+    ['release, positional asset', 'gh release new v1 notes.md'],
+  ])('blocks the alias spelling: %s', (_label, command) => {
+    expect(runIn(plant45(false), command).code).toBe(2);
+  });
+
+  it.each([
+    ['pr, long flag', 'gh pr new --title t --body-file notes.md'],
+    ['gist, positional path', 'gh gist new notes.md'],
+    ['release, positional asset', 'gh release new v1 notes.md'],
+  ])('CONTROL: a clean file at the same spelling still publishes: %s', (_label, command) => {
+    // Without this, a guard that crashed -- or one that refused every command holding
+    // the word `new` -- would pass the blocking cases above and look correct.
+    expect(runIn(plant45(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: the word `new` in a non-publishing position does not arm a reader', () => {
+    // Over-detecting is free at the GATE and not free once a reader resolves a path, so
+    // the cry-wolf direction is pinned too: a file literally named `new`, holding a
+    // planted value, sits beside the command and must not be opened.
+    const r = plant45(false);
+    writeFileSync(join(r, 'new'), `${PLANTED45}\n`);
+    expect(runIn(r, 'gh pr list --search new').code).toBe(0);
+    expect(runIn(r, 'gh gist list new').code).toBe(0);
+  });
+});

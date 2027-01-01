@@ -276,6 +276,28 @@
  * parameters as a query string. PRE-EXISTING; four shapes this file's own probes had
  * recorded as fail-open closed with it.
  *
+ * "WHICH SUBCOMMAND PUBLISHES" WAS ANSWERED FOR CANONICAL NAMES ONLY, AND gh DOCUMENTS
+ * ALIASES FOR ALL FOUR [MEASURED 2027-01-01, filed by review]. `gh <noun> create --help`
+ * prints an ALIASES section naming `gh <noun> new` — pr, issue, release and gist, read
+ * from the binary at gh 2.89.0. The gate compared each token against the canonical verbs
+ * alone, so four ordinary spellings were judged not-publishing and the hook exited 0
+ * having scanned nothing: no reader ran at all. 0/6 on main and on every commit of this
+ * branch, 6/6 after, so PRE-EXISTING — and the `gist` half was already written down as a
+ * known gap while the other three nouns were not, which is this file's own
+ * sibling-shaped hole one level up.
+ *
+ * THE OBVIOUS FIX WAS MEASURED AND REJECTED, WHICH IS THE REUSABLE PART. Adding `new` to
+ * each verb list scores 4/6: the flag readers work, because they never consult the verb,
+ * while BOTH positional readers fail open, since `POSITIONAL` is keyed on `gist create`
+ * and `release create` and finds `new`. A gate that arms over a reader that skips is the
+ * "one end wired" failure in its worse direction — an armed gate reads as coverage, so
+ * nobody looks again. The alias is therefore resolved at the one place the verb is
+ * recorded, which leaves all four consumers (the gate, the positional reader, the
+ * `gist edit` scoping of `-a`, and `isApi`) agreeing by construction. The map was
+ * enumerated from the CLI rather than from the report: all 13 publishing verbs and all 5
+ * nouns were asked, `new` is the only alias any of them has, so it is one entry and not a
+ * per-noun table that would imply a variation the CLI does not have.
+ *
  * AND A QUOTED `-` IS STILL STDIN. The positional reader's stdin refusal compared the
  * RAW token while every other branch in that loop worked on the unquoted one, so `"-"`
  * was neither refused nor read as a path: it resolved to nothing and was SKIPPED, and
@@ -525,6 +547,23 @@ const PUBLISHING_SUBCOMMANDS = {
   gist: ['create', 'edit'],
   api: [],
 };
+
+/**
+ * gh's own documented aliases, mapped to the verb they mean.
+ *
+ * ENUMERATED FROM THE BINARY, not from the report that named them [MEASURED 2027-01-01,
+ * gh 2.89.0]: every verb in the table above and every noun was asked for its ALIASES
+ * section, and `new` is the ONLY alias any of them has -- `gh pr new`, `gh issue new`,
+ * `gh release new`, `gh gist new`, all four meaning `create`, with `edit`, `comment`,
+ * `review`, `upload` and `api` having none. So this is one entry and not a per-noun
+ * table: a table would imply a variation the CLI does not have, and the report named
+ * only the shape, never how wide it was.
+ *
+ * It is a LIST and says so, for the same reason `BODY_FILE_FLAGS` is: there is no rule
+ * to discover here, because the aliases are Cobra's and the CLI only states them in its
+ * help. A second alias arriving is the event that makes this wrong.
+ */
+const VERB_ALIASES = { new: 'create' };
 
 /** The HTTP methods that write. GET and HEAD publish nothing. */
 const MUTATING_METHOD = /^(POST|PATCH|PUT)$/i;
@@ -788,8 +827,21 @@ function ghSubcommands(toks, raw = toks) {
     let found = 0;
     for (let j = i + 1; j < toks.length; j += 1) {
       if (isShellBoundary(toks[j], raw[j])) break; // a later command's verb is not this one's
-      if (verbs.includes(toks[j])) {
-        out.push({ noun: toks[i], verb: toks[j], nounAt: i, verbAt: j });
+      // THE ALIAS IS RESOLVED HERE, AT THE ONE PLACE THE VERB IS RECORDED, AND NOT BY
+      // ADDING `new` TO EVERY LIST ABOVE [MEASURED 2027-01-01, filed by review]. Adding
+      // it to the lists arms the gate and leaves `POSITIONAL`, which looks up
+      // `gist create` and `release create`, finding nothing -- so a gist or release
+      // asset would publish after the gate had armed, which is the "one end wired"
+      // failure this file records four times and the worse half of it: a gate that arms
+      // reads as coverage, so nobody looks again. Normalising instead means all four
+      // consumers -- the gate, the positional reader, the `gist edit` scoping of `-a`,
+      // and `isApi` -- see the canonical verb and cannot disagree about it.
+      //
+      // Positionally sound because an alias occupies the same argument slot as the verb
+      // it replaces: `gh release new v1 <file>` skips `v1` exactly as `create` does.
+      const verb = VERB_ALIASES[toks[j]] ?? toks[j];
+      if (verbs.includes(verb)) {
+        out.push({ noun: toks[i], verb, nounAt: i, verbAt: j });
         found += 1;
       }
     }

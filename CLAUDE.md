@@ -999,6 +999,47 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Measured across 7 cases with clean controls: main 6/7, the commit before 5/7, the previous
 >   commit 3/7, this 6/7 — the one remaining failure being limit 5, which main fails too.
 >   Red-first 3 and 1 by mechanism; of the 7 new assertions 4 discriminate and 3 are controls.
+>   **THE GATE NEVER KNEW gh's OWN DOCUMENTED ALIASES, AND THE OBVIOUS FIX IS HALF-WIRED**
+>   [MEASURED 2027-01-01, filed by review]. `gh <noun> create --help` prints an ALIASES section
+>   naming `gh <noun> new` for pr, issue, release and gist -- read from the binary at gh 2.89.0,
+>   ordinary usage with no evasion in it. The gate compared each token against the canonical verbs
+>   alone, so all four spellings were judged not-publishing and the hook exited 0 having scanned
+>   nothing at all: **no reader ran**, the widest failure available here. **0/6 on main and on every
+>   commit of this branch, 6/6 after** -- PRE-EXISTING, and the `gist` half was ALREADY WRITTEN DOWN
+>   in this header as a known gap while the other three nouns were not. **A gap recorded for one
+>   instance of a shape is not a gap recorded for the shape**, which is this file's sibling-shaped
+>   hole (release assets beside release notes; a gist positional branch with no release twin) for
+>   the fourth time.
+>   **The reusable part is that the obvious fix was MEASURED AND REJECTED, not argued down.**
+>   Adding `new` to each verb list scores **4/6**: the flag readers work, because they never consult
+>   the verb, while BOTH positional readers fail open -- `POSITIONAL` is keyed on `gist create` and
+>   `release create` and finds `new`. A gate that arms over a reader that skips is "one end wired"
+>   in its WORSE direction, because an armed gate reads as coverage and nobody looks again. The
+>   alias is resolved at the one place the verb is recorded instead, so all four consumers -- the
+>   gate, the positional reader, the `gist edit` scoping of `-a`, and `isApi` -- agree by
+>   construction. **Writing the rejected variant and running it is what turned a design argument
+>   into a reading**; this file has twice shipped the half-wired version first and found out after.
+>   **And the alias map was enumerated from the CLI, not from the report.** The report named `new`;
+>   asking all 13 publishing verbs and all 5 nouns for their ALIASES showed `new` is the ONLY alias
+>   any of them has, so this is ONE entry and not a per-noun table -- a table would imply a
+>   variation the CLI does not have. Left as a list and labelled one, like `BODY_FILE_FLAGS`: the
+>   aliases are Cobra's and exist only in help text, so there is no rule to discover, and a second
+>   alias arriving is the event that makes it wrong.
+>   **The cry-wolf direction is pinned, because over-detecting is free at the gate and NOT free once
+>   a reader resolves a path.** A file literally named `new`, holding a planted value, sits beside
+>   `gh pr list --search new` and `gh gist list new` in the tests and must not be opened: 7/7 on
+>   main and 7/7 here, so the fix buys no refusal that was not already there.
+>   **The sweep was a whole-output diff this time, and it is what made "nothing regressed" a
+>   measurement.** All 47 probes were run against the guard with and without the change and the two
+>   outputs diffed entire: the only hunks are r45's 0/6 -> 6/6 and a temp-directory name. Reading
+>   one line per probe is how this file has misreported a sweep four times; diffing the whole output
+>   removes the line-selection question instead of answering it more carefully.
+>   **AND THE PROBE LIED ONCE MORE, IN THE SAME WAY THE HEADER ALREADY RECORDS.** Re-run after the
+>   comment edit with a RELATIVE guard path, it scored 0/6 with 6 false blocks while the suite was
+>   393/393 green -- node, running with its cwd in a temp directory, found no file and exited 1 on
+>   every case. **The tell is that the CLEAN CONTROLS failed too**: a real catastrophic block and a
+>   broken instrument differ only there. Red-first 6; of the 10 new assertions 6 discriminate and 4
+>   are controls, a count taken rather than assumed.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
