@@ -194,3 +194,70 @@ describe('the forbidden list is high-signal by construction', () => {
     }
   });
 });
+
+describe('CURRENT-FORMAT SUPABASE KEYS — the gap measured 2027-01-01', () => {
+  // The guard shipped with a pattern for Supabase's LEGACY key shape (a JWT, `eyJ….eyJ…`)
+  // and none for the formats Supabase actually issues now. Meanwhile `src/config.ts`
+  // had already moved to the new one: its canonical DB secret is `SUPABASE_SECRET_KEY`,
+  // an `sb_secret_…` value. So the codebase moved and its publication guard did not —
+  // the guard returned "allowed" for exactly the string `CLAUDE.md` names as the thing
+  // that must never be committed.
+  //
+  // Measured by driving the hook with one planted synthetic value per run: the legacy
+  // JWT shape, an `sk-` key and the project ref all exited 2; `sb_secret_` and
+  // `sb_publishable_` both exited 0.
+
+  // Synthetic. 40 chars, the length a real key clears and a test fixture does not.
+  const FAKE_SB_SECRET = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const FAKE_SB_PUBLISHABLE = `sb_publishable_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  it('BLOCKS an sb_secret_ key in a PR body', () => {
+    const r = run(`gh pr create --title t --body "the value is ${FAKE_SB_SECRET}"`);
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/Supabase secret/i);
+  });
+
+  it('BLOCKS an sb_secret_ key in a --body-file, the way a PR body is really written', () => {
+    const p = join(dir, 'sb-body.md');
+    writeFileSync(p, `## Rotation\n\nthe old value was ${FAKE_SB_SECRET}\n`);
+    expect(run(`gh pr create --title t --body-file ${p}`).code).toBe(2);
+  });
+
+  it('BLOCKS it in a heredoc body too', () => {
+    const r = run(`gh pr create --body-file - <<'BODY'\nfound ${FAKE_SB_SECRET} in .env\nBODY`);
+    expect(r.code).toBe(2);
+  });
+
+  // THE JUDGEMENT CALL, asserted rather than left implicit. A publishable key is
+  // designed to be public — it ships inside browser bundles, and `SPRINT_BOARD.md`
+  // says so in as many words. Hard-blocking a value whose whole purpose is to be
+  // published is the cry-wolf failure this guard's own header warns about, and a
+  // guard that cries wolf gets switched off, after which the real one gets through.
+  // So: NOTED, never blocked.
+  it('does NOT block an sb_publishable_ key — it is public by design', () => {
+    const r = run(`gh pr create --title t --body "bundle ships ${FAKE_SB_PUBLISHABLE}"`);
+    expect(r.code).toBe(0);
+  });
+
+  it('but DOES say it saw one, because the secret key usually sits a line away', () => {
+    const r = run(`gh pr create --title t --body "bundle ships ${FAKE_SB_PUBLISHABLE}"`);
+    expect(r.stderr).toMatch(/publishable/i);
+    expect(r.stderr).not.toMatch(/BLOCKED/);
+  });
+
+  // The prefixes differ by 11 characters. A matcher anchored to the wrong one would
+  // wave the secret key through while blocking the harmless one, and both halves of
+  // that failure are silent.
+  it('does not confuse the two prefixes', () => {
+    expect(run(`gh pr create --body "${FAKE_SB_SECRET}"`).code).toBe(2);
+    expect(run(`gh pr create --body "${FAKE_SB_PUBLISHABLE}"`).code).toBe(0);
+  });
+
+  // The repo's own test fixtures carry short sentinels (`sb_secret_SHAPE_SENTINEL`,
+  // `sb_secret_do_not_leak_me`). A PR body describing those tests must not be refused,
+  // which is why the pattern carries a length floor a real key clears easily.
+  it('does not fire on the short sentinels used by this repo\'s own tests', () => {
+    const r = run('gh pr create --body "tests plant sb_secret_SHAPE_SENTINEL as a fixture"');
+    expect(r.code).toBe(0);
+  });
+});

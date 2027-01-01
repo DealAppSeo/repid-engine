@@ -92,6 +92,16 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Deletion is not rotation.
 > - `scripts/hooks/publication-guard.js` blocks the shapes it can recognise. It cannot
 >   recognise prose, so the judgement about metrics and identifiers is yours.
+>   **It recognises Supabase's CURRENT formats as of 2027-01-01, and did not before.**
+>   Its Supabase pattern was the legacy JWT shape (`eyJ….eyJ…`) alone, so it returned
+>   ALLOWED for an `sb_secret_…` value — the one string the section below names as
+>   never-commit — while `src/config.ts` had already moved to that format. The same gap
+>   ran through the other two controls, because both are gitleaks and gitleaks ships no
+>   Supabase rule; `.gitleaks.toml` now carries one, covering the range scan and the
+>   resident-secrets tree scan together. `sb_publishable_…` is deliberately NOTED and
+>   not blocked: it is public by design and ships in browser bundles.
+>   **Three controls recognising the old format is not three controls.** They were not
+>   independent — one prefix list and one scanner — and nothing said so out loud.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
