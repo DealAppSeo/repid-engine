@@ -100,13 +100,22 @@
  * 0. Now read as well. Three sources, one defect: the guard knew which commands
  * publish and did not know where their text came from.
  *
- * THE SOURCES READ, as of this date: `--body-file`, `--notes-file`, a `gh gist create`
- * positional path, any `gh api` field written `name=@path`, and `gh api --input`. A
- * heredoc is captured already, because the command text is itself scanned. What is
- * NOT read is any route that hands over content without naming it in the command —
- * a wrapper script, an env var, a file piped in by another process. Those are out of
- * reach of a hook that sees one command string, which is a boundary of the design and
- * not a gap to be closed here.
+ * THE SOURCES READ, as of this date: `--body-file` and `--notes-file` and their shared
+ * short alias `-F`, a `gh gist create` positional path, any `gh api` field carrying
+ * gh's `=@` file marker in any spelling, and `gh api --input`. A heredoc or here-string
+ * needs no reading: its text is part of the command, which is scanned anyway.
+ *
+ * STDIN (`-`) is REFUSED rather than read, because a hook cannot reach it. What is
+ * neither read nor refused is content the command does not name at all — a wrapper
+ * script, an env var, a file another process opens. That is the boundary of a hook
+ * given one command string, not a gap to be closed here.
+ *
+ * Three of the sources above were added only after review, and the pattern in how they
+ * were missed is worth more than the list: `-F` is gh's own documented alias for the
+ * very flag this guard was built around, and two `=@` spellings were missed by a regex
+ * whose comment claimed to cover them. Both were "obviously" handled. Neither was, and
+ * only running every spelling showed it. Enumerate from the TOOL'S OWN `--help`, not
+ * from the spellings that came to mind.
  *
  * CANNOT reliably block: "internal metrics" as prose. A row count in a sentence is
  * indistinguishable from any other number, and a regex broad enough to catch it would
@@ -278,7 +287,28 @@ function gatherText(cmd) {
 
   /** Add one named file's contents to the scanned text, or record why we could not. */
   const readInto = (label, raw) => {
-    if (raw === '-') return; // stdin: already in the heredoc, captured above
+    if (raw === '-') {
+      // `-` is gh's DOCUMENTED "read from standard input" on every one of these flags
+      // (`-F, --body-file file  Read body text from file (use "-" to read from standard
+      // input)`), so it is an ordinary spelling, not an exotic one.
+      //
+      // This used to `return` with the comment "stdin: already in the heredoc, captured
+      // above". That is true of a heredoc or here-string, whose text IS part of the
+      // command string the hook receives — and false of everything else. `< file` and
+      // `cat file |` carry only a path; the bytes travel to `gh` down a stream this hook
+      // never sees, because its own stdin is the JSON payload. So the premise was
+      // narrower than the code, and a piped secret published unscanned.
+      //
+      // It cannot be closed by READING — the content is not reachable from here — so it
+      // is closed by REFUSING, which is this file's stated direction. Deliberately NOT
+      // by regex-matching `< file` or `cat f |` to find the source: that half-parser
+      // fails OPEN on the next shape (`tee`, `gzip -dc`, process substitution, a path in
+      // a variable) while looking like coverage, which is the defect this whole file is
+      // about, one level down. Refusing needs no parser and cannot be outflanked.
+      if (/<</.test(cmd)) return; // heredoc / here-string: the text is in `cmd`, scanned
+      notes.push(`${label} - reads stdin, whose content this hook cannot see`);
+      return;
+    }
     const found = resolveCandidate(raw);
     if (!found) {
       // FAIL CLOSED. We cannot scan what we cannot read, and the cost of guessing
@@ -295,9 +325,26 @@ function gatherText(cmd) {
     }
   };
 
+  // `-F` means different things to different subcommands, so the reading is split on it.
+  const isApi = /\bgh\s+api\b/.test(cmd);
+
   for (const flag of BODY_FILE_FLAGS) {
     const re = new RegExp(`${flag}[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
     for (const m of cmd.matchAll(re)) readInto(flag, unquote(m[1]));
+  }
+
+  // `-F` is gh's own short alias for both of those flags — `-F, --body-file file` on pr
+  // and issue, `-F, --notes-file file` on release — so the most ordinary spelling of the
+  // flag this guard was built around went unread until 2027-01-01. Measured: the long
+  // spelling exited 2 while `-F` on pr, issue and release each exited 0.
+  //
+  // Excluded on `gh api`, where `-F/--field` is a DIFFERENT flag taking `key=value`.
+  // Reading an api field's value as a filename would fail closed on every inline field
+  // and get the guard switched off — the cry-wolf direction.
+  if (!isApi) {
+    for (const m of cmd.matchAll(/(?:^|\s)-F[=\s]?\s*("[^"]+"|'[^']+'|[^\s]+)/g)) {
+      readInto('-F', unquote(m[1]));
+    }
   }
 
   // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to
@@ -315,6 +362,11 @@ function gatherText(cmd) {
   const gistAt = toks.findIndex((t, i) => t === 'gist' && toks[i + 1] === 'create');
   if (gistAt !== -1) {
     for (const t of toks.slice(gistAt + 2)) {
+      // A bare `-` is not a flag here: it is gh's stdin spelling, handled by readInto.
+      if (t === '-') {
+        readInto('gist file', '-');
+        continue;
+      }
       if (t.startsWith('-')) continue;
       const raw = unquote(t);
       const found = resolveCandidate(raw);
@@ -335,12 +387,19 @@ function gatherText(cmd) {
   // Keyed on gh's own `@` marker rather than on the field being named `body`, because
   // `-F note=@file` publishes exactly as far, and an exact list of field names is the
   // kind that fails OPEN for the next name (LESSONS rule 4). A field whose value has no
-  // `@` is not a file and is left alone, so an ordinary inline comment is never refused.
-  // Matching the `name=@path` token rather than the flag covers the attached shorthand
-  // (`-Fbody=@f`) that pflag accepts as readily as the spaced form.
-  if (/\bgh\s+api\b/.test(cmd)) {
-    for (const m of cmd.matchAll(/(?:^|[\s'"])([A-Za-z_][\w.\[\]-]*)=@([^\s'"]+)/g)) {
-      readInto(`gh api field ${m[1]}=@`, m[2]);
+  // `@` is not a file and is left alone, so an ordinary inline field is never refused.
+  //
+  // CORRECTED 2027-01-01, same day: this first matched `name=@path` anchored to a
+  // preceding space, and the comment here claimed that "covers the attached shorthand
+  // (`-Fbody=@f`)". It did not — the anchor required the name to start the token, so
+  // `-Fbody=@file` and `--field=body=@file` both exited 0. Strix flagged it on #1663 and
+  // was right; a comment asserting coverage it did not have is the same defect as the
+  // header that described a guard reading one source. Matching the `=@` marker alone
+  // covers every spelling gh accepts — spaced, attached, equals, long and raw-field —
+  // with no list to go stale.
+  if (isApi) {
+    for (const m of cmd.matchAll(/=@([^\s'"]+)/g)) {
+      readInto('gh api field =@', m[1]);
     }
     for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
       readInto('--input', unquote(m[1]));

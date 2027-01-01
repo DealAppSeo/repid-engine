@@ -398,8 +398,13 @@ describe('gh api bodies that come from a file', () => {
     expect(stderr).toMatch(/cannot scan what this would publish/);
   });
 
-  it('does not choke on --input - (stdin), which the heredoc already captured', () => {
-    expect(run(`gh api ${ENDPOINT} -X POST --input - `).code).toBe(0);
+  // This test used to assert exit 0 here, named "which the heredoc already captured".
+  // That name WAS the defect: `-` means stdin, and only a heredoc puts stdin's content
+  // in the command string. Strix flagged it on #1663 and it was right — the assertion
+  // pinned a premise true of one stdin form and false of the rest. See the stdin
+  // describe block below for the measurement and the replacement behaviour.
+  it('refuses --input - when no heredoc makes the content visible', () => {
+    expect(run(`gh api ${ENDPOINT} -X POST --input - `).code).toBe(2);
   });
 
   it('still allows a clean api body from a file', () => {
@@ -412,5 +417,140 @@ describe('gh api bodies that come from a file', () => {
     // `-f body=text` has no `@`, so there is no file; a guard that treated every field
     // value as a path would fail closed on every inline comment.
     expect(run(`gh api ${ENDPOINT} -X POST -f body=thanks`).code).toBe(0);
+  });
+});
+
+/**
+ * THE SHORT ALIASES — measured 2027-01-01 after Strix flagged them on #1663.
+ *
+ * `gh` itself documents `-F` as the alias: `-F, --body-file file` on pr and issue,
+ * `-F, --notes-file file` on release. So the most ordinary spelling of the very flag
+ * this guard was built around was not read. Measured before the fix: the long spelling
+ * exited 2 and `-F` on pr, issue and release each exited 0.
+ *
+ * `-F` is OVERLOADED, which is why this is handled per-command rather than as one
+ * pattern: on `gh api`, `-F/--field` takes `key=value`, not a path. Reading an api
+ * field's `key=value` as a filename would fail closed on every inline field.
+ */
+describe('short flag aliases for the body and notes file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  it.each([
+    ['pr create', 'gh pr create --title x'],
+    ['issue create', 'gh issue create --title x'],
+    ['release create', 'gh release create v1'],
+  ])('reads -F as the file flag on %s', (_label, prefix) => {
+    const f = join(dir, 'alias.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`${prefix} -F ${f}`).code).toBe(2);
+  });
+
+  it('reads -F attached to its value', () => {
+    const f = join(dir, 'alias2.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh pr create --title x -F${f}`).code).toBe(2);
+  });
+
+  it('still allows -F on a clean file', () => {
+    const f = join(dir, 'alias-clean.md');
+    writeFileSync(f, 'ordinary body\n');
+    expect(run(`gh pr create --title x -F ${f}`).code).toBe(0);
+  });
+
+  it('fails closed on a -F file it cannot read', () => {
+    expect(run(`gh pr create --title x -F ${join(dir, 'missing-alias.md')}`).code).toBe(2);
+  });
+
+  it('does NOT read an api field key=value as a path', () => {
+    // The overload: on `gh api`, `-F body=hello` is a field, not a file. Treating it as
+    // a path would fail closed on every inline field and get the guard switched off.
+    expect(run('gh api repos/o/r/issues/1/comments -X POST -F body=hello').code).toBe(0);
+  });
+});
+
+/**
+ * EVERY SPELLING OF AN api FIELD THAT NAMES A FILE — same flag, five spellings.
+ *
+ * Measured before the fix: spaced, long and raw-field exited 2, while the attached
+ * (`-Fbody=@file`) and equals (`--field=body=@file`) forms exited 0. A code comment in
+ * this very change claimed the attached form was covered; it was not. The rule now
+ * matches gh's `=@` marker wherever it appears in an api command, so there is no list
+ * of spellings to go stale (LESSONS rule 4).
+ */
+describe('api field file spellings', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const EP = 'repos/o/r/issues/1/comments';
+
+  it.each([
+    ['spaced', '-F body=@'],
+    ['attached', '-Fbody=@'],
+    ['equals', '--field=body=@'],
+    ['long', '--field body=@'],
+    ['raw-field', '--raw-field body=@'],
+    ['other field name', '-F note=@'],
+  ])('reads the %s spelling', (_label, spelling) => {
+    const f = join(dir, 'spell.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh api ${EP} -X POST ${spelling}${f}`).code).toBe(2);
+  });
+});
+
+/**
+ * STDIN — the MEDIUM finding Strix filed on #1663, confirmed independently.
+ *
+ * `gh` documents `-` as "read from standard input" on every one of these flags, so it
+ * is not an exotic form. The old code skipped it with the comment "already in the
+ * heredoc, captured above". That is true of a HEREDOC, whose text is part of the
+ * command string the hook receives, and false of everything else: `< file` and
+ * `cat file |` carry only a path, and the content goes to `gh` down a stream this hook
+ * never sees. Its own stdin is the JSON payload.
+ *
+ * Measured, old guard against new, with a named file as the positive control on both:
+ * the control blocked on both, a heredoc blocked on both, and a pipe was allowed on
+ * both. So the hole is PRE-EXISTING for the body flag, not introduced here — but this
+ * change made it inconsistent, because a named `--notes-file` now blocks while a piped
+ * one does not, on a flag where previously neither did.
+ *
+ * It cannot be closed by READING: the content is not reachable from a PreToolUse hook.
+ * So it is closed by REFUSING, which is this file's stated direction and needs no shell
+ * parsing. Deliberately NOT by regex-matching `< file` or `cat file |` to find the
+ * source, as the review suggested: that is a half-parser which fails OPEN on the next
+ * shape (`tee`, `gzip -dc`, process substitution, a path in a variable) while looking
+ * like coverage — the exact defect this PR exists to fix, one level down.
+ */
+describe('stdin as a content source', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  it.each([
+    ['pr body', 'gh pr create --title x --body-file -'],
+    ['release notes', 'gh release create v1 --notes-file -'],
+    ['api input', 'gh api repos/o/r/issues/1/comments -X POST --input -'],
+    ['gist positional', 'gh gist create -'],
+  ])('refuses a piped %s, whose content the hook cannot see', (_label, cmd) => {
+    const f = join(dir, 'piped.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    const { code, stderr } = run(`cat ${f} | ${cmd}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/stdin/i);
+  });
+
+  it('refuses a redirected body for the same reason', () => {
+    const f = join(dir, 'redir.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh pr create --title x --body-file - < ${f}`).code).toBe(2);
+  });
+
+  it('still BLOCKS a heredoc carrying the value, which is in the command text', () => {
+    const { code } = run(`gh pr create --title x --body-file - <<'EOF'\nthe value is ${planted}\nEOF`);
+    expect(code).toBe(2);
+  });
+
+  it('still ALLOWS a clean heredoc — the content is visible, so there is nothing to refuse', () => {
+    const { code } = run(`gh pr create --title x --body-file - <<'EOF'\nordinary body text\nEOF`);
+    expect(code).toBe(0);
+  });
+
+  it('allows a clean here-string too', () => {
+    expect(run(`gh pr create --title x --body-file - <<<'ordinary body'`).code).toBe(0);
   });
 });
