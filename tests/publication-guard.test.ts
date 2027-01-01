@@ -11,11 +11,16 @@
  * private. It is PUBLIC, and `CLAUDE.md` said otherwise.
  *
  * These tests pin the detections, the fail-CLOSED direction, and — as much as anything
- * — the honest limit: prose metrics are not detectable by shape.
+ * — the honest limits: prose metrics are not detectable by shape, and, since the
+ * owner narrowed this control's claim on 2027-01-01, four command spellings whose
+ * content this hook does not reach. The last suite in this file pins those four so
+ * the guard's header cannot drift from what the guard actually does; read its comment
+ * before changing it, because every assertion there expects a PUBLISH TO BE ALLOWED
+ * and that is deliberate.
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -262,589 +267,773 @@ describe('CURRENT-FORMAT SUPABASE KEYS — the gap measured 2027-01-01', () => {
   });
 });
 
-describe('WHICH SOURCES ARE READ — the gap measured 2027-01-01', () => {
-  // `gatherText()` read the command text plus `--body-file`, and nothing else. But
-  // `PUBLISHING` also matches `gh release create`, `gh gist create` and `gh api -X POST`,
-  // whose content arrives by a DIFFERENT ROUTE. For those the guard matched the command,
-  // scanned only the command text, found nothing, and exited 0.
-  //
-  // That is worse than a plain gap. The header promises fail-CLOSED: an unreadable
-  // `--body-file` blocks, because "we cannot scan what we cannot read". For the routes
-  // below the guard did not look at all, so instead of refusing it returned a confident
-  // ALLOWED — and a reader of that header would reasonably believe release notes were
-  // covered.
-  //
-  // Measured by driving this hook with one synthetic `sb_secret_` value planted in a
-  // file: `--body-file` (pr and issue) and an inline `--body` each exited 2, while
-  // `--notes-file`, a positional gist path, `-F`, `--input` and `-F key=@file` each
-  // exited 0. The positive controls are what make those zeros a finding rather than a
-  // broken probe.
-  const planted = `## Finding\n\nthe key was ${FAKE_JWT}\n`;
+/**
+ * THE CONTENT SOURCES THE GUARD NEVER READ — measured 2027-01-01.
+ *
+ * `gatherText` read exactly one file flag, the body one. But `PUBLISHING` also matches
+ * `gh release create` and `gh gist create`, whose content arrives by a different route:
+ * `--notes-file <path>` and a positional path. For those two the guard matched the
+ * command, scanned only the command TEXT, found nothing, and exited 0.
+ *
+ * That is worse than an uncovered command. The header promises this guard fails CLOSED
+ * on a body file it cannot read — "we cannot scan what we cannot read, and the cost of
+ * guessing wrong is a published key". For `--notes-file` it did not look at all, so
+ * instead of refusing it returned a confident ALLOWED: silent, and in the safe-looking
+ * direction. Found while fixing the Supabase key formats (#1662); Strix raised the same
+ * question on that PR and correctly scoped it out, since that change altered which
+ * PATTERNS are recognised, not which SOURCES are read.
+ *
+ * The body-file cases earlier in this file are the positive controls: they prove the
+ * instrument blocks when it reads the content, so a 0 here is a finding, not a broken
+ * probe.
+ */
+describe('content sources other than the body file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
 
-  it('scans --notes-file, the route gh release create actually uses', () => {
-    const p = join(dir, 'notes.md');
-    writeFileSync(p, planted);
-    expect(run(`gh release create v1 --notes-file ${p}`).code).toBe(2);
+  it('reads a release notes file, as it already read the PR body file', () => {
+    const f = join(dir, 'notes.md');
+    writeFileSync(f, `## What changed\n\nthe value is ${planted}\n`);
+    const { code, stderr } = run(`gh release create v1.2.3 --notes-file ${f}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/BLOCKED/);
+    expect(stderr).toMatch(/sb_secret_/);
   });
 
-  it('scans -F, the documented short form of --body-file', () => {
-    // Not a new hole opened by --notes-file: `-F` is the short form of the flag this
-    // guard ALREADY claimed to cover, so the existing coverage claim was false too.
-    const p = join(dir, 'shortbody.md');
-    writeFileSync(p, planted);
-    expect(run(`gh pr create --title t -F ${p}`).code).toBe(2);
+  it('reads a notes file written with an = separator', () => {
+    const f = join(dir, 'notes-eq.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh release create v1 --notes-file=${f}`).code).toBe(2);
   });
 
-  it('scans -F on a release, where the same letter means --notes-file', () => {
-    const p = join(dir, 'shortnotes.md');
-    writeFileSync(p, planted);
-    expect(run(`gh release create v1 -F ${p}`).code).toBe(2);
+  it('FAILS CLOSED on a notes file it cannot read, as it does for the body one', () => {
+    const { code, stderr } = run(`gh release create v1 --notes-file ${join(dir, 'nope.md')}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/cannot scan what this would publish/);
   });
 
-  it('scans a positional gist path', () => {
-    const p = join(dir, 'gist.md');
-    writeFileSync(p, planted);
-    expect(run(`gh gist create ${p}`).code).toBe(2);
+  it('still allows a release whose notes file is clean', () => {
+    const f = join(dir, 'clean-notes.md');
+    writeFileSync(f, '## What changed\n\nOrdinary release notes, no credentials.\n');
+    expect(run(`gh release create v1 --notes-file ${f}`).code).toBe(0);
   });
 
-  it('scans a positional gist path that follows value-taking flags', () => {
-    const p = join(dir, 'gist2.md');
-    writeFileSync(p, planted);
-    expect(run(`gh gist create -d "a description" -p ${p}`).code).toBe(2);
+  it('reads the file a gist would publish, named positionally', () => {
+    const f = join(dir, 'leak.txt');
+    writeFileSync(f, `the value is ${planted}\n`);
+    const { code, stderr } = run(`gh gist create ${f}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/sb_secret_/);
   });
 
-  it('scans gh api --input, the request-body route', () => {
-    const p = join(dir, 'payload.json');
-    writeFileSync(p, JSON.stringify({ body: `the key was ${FAKE_JWT}` }));
-    expect(run(`gh api -X POST repos/o/r/issues --input ${p}`).code).toBe(2);
+  it('still allows a gist of a clean file', () => {
+    const f = join(dir, 'clean-gist.txt');
+    writeFileSync(f, 'console.log("hello");\n');
+    expect(run(`gh gist create ${f}`).code).toBe(0);
   });
 
-  it('scans gh api -F key=@file, where @ reads from disk', () => {
-    const p = join(dir, 'field.md');
-    writeFileSync(p, planted);
-    expect(run(`gh api -X POST repos/o/r/issues -F body=@${p}`).code).toBe(2);
-  });
-});
-
-describe('the new sources fail CLOSED, exactly as --body-file does', () => {
-  it('blocks when --notes-file cannot be read', () => {
-    const r = run('gh release create v1 --notes-file /no/such/notes.md');
-    expect(r.code).toBe(2);
-    expect(r.stderr).toMatch(/cannot scan/i);
+  it('does not treat a gist FLAG as a file to read', () => {
+    // `--public` is not a path. A guard that globbed every argument would fail closed
+    // on it forever, and a guard that cries wolf gets switched off.
+    const f = join(dir, 'clean-gist.txt');
+    writeFileSync(f, 'console.log("hello");\n');
+    expect(run(`gh gist create --public ${f}`).code).toBe(0);
   });
 
-  it('blocks when a positional gist path cannot be read', () => {
-    const r = run('gh gist create /no/such/gist.md');
-    expect(r.code).toBe(2);
-    expect(r.stderr).toMatch(/cannot scan/i);
-  });
-
-  it('blocks on a gist glob it cannot enumerate', () => {
-    // An unexpanded pattern reaches gh literally and gh publishes whatever it matches.
-    // We cannot enumerate it, so we cannot scan it — the same reasoning as an
-    // unreadable --body-file.
-    const r = run("gh gist create '*.md'");
-    expect(r.code).toBe(2);
-    expect(r.stderr).toMatch(/cannot scan/i);
+  it('does not fail closed on a gist naming no file at all', () => {
+    // `gh gist create` with only stdin or a flag has no path to resolve; the command
+    // text is still scanned, so this is a pass-through, not a blind spot.
+    expect(run('gh gist create --help').code).toBe(0);
   });
 });
 
-describe('the new sources do not misfire — the reason a guard survives', () => {
-  // A guard that blocks an ordinary command gets switched off, and then it protects
-  // nothing. These pin the parse rather than the detection.
-  it('does not read a flag VALUE as a path', () => {
-    const p = join(dir, 'clean-gist.md');
-    writeFileSync(p, 'A production key was committed and must be rotated.\n');
-    expect(run(`gh gist create -d "my description" ${p}`).code).toBe(0);
+/**
+ * `gh api` takes its body from a file too — measured 2027-01-01, in the same pass.
+ *
+ * `PUBLISHING` has always matched `gh api … -X POST`, and the guard blocks a value
+ * written inline there. But the REST way to post a long body is `-F body=@file` or
+ * `--input file`, and neither was read: the positive control (inline value, same
+ * command) exited 2 while both file forms exited 0.
+ *
+ * Fixed in the same change as `--notes-file` rather than recorded as a known limit,
+ * because it is one function, one defect class, and a measured hole in a guard whose
+ * whole subject is unread content sources.
+ *
+ * `@` is gh's own "read this field from a file" marker, so the rule keys on that rather
+ * than on the field being named `body` — a comment posted as `-F note=@file` publishes
+ * exactly as far.
+ */
+describe('gh api bodies that come from a file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const ENDPOINT = 'repos/o/r/issues/1/comments';
+
+  it('blocks the value written inline (the positive control)', () => {
+    expect(run(`gh api ${ENDPOINT} -X POST -f body='the value is ${planted}'`).code).toBe(2);
   });
 
-  it('does not treat a gh api field value as a path', () => {
-    // In `gh api`, -F is --field, not --body-file. `body=text` names no file.
-    expect(run('gh api -X POST repos/o/r/issues -f body=plain-text').code).toBe(0);
+  it('reads a field whose value is @file', () => {
+    const f = join(dir, 'api-body.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    const { code, stderr } = run(`gh api ${ENDPOINT} -X POST -F body=@${f}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/sb_secret_/);
   });
 
-  it('allows a clean --notes-file', () => {
-    const p = join(dir, 'clean-notes.md');
-    writeFileSync(p, 'Fixes the router order so free providers are tried first.\n');
-    expect(run(`gh release create v1 --notes-file ${p}`).code).toBe(0);
+  it('reads @file on a field not called body', () => {
+    const f = join(dir, 'api-note.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh api ${ENDPOINT} -X POST -F note=@${f}`).code).toBe(2);
   });
 
-  it('does not fail closed on "-", which is stdin', () => {
-    const r = run(`gh release create v1 --notes-file - <<'BODY'\nclean release notes\nBODY`);
-    expect(r.code).toBe(0);
+  it('reads the long --field and --raw-field spellings', () => {
+    const f = join(dir, 'api-long.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh api ${ENDPOINT} -X POST --field body=@${f}`).code).toBe(2);
+    expect(run(`gh api ${ENDPOINT} -X POST --raw-field body=@${f}`).code).toBe(2);
   });
 
-  it('still scans a heredoc piped to a gist, because it is in the command text', () => {
-    const r = run(`gh gist create - <<'BODY'\nfound ${FAKE_JWT} in a file\nBODY`);
-    expect(r.code).toBe(2);
+  it('reads --input', () => {
+    const f = join(dir, 'api-input.json');
+    writeFileSync(f, JSON.stringify({ body: `the value is ${planted}` }));
+    expect(run(`gh api ${ENDPOINT} -X POST --input ${f}`).code).toBe(2);
   });
 
-  it('does not tokenize a heredoc body as gist positionals', () => {
-    // Without bounding the argument region at a shell operator, every word of a
-    // heredoc becomes a "filename" that cannot be read, and the guard blocks every
-    // heredoc gist.
-    const r = run(`gh gist create - <<'BODY'\nthese words are not filenames\nBODY`);
-    expect(r.code).toBe(0);
+  it('FAILS CLOSED on an --input file it cannot read', () => {
+    const { code, stderr } = run(`gh api ${ENDPOINT} -X POST --input ${join(dir, 'gone.json')}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/cannot scan what this would publish/);
+  });
+
+  // This test used to assert exit 0 here, named "which the heredoc already captured".
+  // That name WAS the defect: `-` means stdin, and only a heredoc puts stdin's content
+  // in the command string. Strix flagged it on #1663 and it was right — the assertion
+  // pinned a premise true of one stdin form and false of the rest. See the stdin
+  // describe block below for the measurement and the replacement behaviour.
+  it('refuses --input - when no heredoc makes the content visible', () => {
+    expect(run(`gh api ${ENDPOINT} -X POST --input - `).code).toBe(2);
+  });
+
+  it('still allows a clean api body from a file', () => {
+    const f = join(dir, 'api-clean.md');
+    writeFileSync(f, 'Thanks — merged.\n');
+    expect(run(`gh api ${ENDPOINT} -X POST -F body=@${f}`).code).toBe(0);
+  });
+
+  it('does not read a field whose value is an ordinary string', () => {
+    // `-f body=text` has no `@`, so there is no file; a guard that treated every field
+    // value as a path would fail closed on every inline comment.
+    expect(run(`gh api ${ENDPOINT} -X POST -f body=thanks`).code).toBe(0);
   });
 });
 
-describe('a MENTION of a flag is not a flag — measured misfire, 2027-01-01', () => {
-  // Found by probing the first version of the --notes-file fix, not in anticipation.
-  // Flags were matched with a regex over the raw command, so a body that merely
-  // DESCRIBED a flag was read as if it carried one: the named path did not resolve and
-  // the guard failed closed on clean prose. Five such commands all exited 2, including
-  // one where the mention sat in the --title.
-  //
-  // The pre-existing `--body-file` matcher had the same defect (`--body "mentions
-  // --body-file nope.md"` exited 2 before this change), so this is the class being
-  // fixed rather than a regression being avoided. `-F` made it urgent: two characters
-  // collide with ordinary prose far more often than eleven do, and on THIS repo the
-  // most likely thing to write a PR body about is this guard.
+/**
+ * THE SHORT ALIASES — measured 2027-01-01 after Strix flagged them on #1663.
+ *
+ * `gh` itself documents `-F` as the alias: `-F, --body-file file` on pr and issue,
+ * `-F, --notes-file file` on release. So the most ordinary spelling of the very flag
+ * this guard was built around was not read. Measured before the fix: the long spelling
+ * exited 2 and `-F` on pr, issue and release each exited 0.
+ *
+ * `-F` is OVERLOADED, which is why this is handled per-command rather than as one
+ * pattern: on `gh api`, `-F/--field` takes `key=value`, not a path. Reading an api
+ * field's `key=value` as a filename would fail closed on every inline field.
+ */
+describe('short flag aliases for the body and notes file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
   it.each([
-    'gh pr create --title t --body "teach it --notes-file nope.md as well"',
-    'gh pr create --title t --body "pass -F nope.md for the short form"',
-    'gh pr create --title "fix -F handling" --body "clean"',
-    'gh issue create --title t --body "we read --body-file and --notes-file now"',
-  ])('does not read a flag named in prose as a flag: %p', (cmd) => {
+    ['pr create', 'gh pr create --title x'],
+    ['issue create', 'gh issue create --title x'],
+    ['release create', 'gh release create v1'],
+  ])('reads -F as the file flag on %s', (_label, prefix) => {
+    const f = join(dir, 'alias.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`${prefix} -F ${f}`).code).toBe(2);
+  });
+
+  it('reads -F attached to its value', () => {
+    const f = join(dir, 'alias2.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh pr create --title x -F${f}`).code).toBe(2);
+  });
+
+  it('still allows -F on a clean file', () => {
+    const f = join(dir, 'alias-clean.md');
+    writeFileSync(f, 'ordinary body\n');
+    expect(run(`gh pr create --title x -F ${f}`).code).toBe(0);
+  });
+
+  it('fails closed on a -F file it cannot read', () => {
+    expect(run(`gh pr create --title x -F ${join(dir, 'missing-alias.md')}`).code).toBe(2);
+  });
+
+  it('does NOT read an api field key=value as a path', () => {
+    // The overload: on `gh api`, `-F body=hello` is a field, not a file. Treating it as
+    // a path would fail closed on every inline field and get the guard switched off.
+    expect(run('gh api repos/o/r/issues/1/comments -X POST -F body=hello').code).toBe(0);
+  });
+});
+
+/**
+ * EVERY SPELLING OF AN api FIELD THAT NAMES A FILE — same flag, five spellings.
+ *
+ * Measured before the fix: spaced, long and raw-field exited 2, while the attached
+ * (`-Fbody=@file`) and equals (`--field=body=@file`) forms exited 0. A code comment in
+ * this very change claimed the attached form was covered; it was not. The rule now
+ * matches gh's `=@` marker wherever it appears in an api command, so there is no list
+ * of spellings to go stale (LESSONS rule 4).
+ */
+describe('api field file spellings', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const EP = 'repos/o/r/issues/1/comments';
+
+  it.each([
+    ['spaced', '-F body=@'],
+    ['attached', '-Fbody=@'],
+    ['equals', '--field=body=@'],
+    ['long', '--field body=@'],
+    ['raw-field', '--raw-field body=@'],
+    ['other field name', '-F note=@'],
+  ])('reads the %s spelling', (_label, spelling) => {
+    const f = join(dir, 'spell.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh api ${EP} -X POST ${spelling}${f}`).code).toBe(2);
+  });
+});
+
+/**
+ * STDIN — the MEDIUM finding Strix filed on #1663, confirmed independently.
+ *
+ * `gh` documents `-` as "read from standard input" on every one of these flags, so it
+ * is not an exotic form. The old code skipped it with the comment "already in the
+ * heredoc, captured above". That is true of a HEREDOC, whose text is part of the
+ * command string the hook receives, and false of everything else: `< file` and
+ * `cat file |` carry only a path, and the content goes to `gh` down a stream this hook
+ * never sees. Its own stdin is the JSON payload.
+ *
+ * Measured, old guard against new, with a named file as the positive control on both:
+ * the control blocked on both, a heredoc blocked on both, and a pipe was allowed on
+ * both. So the hole is PRE-EXISTING for the body flag, not introduced here — but this
+ * change made it inconsistent, because a named `--notes-file` now blocks while a piped
+ * one does not, on a flag where previously neither did.
+ *
+ * It cannot be closed by READING: the content is not reachable from a PreToolUse hook.
+ * So it is closed by REFUSING, which is this file's stated direction and needs no shell
+ * parsing. Deliberately NOT by regex-matching `< file` or `cat file |` to find the
+ * source, as the review suggested: that is a half-parser which fails OPEN on the next
+ * shape (`tee`, `gzip -dc`, process substitution, a path in a variable) while looking
+ * like coverage — the exact defect this PR exists to fix, one level down.
+ */
+describe('stdin as a content source', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  it.each([
+    ['pr body', 'gh pr create --title x --body-file -'],
+    ['release notes', 'gh release create v1 --notes-file -'],
+    ['api input', 'gh api repos/o/r/issues/1/comments -X POST --input -'],
+    ['gist positional', 'gh gist create -'],
+  ])('refuses a piped %s, whose content the hook cannot see', (_label, cmd) => {
+    const f = join(dir, 'piped.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    const { code, stderr } = run(`cat ${f} | ${cmd}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/stdin/i);
+  });
+
+  it('refuses a redirected body for the same reason', () => {
+    const f = join(dir, 'redir.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh pr create --title x --body-file - < ${f}`).code).toBe(2);
+  });
+
+  it('still BLOCKS a heredoc carrying the value, which is in the command text', () => {
+    const { code } = run(`gh pr create --title x --body-file - <<'EOF'\nthe value is ${planted}\nEOF`);
+    expect(code).toBe(2);
+  });
+
+  it('still ALLOWS a clean heredoc — the content is visible, so there is nothing to refuse', () => {
+    const { code } = run(`gh pr create --title x --body-file - <<'EOF'\nordinary body text\nEOF`);
+    expect(code).toBe(0);
+  });
+
+  it('allows a clean here-string too', () => {
+    expect(run(`gh pr create --title x --body-file - <<<'ordinary body'`).code).toBe(0);
+  });
+});
+
+/**
+ * THE HEREDOC ESCAPE HATCH, AND WHY IT NEEDED MORE THAN `<<` — measured 2027-01-01.
+ *
+ * The first stdin fix allowed `-` whenever the command contained `<<` anywhere, on the
+ * reasoning that a heredoc puts its text in the command where it is scanned. True of a
+ * real heredoc; false of the STRING `<<`. Strix probed it on #1663 and it gave way at
+ * once: `cat secret | gh pr create --title 'a << b' --body-file -` exited 0, because two
+ * characters inside a quoted title satisfied the test. A guard that a title can switch
+ * off is not a guard.
+ *
+ * The fix asks a sharper question. A pipe or a `<` redirect is POSITIVE EVIDENCE that
+ * stdin comes from somewhere the hook cannot see, so it refuses whatever else the
+ * command contains; and quoted runs are blanked before looking for heredoc syntax, since
+ * text inside quotes is never syntax. Only a heredoc with no pipe and no redirect is
+ * treated as visible — which it is, because the command carries it and the command is
+ * scanned.
+ *
+ * The clean-heredoc cases are the controls that keep this from becoming cry-wolf: that
+ * content IS readable, it IS scanned, and refusing it would refuse the one stdin form
+ * that works.
+ */
+describe('the heredoc escape hatch cannot be opened by a stray <<', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'hd-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it.each([
+    ['a quoted title', `--title 'a << b' --body-file -`],
+    ['quoted body text', `--title x --body 'see << here' --body-file -`],
+    ['a label value', `--title x --label 'a<<b' --body-file -`],
+    ['a double-quoted title', `--title "a << b" --body-file -`],
+  ])('still refuses a piped body when << appears only in %s', (_l, tail) => {
+    const { code, stderr } = run(`cat ${secret} | gh pr create ${tail}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/stdin/i);
+  });
+
+  it('still refuses a redirected body when << appears only in a quoted title', () => {
+    expect(run(`gh pr create --title 'a << b' --body-file - < ${secret}`).code).toBe(2);
+  });
+
+  it('refuses when a real heredoc is present but the body comes from a pipe', () => {
+    // A pipe is positive evidence that stdin is not the heredoc, whatever else is here.
+    const { code } = run(`cat ${secret} | gh pr create --title x --body-file - <<'EOF'\nnot the body\nEOF`);
+    expect(code).toBe(2);
+  });
+
+  // Controls: the one stdin form the hook CAN see must keep working, or the fix is
+  // cry-wolf and gets switched off.
+  it('still allows a clean heredoc with no pipe or redirect', () => {
+    expect(run(`gh pr create --title x --body-file - <<'EOF'\nordinary body\nEOF`).code).toBe(0);
+  });
+
+  it('still blocks a heredoc carrying the value', () => {
+    expect(run(`gh pr create --title x --body-file - <<'EOF'\nthe value is ${planted}\nEOF`).code).toBe(2);
+  });
+
+  it('still allows a clean heredoc whose title contains <<', () => {
+    expect(run(`gh pr create --title 'a << b' --body-file - <<'EOF'\nordinary body\nEOF`).code).toBe(0);
+  });
+});
+
+/**
+ * CLUSTERED SHORT FLAGS — measured 2027-01-01, the third correction of one kind.
+ *
+ * gh is cobra/pflag, which accepts shorthands bundled into one token with the LAST one
+ * taking the value: `-dF notes.md` is `--draft --body-file notes.md`. Measured rather
+ * than assumed — `gh pr list -tL 1` fails at parse time on the unknown `t`, while
+ * `-dL 1` parses and reaches the API exactly as `-d -L 1` does, so the bundling is real
+ * and not a guess about pflag.
+ *
+ * The `-F` matcher added hours earlier anchored the flag to a whitespace boundary, so
+ * `-dF file` and `-daF file` matched nothing and published unread, while both `-F file`
+ * and `-Ffile` blocked. Strix raised clustered flags; the probe took one command.
+ *
+ * That is three in a row of the same shape: a reading of the code said the spelling was
+ * covered, and the first adversarial probe said otherwise. `-F` was taken from gh's help
+ * but only as a NAME — the help's own grammar, that these are shorthands and shorthands
+ * cluster, was not read. A flag matcher has to follow the PARSER's rules, not the
+ * spelling of the example in the docs.
+ *
+ * `F` must be last in the bundle because pflag only lets the final shorthand take a
+ * value. A bundle with `F` elsewhere (`-Fd`) gives pflag `d` as the value, which this
+ * then tries to resolve and refuses — the same answer gh's own parse implies.
+ */
+describe('clustered short flags carrying the body file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'cluster-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it.each([
+    ['-F with a space (control)', '-F'],
+    ['-F attached (control)', '-F='],
+    ['-dF, draft bundled ahead of it', '-dF'],
+    ['-daF, two booleans bundled ahead', '-daF'],
+  ])('reads the body file through %s', (_l, flag) => {
+    const sep = flag.endsWith('=') ? '' : ' ';
+    expect(run(`gh pr create --title x ${flag}${sep}${secret}`).code).toBe(2);
+  });
+
+  it('reads a clustered notes file on gh release create', () => {
+    expect(run(`gh release create v1.2.3 -dF ${secret}`).code).toBe(2);
+  });
+
+  it('does not refuse a clustered bundle whose file is clean', () => {
+    const clean = join(dir, 'cluster-clean.md');
+    writeFileSync(clean, 'ordinary release notes\n');
+    expect(run(`gh release create v1.2.3 -dF ${clean}`).code).toBe(0);
+  });
+
+  it('leaves a clustered bundle that carries no file alone', () => {
+    // `-dp` is two booleans and names nothing to read; refusing it would be cry-wolf.
+    expect(run(`gh pr create --title x --body 'ordinary' -d`).code).toBe(0);
+  });
+});
+
+/**
+ * TWO OF STRIX REVIEW 3's SUB-FINDINGS — measured 2027-01-01, both real.
+ *
+ * 1. STDIN BY PATH. The refusal added earlier keyed on the literal `-`, but `/dev/stdin`
+ *    and `/proc/self/fd/0` name the same stream. They resolved as ordinary files, read
+ *    empty (this process's own stdin is the spent JSON payload), and the publish exited
+ *    0 — an ABSENCE read as a clean body, which is the defect LESSONS rule 5 names.
+ *    This is not a new category: it is the refusal already built here, reached by another
+ *    spelling, so it belongs with it.
+ *
+ * 2. `gh api` ANYWHERE DISABLED THE `-F` READ. Worse than a gap: a REGRESSION introduced
+ *    hours earlier in this same series. `-F` is read for every publishing command except
+ *    `gh api`, where it is a different flag — but api-ness was decided by a regex over the
+ *    whole command, so `gh pr create -F secret.md --title 'see gh api docs'` skipped the
+ *    body file entirely. Narrowing coverage that previously worked is the one kind of
+ *    change a guard must never make quietly.
+ *
+ *    Fixed by deciding api-ness from the command with quoted runs blanked, since text
+ *    inside quotes is not a command. An UNQUOTED `gh api` chained beside a `gh pr create
+ *    -F` in one command string would still misfire; that is recorded rather than fixed,
+ *    because modelling shell chaining is the structural question, not this bug.
+ */
+describe('stdin reached by path rather than by dash', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'r3-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it.each([
+    ['the literal dash (control)', '-'],
+    ['/dev/stdin', '/dev/stdin'],
+    ['/dev/fd/0', '/dev/fd/0'],
+    ['/proc/self/fd/0', '/proc/self/fd/0'],
+  ])('refuses a body redirected from %s', (_l, path) => {
+    const { code, stderr } = run(`gh pr create --title x --body-file ${path} < ${secret}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/stdin/i);
+  });
+
+  it('still reads an ordinary file whose name merely looks device-ish', () => {
+    const odd = join(dir, 'dev-stdin-notes.md');
+    writeFileSync(odd, `the value is ${planted}\n`);
+    // Blocked because the content is scanned and dirty, not because the name was refused.
+    expect(run(`gh pr create --title x --body-file ${odd}`).code).toBe(2);
+  });
+
+  it('does not refuse a clean ordinary file with a device-ish name', () => {
+    const odd = join(dir, 'proc-self-notes.md');
+    writeFileSync(odd, 'ordinary body\n');
+    expect(run(`gh pr create --title x --body-file ${odd}`).code).toBe(0);
+  });
+});
+
+describe('gh api detection must not disable the body-file read', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'r3-api-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it('reads -F when the words "gh api" appear only inside a quoted title', () => {
+    expect(run(`gh pr create --title 'see gh api docs' -F ${secret}`).code).toBe(2);
+  });
+
+  it('reads -F when the words "gh api" appear only inside a quoted echo', () => {
+    expect(run(`echo 'gh api' ; gh pr create --title x -F ${secret}`).code).toBe(2);
+  });
+
+  it('still treats a real gh api field as a field, not a filename', () => {
+    // The cry-wolf control: an inline field must not be read as a path and refused.
+    expect(run(`gh api repos/o/r/issues -X POST -F title=hello -f body=hi`).code).toBe(0);
+  });
+
+  it('still reads a real gh api file-backed field', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body=@${secret}`).code).toBe(2);
+  });
+});
+
+describe('publication sources that need no evasion at all', () => {
+  // Strix Review 4 on #1663 filed these two, and they are a different class from the
+  // shell-semantics findings in the same review. Neither needs an adversary: quoting a
+  // value is ordinary, and attaching an asset positionally is the DOCUMENTED way to use
+  // `gh release create`. Both are the gap this PR exists to close — a content source the
+  // guard matched as a publish and then never opened.
+  let secret: string;
+  let clean: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  beforeAll(() => {
+    secret = join(dir, 'r4-secret.md');
+    clean = join(dir, 'r4-clean.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+    writeFileSync(clean, 'ordinary notes, nothing sensitive\n');
+  });
+
+  // --- a shell quote between `=` and `@` ---------------------------------------------
+  // `-F "body=@f"` was matched from the start and `-F body="@f"` was not, which is the
+  // same command quoted one character earlier. A guard that covers one spelling of
+  // ordinary quoting and not the other reads as covered while it is not.
+  it('reads a gh api field whose @ marker is inside double quotes', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body="@${secret}"`).code).toBe(2);
+  });
+
+  it('reads a gh api field whose @ marker is inside single quotes', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body='@${secret}'`).code).toBe(2);
+  });
+
+  it('still reads the unquoted spelling (control)', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F body=@${secret}`).code).toBe(2);
+  });
+
+  it('still reads the outer-quoted spelling (control)', () => {
+    expect(run(`gh api repos/o/r/issues -X POST -F "body=@${secret}"`).code).toBe(2);
+  });
+
+  // --- gh release create positional assets --------------------------------------------
+  // The gist positional branch was added by this PR; its sibling was not. Same shape,
+  // same PUBLISHING entry, never opened.
+  it('reads a positional release asset', () => {
+    expect(run(`gh release create v1 ${secret}`).code).toBe(2);
+  });
+
+  it('reads a positional release asset alongside a clean notes file', () => {
+    expect(run(`gh release create v1 ${secret} --notes-file ${clean}`).code).toBe(2);
+  });
+
+  it('reads a positional release asset carrying a #label', () => {
+    // gh labels an asset as `path#Display Name`; the path is what precedes the #.
+    expect(run(`gh release create v1 ${secret}#Installer`).code).toBe(2);
+  });
+
+  it('does not mistake the release TAG for a file', () => {
+    // The first positional is the tag. If the tag were read as a path, a repo with a
+    // file named after the tag would be scanned instead of the asset — and, worse, an
+    // unreadable tag would refuse every release. Clean asset, so a pass here means the
+    // tag skip worked rather than that nothing was read.
+    expect(run(`gh release create v1 ${clean}`).code).toBe(0);
+  });
+
+  it('still allows a release with no file arguments at all', () => {
+    expect(run(`gh release create v1 --title 'v1' --generate-notes`).code).toBe(0);
+  });
+
+  it('still allows a gist positional (the sibling source is unaffected)', () => {
+    expect(run(`gh gist create ${secret}`).code).toBe(2);
+  });
+});
+
+describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
+  // READ THIS BEFORE CHANGING ANYTHING HERE.
+  //
+  // Every assertion below expects exit 0 on a command that publishes a secret. That is
+  // NOT a claim the behaviour is correct. It is a claim the guard's header is ACCURATE:
+  // the header names four limits it does not cover, and these assert each is still
+  // exactly as described.
+  //
+  // A RED test here means a limit CLOSED. That is good news and the right response is
+  // to update the KNOWN LIMITS section of scripts/hooks/publication-guard.js and then
+  // move the case into the blocking suites above — NOT to make the assertion pass.
+  //
+  // Why pin a gap at all: the repository owner narrowed this control's claim on
+  // 2027-01-01 to "stops accidents, not adversaries". A documented limit that has
+  // quietly closed, or quietly widened, sends a reader to the wrong control. This
+  // repo's recurring defect is a description that outlives the thing it describes, so
+  // the description is now machine-checked.
+  //
+  // Each limit sits beside a CONTROL the guard does block, asserted in the same run.
+  // Without that, a limit row passing would be indistinguishable from the hook being
+  // broken, silent, or not wired up at all — an absence read as a clean reading, which
+  // is the one failure this file can least afford.
+  let secret: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  beforeAll(() => {
+    secret = join(dir, 'limits-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  describe('control — the instrument can return the other answer', () => {
+    it('blocks a body file naming the secret', () => {
+      expect(run(`gh pr create --title x --body-file ${secret}`).code).toBe(2);
+    });
+
+    it('blocks piped stdin when no escaped quote hides the pipe', () => {
+      expect(run(`cat ${secret} | gh pr create --title x --body-file -`).code).toBe(2);
+    });
+
+    it('blocks -F when the only "gh api" is inside quotes', () => {
+      expect(run(`gh pr create --title 'see gh api docs' -F ${secret}`).code).toBe(2);
+    });
+
+    it('blocks a positional the hook CAN resolve', () => {
+      expect(run(`gh gist create ${secret}`).code).toBe(2);
+      expect(run(`gh release create v1 ${secret}`).code).toBe(2);
+    });
+  });
+
+  // LIMIT 1 — the shell expands before gh runs, so the bytes never reach this hook.
+  // Unclosable by reading at any effort. Closing it means refusing expandable heredocs.
+  it('LIMIT 1: an unquoted heredoc with command substitution publishes unread', () => {
+    const cmd = `gh pr create --title x --body-file - <<EOF\n$(cat ${secret})\nEOF`;
     expect(run(cmd).code).toBe(0);
   });
 
-  it.each([
-    'We now read -F nope.md too.',
-    'Also --notes-file nope.md.',
-    'And gh gist create nope.md.',
-  ])('does not read a flag named inside a heredoc body: %p', (line) => {
-    const r = run(`gh pr create --title t --body-file - <<'BODY'\n${line}\nBODY`);
-    expect(r.code).toBe(0);
+  // LIMIT 2 — `/'[^']*'|"[^"]*"/` is not shell quoting. Two escaped \" pair as a run and
+  // blank the real `<` between them, while $((1<<2)) supplies the `<<` the gate wants.
+  it('LIMIT 2: an escaped quote desynchronises the quote-blanking', () => {
+    const cmd =
+      `gh pr create --title a\\" --body-file - < ${secret} --body "z" --label $((1<<2))`;
+    expect(run(cmd).code).toBe(0);
   });
 
-  it('still scans a heredoc body for secrets — only flag parsing skips it', () => {
-    // The whole command text stays in the scanned parts. If this ever goes green for
-    // the wrong reason, stripHeredocs has started removing content from the scan.
-    const r = run(`gh pr create --title t --body-file - <<'BODY'\nkey ${FAKE_JWT}\nBODY`);
-    expect(r.code).toBe(2);
+  // LIMIT 3 — isApi is decided over the whole command. Splitting on && ; | would itself
+  // be shell parsing, which is LIMIT 2 again one level down.
+  it('LIMIT 3: an unquoted chained gh api still mutes the -F reader', () => {
+    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(0);
+    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(0);
   });
 
-  it('reads a real content flag that follows a shell operator', () => {
-    // Bounding the parse at the FIRST operator would have lost this: `cd x && gh pr
-    // create --body-file real.md` is an ordinary shape, and dropping the flag fails
-    // OPEN — the one direction this guard must never fail in.
-    const p = join(dir, 'after-operator.md');
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    expect(run(`cd /tmp && gh pr create --title t --body-file ${p}`).code).toBe(2);
+  // LIMIT 4 — the one deliberate trade rather than a defeat. A bare token may be a
+  // flag's value, and refusing every unrecognised word is the cry-wolf failure. Bounded:
+  // a path neither we nor gh can read publishes nothing, because gh refuses the command.
+  it('LIMIT 4: an unresolvable positional is skipped, not refused', () => {
+    expect(run(`gh gist create ~/leak.txt`).code).toBe(0);
+    expect(run(`gh gist create $HOME/leak.txt`).code).toBe(0);
+    expect(run(`gh release create v1 ~/leak.txt`).code).toBe(0);
   });
 
-  it('does not treat a piped-to command as gist filenames', () => {
-    const p = join(dir, 'piped.md');
-    writeFileSync(p, 'clean notes\n');
-    expect(run(`gh gist create ${p} | tee /no/such/log.txt`).code).toBe(0);
-  });
-});
-
-describe('flag matching is ANCHORED to the whole token, not a substring', () => {
-  // The tests above pass even with a substring matcher, because in those commands the
-  // prose token is LAST and there is no following token to mistake for its value.
-  // These put a real flag after the mention, which is what separates the two matchers:
-  // with a substring match the prose "carries" the next token as its path, that path is
-  // `--title`, nothing resolves, and a clean body is refused.
-  it('does not carry the next flag as a path when prose mentions a file flag', () => {
-    expect(run('gh pr create --body "see --notes-file nope.md" --title t').code).toBe(0);
-  });
-
-  it('does not split prose on = into a flag and a value', () => {
-    expect(run('gh pr create --body "use --notes-file=nope.md here" --title t').code).toBe(0);
-  });
-
-  it('does not carry the next token when prose mentions -F', () => {
-    expect(run('gh pr create --body "use -F nope.md" --title t').code).toBe(0);
+  // The header and this suite must stay in step in BOTH directions: a limit removed
+  // from the code without being removed from the header leaves a reader trusting the
+  // wrong control, which is the failure this whole section exists to prevent.
+  it('the header documents exactly these four limits', () => {
+    const src = readFileSync(GUARD, 'utf8');
+    // The header is a wrapped block comment, so match on the prose with the comment
+    // furniture and line breaks collapsed. Asserting an unwrapped substring would fail
+    // on reflow — a brittle instrument that sends the next reader to re-word a
+    // sentence rather than to check whether the claim is still true.
+    const prose = src.replace(/\n\s*\*\s?/g, ' ').replace(/\s+/g, ' ');
+    expect(src).toContain('KNOWN LIMITS');
+    expect(prose).toContain('stops accidents, not adversaries');
+    for (const n of ['1.', '2.', '3.', '4.']) {
+      expect(src.slice(src.indexOf('KNOWN LIMITS'))).toContain(`\n * ${n} `);
+    }
+    // 5. would mean a limit was added to the code without this suite learning about it.
+    expect(src.slice(src.indexOf('KNOWN LIMITS'), src.indexOf('Register on Bash')))
+      .not.toContain('\n * 5. ');
   });
 });
 
-describe('a << inside QUOTES is not a heredoc opener — fail-open found 2027-01-01', () => {
-  // The first version of stripHeredocs scanned the raw command, so a `<<` anywhere —
-  // including inside a quoted --title — was treated as a heredoc opener and the rest of
-  // the command was dropped from flag parsing. A real --body-file after it then went
-  // UNREAD, and gh publishes that file.
+describe('merged from the parallel fix for this report — 2027-01-01', () => {
+  // Two PRs answered the same report. #1663 landed first and is the base here; these
+  // cover the two things the other branch did that this base did not, measured on one
+  // matrix built from BOTH gap lists rather than from either branch's own.
   //
-  // This was written into the header as an accepted "known limit". That was wrong: it is
-  // not a rare malformed shape, it is an ordinary PR title (`docs: explain <<'BODY'
-  // usage`), and it fails OPEN — the one direction this guard must never fail in. The
-  // limit was asserted without being probed; probing it is what found this (rule 5).
-  const planted = `key ${FAKE_JWT}\n`;
-
-  it.each([
-    ['plain title (control)', 'ordinary'],
-    ['title contains << word', 'shift a << b'],
-    ['title contains <<TAG', 'use <<EOF here'],
-    ["title mentions <<'BODY'", "docs: explain <<'BODY' usage"],
-  ])('still reads --body-file when the %s', (_label, title) => {
-    const p = join(dir, 'quoted-heredoc.md');
-    writeFileSync(p, planted);
-    expect(run(`gh pr create --title "${title}" --body-file ${p}`).code).toBe(2);
-  });
-
-  it('still reads --body-file when another flag value contains <<', () => {
-    const p = join(dir, 'quoted-heredoc2.md');
-    writeFileSync(p, planted);
-    expect(run(`gh pr create --body "a << b" --title t --body-file ${p}`).code).toBe(2);
-  });
-
-  it('still strips a REAL heredoc body from flag parsing', () => {
-    // The fix must not re-open the misfire it replaced.
-    const r = run(`gh pr create --title t --body-file - <<'BODY'\nwe read -F nope.md now\nBODY`);
-    expect(r.code).toBe(0);
-  });
-
-  it('still scans a REAL heredoc body for secrets', () => {
-    const r = run(`gh pr create --title t --body-file - <<'BODY'\nkey ${FAKE_JWT}\nBODY`);
-    expect(r.code).toBe(2);
-  });
-});
-
-describe('every gist command in the line, not just the first — fail-open 2027-01-01', () => {
-  // gistPositionals found the FIRST `gh gist create` and stopped at the next shell
-  // operator, so a second gist on the same line was never scanned; and the command match
-  // required a bare `gh` token, which `(gh ...` is not. Both published a file unread.
-  // Raised by Strix as a ruled-out (non-security) finding; it is still a fail-open.
-  const planted = () => {
-    const p = join(dir, `gist-${Math.random().toString(36).slice(2)}.md`);
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    return p;
-  };
-
-  it('scans a single gist positional (control)', () => {
-    expect(run(`gh gist create ${planted()}`).code).toBe(2);
-  });
-
-  it('scans the SECOND gist of two joined by &&', () => {
-    const clean = join(dir, 'gist-clean.md');
-    writeFileSync(clean, 'nothing here\n');
-    expect(run(`gh gist create ${clean} && gh gist create ${planted()}`).code).toBe(2);
-  });
-
-  it('scans a gist inside subshell parens', () => {
-    expect(run(`(gh gist create ${planted()})`).code).toBe(2);
-  });
-
-  it('scans a gist after cd and after a semicolon', () => {
-    expect(run(`cd /tmp && gh gist create ${planted()}`).code).toBe(2);
-    expect(run(`echo hi ; gh gist create ${planted()}`).code).toBe(2);
-  });
-});
-
-describe('short flags with the value ATTACHED — fail-open 2027-01-01', () => {
-  // gh's flag parser accepts `-Fnotes.md` exactly as `-F notes.md`, and
-  // `-Fbody=@notes.md` exactly as `-F body=@notes.md`. The parser read only the spaced
-  // forms, so the attached ones published a file unread — while the header claimed `-F`
-  // was covered. A claim that holds for one spelling of a flag is rule 2's half-wired
-  // mechanism: it stops you looking.
-  const planted = (name: string) => {
+  // Recording why that matters, because it nearly went the other way: graded only on
+  // the shapes the second branch had fixed it scored 23/23 against this base's 20/23,
+  // and the merge was very nearly resolved in its favour. On the UNION of both lists
+  // the real numbers were 19/26 against 23/26 — this base was the stronger of the two,
+  // and the earlier comparison was an artifact of who wrote the question.
+  const PLANTED = `sb_secret_${'Zq7Wn2Rt5Yv8Xb1Nd4Mf6Kj9Hs3Gp0Lc7Va2Ze5Q'}`;
+  const plant = (name: string) => {
     const p = join(dir, name);
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    writeFileSync(p, `${PLANTED}\n`);
     return p;
   };
 
-  it('reads -F with the path attached', () => {
-    expect(run(`gh pr create --title t -F${planted('attached-f.md')}`).code).toBe(2);
+  describe('a flag that is only WRITTEN ABOUT is not a flag', () => {
+    it('allows a clean body whose text names a content flag', () => {
+      // Matching the raw command made prose carry the flag: the word after it was read
+      // as a path, failed to resolve, and a clean publish was refused. This is the
+      // cry-wolf failure the header warns about -- and it refused the commit that
+      // introduced this very test, which is how it was found.
+      const r = run(`gh pr create --title t --body "we read --body-file too"`);
+      expect(r.code).toBe(0);
+      expect(r.stderr).not.toMatch(/could not be read/i);
+    });
+
+    it('allows a flag named inside a --title', () => {
+      const r = run(`gh pr create --title "about --notes-file" --body "ok"`);
+      expect(r.code).toBe(0);
+    });
+
+    it('still reads a real flag whose VALUE is quoted', () => {
+      // The filter keys on where the FLAG begins, so a quoted path is untouched.
+      const p = plant('quoted value.md');
+      expect(run(`gh pr create --title t --body-file "${p}"`).code).toBe(2);
+    });
+
+    it('still reads a real flag that follows an escaped quote', () => {
+      // `"say \\"hi"` is one quoted run in bash, so the flag after it is outside quotes
+      // and must still be seen. This is the case the raw match got right by accident.
+      const p = plant('after-escape.md');
+      expect(run(`gh pr create --title "say \\"hi" --body-file ${p}`).code).toBe(2);
+    });
+
+    it('is not switched off by an apostrophe in a comment', () => {
+      // A regression this filter introduced: the apostrophe in `don't` opened a quoted
+      // run that swallowed the rest of the command, so the real flag below was skipped
+      // as prose. An unquoted `#` starting a word is a comment; the quote state must
+      // not cross the newline.
+      const p = plant('after-comment.md');
+      expect(run(`# don't\ngh pr create --title t --body-file ${p}`).code).toBe(2);
+    });
+
+    it('reads everything when the command ends inside an unterminated quote', () => {
+      // Losing sync with bash is how every divergence found on this file has ended, so
+      // the mask is discarded rather than trusted, and every match is read -- the older
+      // broader behaviour, which fails CLOSED.
+      const p = plant('unterminated.md');
+      expect(run(`gh pr create --title "unclosed --body-file ${p}`).code).toBe(2);
+    });
   });
 
-  it('reads gh api -F with key=@path attached', () => {
-    const p = planted('attached-field.md');
-    expect(run(`gh api -X POST repos/o/r/x -Fbody=@${p}`).code).toBe(2);
-  });
+  describe('a positional path wrapped in a subshell still resolves', () => {
+    it('reads a gist inside a subshell', () => {
+      // The closing paren stayed ON THE PATH, so it did not resolve and the positional
+      // branch skipped it by design -- exit 0 on a planted key.
+      const p = plant('subshell.md');
+      expect(run(`(gh gist create ${p})`).code).toBe(2);
+    });
 
-  it('still reads both spaced forms (control)', () => {
-    expect(run(`gh pr create --title t -F ${planted('spaced-f.md')}`).code).toBe(2);
-    const p = planted('spaced-field.md');
-    expect(run(`gh api -X POST repos/o/r/x -F body=@${p}`).code).toBe(2);
-  });
+    it('reads a gist inside a command substitution', () => {
+      const p = plant('cmdsub.md');
+      expect(run(`$(gh gist create ${p})`).code).toBe(2);
+    });
 
-  it('does not treat -f NAME as a path (gist --filename takes a name)', () => {
-    // Over-reading here would block a clean publish, so the asymmetry is deliberate.
-    expect(run(`gh gist create - -fmyname.txt <<'BODY'\nordinary notes\nBODY`).code).toBe(0);
+    it('does not mangle a filename that ends in a paren', () => {
+      // Only a trailing paren CLOSING the surrounding command is stripped; one the file
+      // genuinely owns must still be scanned. Over-stripping cannot lose a scan -- an
+      // unresolvable positional is skipped either way -- but it can lose this one.
+      const p = plant('report (final).md');
+      expect(run(`gh gist create "${p}"`).code).toBe(2);
+    });
   });
 });
 
-describe('behaviour Strix raised that is CORRECT, pinned so nobody "fixes" it', () => {
-  it('treats a quoted token that IS a flag as a flag — gh sees the same argv', () => {
-    // Quoting affects shell word-splitting, not gh's own flag parsing: argv carries
-    // `--body-file`, so gh reads the flag and the file publishes. Reading it is right.
-    const p = join(dir, 'quoted-flag.md');
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    expect(run(`gh pr create --title t "--body-file" ${p}`).code).toBe(2);
-  });
-
-  it('blocks a relative path it cannot resolve after cd — fail-CLOSED is the safe end', () => {
-    expect(run('gh pr create --title t --body-file some-relative-name.md').code).toBe(2);
-  });
-});
-
-describe('the quote scanners follow bash escaping — MEDIUM from review 2, 2027-01-01', () => {
-  // Strix review 2 on b48a1e9, verified here against bash itself: for
-  // `--title "say \"hi" --body-file f`, bash yields argv
-  //   --title | say "hi | --body-file | f
-  // so `--body-file` IS a flag and f publishes. Both scanners treated the escaped quote
-  // as a CLOSING quote, so their state diverged from the shell, the flag was swallowed
-  // into an unterminated token, and the hook exited 0.
-  //
-  // This one is a REGRESSION this branch introduced: main's raw regex matched the flag
-  // whatever the quote state. Tokenizing bought immunity to prose mentions and paid for
-  // it with escape-correctness, and the function's own comment licensed the trade --
-  // "it does not expand variables, globs or escapes" -- without checking which DIRECTION
-  // the omission failed in. That is the whole defect class this file exists to document.
-  const planted = (name = 'esc.md') => {
-    const p = join(dir, name);
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    return p;
-  };
-
-  // Escape a path for the guard's bash-compatible lexer: backslash AND space, in one
-  // pass so neither can be applied after the other and re-escape its output.
-  const shEscape = (s: string) => s.replace(/([\\ ])/g, '\\$1');
-
-  it('reads --body-file after an escaped quote in a title (control beside it)', () => {
-    const p = planted();
-    expect(run(`gh pr create --title "ordinary" --body-file ${p}`).code).toBe(2);
-    expect(run(`gh pr create --title "say \\"hi" --body-file ${p}`).code).toBe(2);
-  });
-
-  it('reads a gist positional after an escaped quote in --desc', () => {
-    expect(run(`gh gist create -d "say \\"hi" ${planted('esc-gist.md')}`).code).toBe(2);
-  });
-
-  it('reads a flag after a backslash-escaped quote OUTSIDE quotes', () => {
-    expect(run(`gh pr create --title t\\" --body-file ${planted('esc-out.md')}`).code).toBe(2);
-  });
-
-  it('ignores a # comment, so an apostrophe in one cannot swallow a later flag', () => {
-    const p = planted('esc-comment.md');
-    expect(run(`gh pr create --title t # don't\ngh pr create --body-file ${p}`).code).toBe(2);
-  });
-
-  it('takes no escapes inside SINGLE quotes, as bash does not', () => {
-    // In bash `'a\'` ends at the second quote and the backslash is literal, so escape
-    // handling here must not apply inside single quotes.
-    expect(run(`gh pr create --title 'plain' --body-file ${planted('esc-sq.md')}`).code).toBe(2);
-  });
-
-  it('resolves a path whose space is backslash-escaped', () => {
-    const p = join(dir, 'esc space.md');
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    expect(run(`gh pr create --title t --body-file ${shEscape(p)}`).code).toBe(2);
-  });
-
-  it('escapes the backslash too, so a path containing one still resolves', () => {
-    // CodeQL js/incomplete-sanitization, HIGH, on the line above: escaping spaces with a
-    // backslash while leaving backslashes alone is an INCOMPLETE escape. Not theoretical
-    // here -- `esc back\\slash space.md` escaped for spaces alone reads back through the
-    // guard's lexer as `esc back slash space.md`, which does not exist, and the guard then
-    // fails CLOSED on a file it never found.
+describe('comment handling is load-bearing on its own — 2027-01-01', () => {
+  const PLANTED2 = `sb_secret_${'Mk4Pd7Qz2Xr9Tb5Nw8Jc1Vh6Ls3Gy0Fe7Ua2Di5M'}`;
+  it('skips comments even when their quotes BALANCE', () => {
+    // The apostrophe case above passes WITHOUT comment handling, because one unclosed
+    // quote trips the fail-closed fallback instead. That made it a test of the net, not
+    // of the mechanism it names -- the third time on this file that a safety net has
+    // masked the thing under test (LESSONS rule 5).
     //
-    // So this asserts code 0 on a CLEAN file, not code 2 on a planted one. Under the
-    // incomplete escape the guard still exits 2 -- just for the wrong reason -- so a
-    // "blocked" assertion would have passed either way. That is rule 5 against my own
-    // tests for the third time in this file: only a clean file tells "parsed and scanned"
-    // apart from "could not read".
-    const p = join(dir, 'esc back\\slash space.md');
-    writeFileSync(p, 'nothing secret here\n');
-    const r = run(`gh pr create --title t --body-file ${shEscape(p)}`);
-    expect(r.code).toBe(0);
-    expect(r.stderr).not.toMatch(/could not be read/i);
-  });
-
-  it('still ignores a flag NAME inside quoted prose (the fix must not undo this)', () => {
-    expect(run('gh pr create --body "see --body-file nope.md someday" --title t').code).toBe(0);
-  });
-});
-
-describe('an unterminated quote fails CLOSED — the class, not just the instance', () => {
-  // The four rows above were each a specific divergence between this lexer and bash.
-  // Rather than only patch them, a scan that ENDS inside an open quote is now refused:
-  // if the lexer lost track of quoting, it cannot be trusted to have found the flags,
-  // and "I could not parse this" must land on the same side as "I could not read this".
-  // bash rejects an unterminated quote outright, so nothing legitimate publishes here.
-  it('refuses a command that ends inside an open quote', () => {
-    const r = run('gh pr create --title "unclosed --body-file whatever.md');
+    // Two apostrophes BALANCE, so the fallback never fires and the quoted run spans the
+    // real flag between them. Only skipping comments keeps the flag visible.
+    const p = join(dir, 'balanced-comments.md');
+    writeFileSync(p, `${PLANTED2}\n`);
+    const r = run(`# don't\ngh pr create --title t --body-file ${p}\n# that's all`);
     expect(r.code).toBe(2);
-    expect(r.stderr).toMatch(/unterminated quote/i);
-  });
-
-  it('does not refuse ordinary balanced quoting', () => {
-    expect(run(`gh pr create --title "fine" --body "also fine"`).code).toBe(0);
-  });
-});
-
-describe('escaped quotes PARSE, rather than merely fail closed — 2027-01-01', () => {
-  // The escape tests above all assert code 2, and code 2 has two causes: the flag was
-  // parsed and its file scanned, or the lexer lost the quote state and the
-  // unterminated-quote net refused it. Both are safe; only the first is CORRECT, and
-  // only the first lets an ordinary escaped quote publish at all. Breaking tokenize's
-  // escape handling left all of them green, so they had measured nothing about it
-  // (rule 5, against my own tests). A CLEAN file behind an escaped quote separates the
-  // two: it is allowed only when the command actually parsed.
-  it('allows a clean body file after an escaped quote in the title', () => {
-    const p = join(dir, 'clean-after-escape.md');
-    writeFileSync(p, 'ordinary release notes\n');
-    const r = run(`gh pr create --title "say \\"hi" --body-file ${p}`);
-    expect(r.stderr).not.toMatch(/unterminated quote/i);
-    expect(r.code).toBe(0);
-  });
-
-  it('allows a clean gist after an escaped quote in --desc', () => {
-    const p = join(dir, 'clean-gist-escape.md');
-    writeFileSync(p, 'ordinary notes\n');
-    const r = run(`gh gist create -d "say \\"hi" ${p}`);
-    expect(r.stderr).not.toMatch(/unterminated quote/i);
-    expect(r.code).toBe(0);
-  });
-
-  it('allows a clean publish after an apostrophe in a # comment', () => {
-    const p = join(dir, 'clean-after-comment.md');
-    writeFileSync(p, 'ordinary notes\n');
-    const r = run(`gh pr create --title t # don't\ngh pr create --body-file ${p}`);
-    expect(r.stderr).not.toMatch(/unterminated quote/i);
-    expect(r.code).toBe(0);
-  });
-});
-
-describe('stripHeredocs escaping is load-bearing too — 2027-01-01', () => {
-  // Breaking the escape handling in stripHeredocs ALONE left every other test green,
-  // so nothing measured it. It only matters where an escaped quote and a `<<` share one
-  // quoted argument: read the escaped quote as closing, and the `<<` that follows looks
-  // like a heredoc opener, truncating the rest of the command — including a real content
-  // flag. The command still gets refused, by the unterminated-quote net rather than by
-  // parsing, so only a CLEAN file shows the difference.
-  it('parses a title holding both an escaped quote and a <<, and allows a clean file', () => {
-    const p = join(dir, 'clean-escape-heredoc.md');
-    writeFileSync(p, 'ordinary notes\n');
-    const r = run(`gh pr create --title "say \\"hi <<EOF" --body-file ${p}`);
-    expect(r.stderr).not.toMatch(/unterminated quote/i);
-    expect(r.code).toBe(0);
-  });
-
-  it('still blocks the same shape when the file carries a key', () => {
-    const p = join(dir, 'secret-escape-heredoc.md');
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    expect(run(`gh pr create --title "say \\"hi <<EOF" --body-file ${p}`).code).toBe(2);
-  });
-});
-
-describe('gh is gh however it is spelled — MEDIUM from review 3, 2027-01-01', () => {
-  // gistPositionals matched the literal token `gh`, so every other spelling of the same
-  // command read no file and the hook exited 0, while PUBLISHING's `\bgh\b` still
-  // matched the command as publishing — the exact "answers about something it never
-  // opened" shape this file was written about. Fixed as ONE rule (strip shell
-  // punctuation and any directory prefix, then compare) rather than a case per
-  // spelling, because the case list is what fails open on the next spelling.
-  const planted = (name: string) => {
-    const p = join(dir, name);
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    return p;
-  };
-
-  it.each([
-    ['bare (control)', (p: string) => `gh gist create ${p}`],
-    ['command substitution', (p: string) => `$(gh gist create ${p})`],
-    ['backticked', (p: string) => `\`gh gist create ${p}\``],
-    ['absolute path', (p: string) => `/usr/bin/gh gist create ${p}`],
-    ['relative path', (p: string) => `./gh gist create ${p}`],
-    ['backslash-escaped', (p: string) => `\\gh gist create ${p}`],
-    ['subshell parens', (p: string) => `(gh gist create ${p})`],
-  ])('scans the gist file when gh is written %s', (label, build) => {
-    const p = planted(`spell-${label.replace(/\W+/g, '-')}.md`);
-    expect(run(build(p)).code).toBe(2);
-  });
-
-  it('still reads the path itself, not a basename of it', () => {
-    // The command match strips a directory prefix; the POSITIONAL must not be stripped
-    // the same way, or an absolute path would be looked up in the wrong place.
-    const p = planted('nested-path.md');
-    expect(run(`/usr/bin/gh gist create ${p}`).stderr).not.toMatch(/could not be read/);
-  });
-});
-
-describe('-F values that contain = — MEDIUM from review 3, 2027-01-01', () => {
-  // `-F` means --body-file on pr/issue/release and --field on gh api, and the guard
-  // cannot see the subcommand. A value holding `=` was treated as a field assignment
-  // and skipped, so a real path containing `=`, and the `-F=path` spelling, published
-  // unread. Resolved by asking the filesystem instead of guessing: if it resolves to a
-  // readable file, scan it; otherwise it is a field assignment and nothing is read.
-  // That closes the hole without blocking the very common `gh api -F body=text`.
-  it('scans a -F path that contains an equals sign', () => {
-    const p = join(dir, 'weird=name.md');
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    expect(run(`gh pr create --title t -F ${p}`).code).toBe(2);
-  });
-
-  it('scans the -F=<path> spelling', () => {
-    const p = join(dir, 'eq-attached.md');
-    writeFileSync(p, `key ${FAKE_JWT}\n`);
-    expect(run(`gh pr create --title t -F=${p}`).code).toBe(2);
-  });
-
-  it('leaves an ordinary gh api field assignment alone', () => {
-    expect(run('gh api -X POST repos/o/r/x -F body=hello').code).toBe(0);
-    expect(run('gh api -X POST repos/o/r/x -F version=1.2.3').code).toBe(0);
-  });
-
-  it('does not fail closed on a field assignment that is not a file', () => {
-    // The asymmetry is deliberate: an unresolvable `key=value` is a field, not an
-    // unreadable path, so it must NOT be reported as unreadable.
-    expect(run('gh api -X POST repos/o/r/x -F note=no-such-file.md').stderr)
-      .not.toMatch(/could not be read/);
-  });
-});
-
-describe('shapes MAIN catches that this branch must not regress — 2027-01-01', () => {
-  // #1663 landed on main as ac96277 while this PR was open. Measured against both
-  // guards on the same planted synthetic value, main blocked these two and this
-  // branch did NOT -- and main blocked them by actually FINDING the value, not by
-  // over-matching. So merging this branch without them would be a REGRESSION in the
-  // base, which is the PR author's problem regardless of how the rest is resolved.
-  //
-  // Neither is covered by any of the 111 assertions above: the experiment that fixed
-  // them left every one of those green. A test that cannot go red has measured
-  // nothing, so these two exist to be the instrument (LESSONS rule 5).
-  const planted = (name: string) => {
-    const p = join(dir, name);
-    writeFileSync(p, `sb_secret_${'Q'.repeat(40)}\n`);
-    return p;
-  };
-
-  it('reads -F=key=@file, where a leading = hid the attachment', () => {
-    // `-F=body=@path` is gh's own spelling. The leading `=` defeated the key=@path
-    // match (`[^=]+` cannot cross it), so the value fell through to the field branch
-    // and the file was dropped silently -- exit 0 on a planted key.
-    const p = planted('eqkey.md');
-    const r = run(`gh api -X POST repos/o/r/issues -F=body=@${p}`);
-    expect(r.code).toBe(2);
-    expect(r.stderr).toMatch(/forbidden value/i);
-  });
-
-  it('reads a gist file when gh is fused to a shell operator', () => {
-    // `true&&gh` is one token with the operator in the MIDDLE, so stripping only
-    // LEADING punctuation never made it read `gh`. The rule is the text after the
-    // last shell operator -- applied to command detection alone, because mangling a
-    // filename containing `&` would fail closed as a false block instead.
-    const p = planted('fused.md');
-    const r = run(`true&&gh gist create ${p}`);
-    expect(r.code).toBe(2);
-    expect(r.stderr).toMatch(/forbidden value/i);
-  });
-
-  it('still blocks the `;gh` spelling, and still resolves a plain path', () => {
-    const p = planted('semi.md');
-    expect(run(`echo x;gh gist create ${p}`).code).toBe(2);
-    // a path containing `&` must keep its own punctuation: scanned, not mangled
-    const amp = planted('a&b.md');
-    expect(run(`gh gist create ${amp}`).code).toBe(2);
-  });
-
-  it('does not turn a -F field value into a phantom file', () => {
-    // The same leading-= strip must not make `-F=a=b` look like a path. A field
-    // whose value is prose is a normal read call and must still be allowed.
-    const r = run('gh api -X POST repos/o/r/issues -F=body=hello');
-    expect(r.code).toBe(0);
-    expect(r.stderr).not.toMatch(/could not be read/i);
   });
 });

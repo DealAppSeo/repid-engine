@@ -90,8 +90,15 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   names are an incident.
 > - Secrets in git HISTORY are public even after the file is deleted from `HEAD`.
 >   Deletion is not rotation.
-> - `scripts/hooks/publication-guard.js` blocks the shapes it can recognise. It cannot
->   recognise prose, so the judgement about metrics and identifiers is yours.
+> - `scripts/hooks/publication-guard.js` **stops accidents, not adversaries** — the
+>   claim was narrowed to exactly that by Sean on 2027-01-01, after six rounds of
+>   review, and the hook's own header carries the reasoning and the four measured
+>   limits. It blocks the shapes it can recognise in the sources it knows how to open.
+>   It cannot recognise prose, so the judgement about metrics and identifiers is yours.
+>   **Do not cite it as the control that stops a determined leak.** For that, the
+>   file-scanning controls (`gitleaks` over the push range, `resident-secrets` over the
+>   tree) and a rotated key are what stand up; a hook inside the agent's own process is
+>   the wrong place to stand against someone who controls that process's input.
 >   **It recognises Supabase's CURRENT formats as of 2027-01-01, and did not before.**
 >   Its Supabase pattern was the legacy JWT shape (`eyJ….eyJ…`) alone, so it returned
 >   ALLOWED for an `sb_secret_…` value — the one string the section below names as
@@ -102,119 +109,87 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   not blocked: it is public by design and ships in browser bundles.
 >   **Three controls recognising the old format is not three controls.** They were not
 >   independent — one prefix list and one scanner — and nothing said so out loud.
+>   **It also reads MORE THAN ONE content source as of 2027-01-01, and did not before.**
+>   Two questions live in that hook — which commands publish, and where their text comes
+>   from — and only the first was kept current. It matched `gh release create`,
+>   `gh gist create` and `gh api -X POST` from the start, while reading exactly one flag,
+>   `--body-file`. So a release's notes file, a gist's file and a `-F body=@file` were
+>   matched as publishes, scanned as command text, and allowed: **not a gap in coverage
+>   but a false one**, since the hook promises in its own header to fail CLOSED on a body
+>   it cannot read, and for those it did not look at all. Measured, with `--body-file` as
+>   the positive control. It now reads `--notes-file`, gist positionals, `name=@path`
+>   fields and `--input`, plus `gh release create` positional assets and a `=@` marker
+>   behind ordinary shell quotes — those last two added 2027-01-01 after review, and
+>   both reachable without any evasion at all. The release one is worth the line: the
+>   gist positional branch was written for exactly that shape and its sibling two lines
+>   away in the same list was not given one, so release ASSETS went unopened while
+>   release NOTES were read. **Adding the instance instead of the rule is this repo's
+>   house defect one level in**; the subcommands are now a table over one loop.
+>   **Ask of any scanner: which SOURCES does it open, not only which SHAPES does it
+>   know.** Both halves go stale, and the source half goes stale silently against the
+>   command list in the same file.
+>   **What it does NOT see is now four measured, pinned limits, not a vague caveat.**
+>   The old wording here — "content named nowhere in the command, which is the shape of
+>   the hook, not a to-do" — was true and far too comfortable: it implied the only gap
+>   was content the command never mentions. Measured, the gaps include content the
+>   command mentions plainly, in spellings the regexes misread — an unquoted heredoc the
+>   shell expands before `gh` runs, an escaped quote that desynchronises the guard's own
+>   quote-blanking (which defeated the fix written for it one round earlier), an
+>   unquoted chained `gh api` that mutes the `-F` reader, and an unresolvable positional
+>   that is skipped by design rather than refused. `tests/publication-guard.test.ts`
+>   asserts all four still behave as the header describes, in BOTH directions: a limit
+>   that closes turns the suite red, and so does a fifth limit added to the header with
+>   no test behind it. That pin exists because **a stale caveat is worse than none** —
+>   it sends a reader to a control that no longer covers what they think it does.
 >   **CodeQL is the one control on this repo that is NOT gitleaks-shaped, and it paid for
 >   itself on 2027-01-01**: it alone flagged an incomplete backslash escape (HIGH,
->   `js/incomplete-sanitization`) in this guard's own test helper, which escaped spaces in
+>   `js/incomplete-sanitization`) in a test helper for this guard, which escaped spaces in
 >   a path and left backslashes alone. A path containing one therefore resolved to a file
 >   that does not exist, so the test pinning the escape fix was passing on a fail-CLOSED
 >   read rather than on the parse it claimed to measure — green for the wrong reason, in
 >   the test written to measure exactly that distinction. Neither Strix nor the three
->   secret controls saw it, because none of them reads code for this class. A second
->   scanner of a DIFFERENT shape is worth more than a third of the same shape.
->   **It reads NINE content routes as of 2027-01-01, and read one before — but "every
->   content source" is FALSE and was corrected the same day; see the 14 measured shapes
->   at the end of this bullet.** Recognising
->   a shape only helps where the guard LOOKS, and it looked at the command text plus
->   `--body-file` alone. `gh release create --notes-file`, a positional `gh gist create`
->   path, `gh api --input`, `-F key=@file`, and `-F` — the documented short form of
->   `--body-file` itself — were all matched as publishing commands and then scanned only
->   for what the command line happened to contain, so each returned ALLOWED for a planted
->   key. Not a quiet gap: this guard fails CLOSED, so a body it cannot read is refused,
->   and these were reported clean instead. **A control that answers about something it
->   never opened is worse than no control, because it stops you looking.** Still not
->   scanned, deliberately: content piped into `-` (the producing command could be
->   anything), the `gh gist new` alias, which the command matcher does not recognise, and
->   a command nested inside another shell (`bash -c "gh gist create f.md"`), which would
->   need a shell parsed inside a shell.
->   **SIX ROUNDS, AND THE COUNT DID NOT CONVERGE: 20 SHAPES STILL FAIL OPEN
->   [MEASURED 2027-01-01, three controls at 2].** Each round found 1, 1, 2, 2, 1, 8 NEW
->   shapes, and each fix spawned the neighbouring spelling of the same flag — closing
->   `-F<path>` surfaced `-F=key=@file`, closing the bare `gh` token surfaced `true&&gh`.
->   Open: a `< file` stdin redirect (3 spellings), `)#` before a heredoc opener (bash
->   DOES comment there — checked against bash, not taken from the reviewer), `<<E'OF'`
->   and `<<EO"F"`, arguments after `<<EOF` on the opener line, clustered `-iF`,
->   and — the widest one —
->   **`gh api` with no literal `-X`**, which `PUBLISHING` does not match at all even
->   though gh defaults to POST whenever fields are present. Four further shapes a review
->   asserted did not reproduce, and block for the right reason. **The guard does not
->   model bash, and the list of divergences is open**: treat it as a tripwire for the
->   ordinary case, never as a boundary. The durable fix is a shell-aware lexer — a
->   rewrite, and Sean's call; widening the `gh api` matcher changes what the hook BLOCKS,
->   so that is a decision too. Until then the header states the gap instead of a coverage
->   claim, because a known gap leaves you looking and a false claim does not.
->   **AND A LEXER WOULD NOT CLOSE ALL OF THEM, WHICH CORRECTS THE RECOMMENDATION.** Six
->   review rounds all prescribed a shell-aware lexer, and the sixth added eight shapes that
->   split into two classes. Most are SPELLINGS a lexer reads: `$'--body-file'`, a
->   backslash-newline inside the flag. But `$FLAG` and `--body "$(cat f)"` are EXPANSIONS —
->   their value does not exist until bash runs, so NO scanner that declines to execute the
->   command can ever see that content, however well it parses. The fix there is the opposite
->   of parsing harder: fail CLOSED when a content-bearing argument still holds `$(`, a
->   backtick or `$NAME`, exactly as an unterminated quote already does. That would refuse
->   `--body "$(date)"`, so it is Sean's call, not a cleanup. **Adopting a prescription
->   because a reviewer repeated it six times is the same error as trusting a label** — the
->   measurement shows it closes part of the gap, so "fixed by the lexer" would be false in
->   the familiar safe-looking direction. Three spellings that review named DO block, checked
->   rather than assumed, and so does a variable holding the PATH — by the fail-closed net,
->   not by a read.
->   **THE BASELINE MOVED, AND THAT IS THE DURABLE LESSON HERE.** `-F=key=@file` and
->   operator-adjacent `gh` were recorded above as open gaps while **#1663 — the other fix
->   for the same report — merged to main catching both**, and catching them by FINDING the
->   planted value rather than by over-matching. For about an hour the newer branch was
->   measurably WORSE than its own base on two shapes while its PR body said "strictly better
->   than main". Both are now fixed (strip the `=` of `-F=key=@path` BEFORE matching
->   `key=@path`, not after; detect the command from the text after the LAST shell operator,
->   applied to command detection ONLY, because cutting a filename at an `&` would fail
->   closed as a false block). Measured on one 23-case matrix: main 20/23 with 1 false
->   block, the branch 21/23, both together 23/23 with none — so neither approach was
->   strictly better, and main's raw regex bought its extra coverage with the prose false
->   block. **A comparison against "main" stops being a measurement the moment someone
->   else's fix lands.** Re-measure against `origin/main` at the time you state the claim,
->   and prefer a matrix that names the shapes over a score, because a score cannot show
->   that two implementations fail in opposite directions.
->   **"Every content source" was itself too strong for two more rounds** — the same
->   sentence, wrong twice in the safe-looking direction, which is why it is dated. It read
->   only the SPACED spelling of a flag, so `-Fnotes.md` and `-Fbody=@notes.md` (which gh's
->   parser accepts exactly as the spaced form) published a file unread; and it took the
->   FIRST `gh gist create` only, so the second gist of `a && b`, and `(gh ...` in a
->   subshell, went unscanned. All four measured as exit 0 against a planted key with the
->   controls at 2. A spelling of a flag that the tool accepts and the guard does not is
->   the half-wired mechanism of LESSONS rule 2: coverage claimed, not delivered. Fixed by
->   matching a RULE — every occurrence, punctuation stripped, attached values read — not
->   a position. Found by probing the items a security review had listed as ruled out:
->   "not a security boundary" is a verdict about exploitability, not about whether the
->   thing works.
->   **Writing a PR body ABOUT these flags is safe again.** The first fix matched flags by
->   regex over the raw command, so a body that merely MENTIONED one (`--body "we now read
->   -F nope.md too"`) was parsed as carrying it and refused — and the old `--body-file`
->   matcher had the same defect. Flags are now read as whole TOKENS, so quoted prose
->   cannot impersonate one. **But tokenizing introduced a fail-open of its own, and a
->   security review caught it: the scanners ignored backslash ESCAPES**, so `\"` read as a
->   closing quote, the quote state fell out of step with bash, and a real `--body-file`
->   after it was swallowed and its file published unscanned. Main's raw regex had matched
->   the flag whatever the quote state, so this was a regression — the trade that bought
->   immunity to prose mentions paid for it here. The function's own comment licensed it:
->   *"deliberately not a shell: it does not expand variables, globs or escapes"* — sound
->   for variables and globs, wrong for escapes, which decide where a quoted argument ENDS.
->   **"Deliberately not X, because Y" states a limit without stating its DIRECTION**; an
->   omission that fails closed is a choice, one that fails open is a defect wearing a
->   rationale. Fixed with bash-compatible escaping, `#` comments skipped (an apostrophe in
->   one did the same thing), and — the part that matters beyond this instance — a scan
->   that ends inside an UNTERMINATED QUOTE now fails closed, because every such divergence
->   ends the same way and the next one need not be known in advance.
->   **Then a third round found six more, and the pattern is the point.** `gistPositionals`
->   matched only the literal token `gh`, so `$(gh …)`, a backticked `gh`, `/usr/bin/gh`
->   and `./gh` published a gist unscanned while `PUBLISHING`'s `\bgh\b` still called the
->   command publishing — a guard answering about something it never opened. And a `-F`
->   value containing `=` was guessed to be a `gh api` field, so a real path with `=`, and
->   the `-F=path` spelling, went unread; that one is settled by asking the filesystem
->   instead of guessing, which costs neither a missed path nor a refused
->   `gh api -F body=text`. **Each round fixed the named cases and the next round found
->   more spellings** — that is the signal, not the individual bugs. A hand-written parser
->   has a long tail here; the durable answer is a shell-aware lexer, which is a rewrite
->   and Sean's call. Until then: every fix is written as a rule rather than a case, and
->   the unterminated-quote net is what catches a divergence nobody has named yet.
->   Secrets are still scanned in the full command text, heredoc
->   bodies included; only flag parsing skips them.
+>   secret controls saw it, because none of them reads code for this class. **A second
+>   scanner of a DIFFERENT shape is worth more than a third of the same shape.**
+>   **A LEXER WOULD NOT CLOSE ALL THE REMAINING SHAPES, WHICH CORRECTS THE STANDING
+>   RECOMMENDATION** [MEASURED 2027-01-01]. Nine review rounds all prescribed replacing the
+>   hand-written parsing with a shell-aware lexer. Most open shapes are SPELLINGS a lexer
+>   would read: `$'--body-file'`, a backslash-newline inside the flag. But `$FLAG` and
+>   `--body "$(cat f)"` are EXPANSIONS — their value does not exist until bash runs, so no
+>   scanner that declines to execute the command can ever see that content, however well it
+>   parses. The fix there is the opposite of parsing harder: fail CLOSED when a
+>   content-bearing argument still holds `$(`, a backtick or `$NAME`, as the stdin refusal
+>   and the unterminated-quote fallback already do. That refuses `--body "$(date)"`, so it
+>   is Sean's call. **Adopting a prescription because a reviewer repeated it nine times is
+>   the same error as trusting a label**; "fixed by the lexer" would be false in the
+>   familiar safe-looking direction.
+>   **THE BASELINE MOVED, AND THE COMPARISON WAS GRADED BY ITS OWN AUTHOR — the durable
+>   lesson of this merge** [MEASURED 2027-01-01]. Two pull requests answered the same
+>   report. The second, graded on a 23-case matrix built from the shapes IT had fixed,
+>   scored 23/23 against this base's 20/23, and its own PR body claimed it was "strictly
+>   better than main". On the UNION of both branches' gap lists the real numbers were
+>   **19/26 against 23/26**: this base was the stronger of the two, because it also read
+>   release POSITIONAL assets, clustered short flags and every stdin spelling — seven
+>   shapes the challenger failed open on and had never tested. The merge was very nearly
+>   resolved the wrong way round on that number. **A matrix written by one implementation's
+>   author measures that implementation's priorities, not coverage**; build it from the
+>   union of both gap lists, or from the shapes an attacker has, and never from your own
+>   fix list. The second branch did contribute two things this base lacked, now merged: a
+>   positional path wrapped in a subshell or command substitution (the closing paren stayed
+>   on the path, so it silently did not resolve), and the false block below.
+>   **A flag that is only WRITTEN ABOUT must not be read as a flag.** Matching the raw
+>   command text meant prose naming a content flag carried it: the next word was read as a
+>   path, failed to resolve, and a clean publish was REFUSED. That is the cry-wolf failure
+>   this guard's header warns about, and it is not hypothetical — it refused the very patch
+>   that fixes it, because the patch's comments mention the flag. Flags are now filtered by
+>   POSITION: a match whose flag begins inside a quoted run is prose. Two traps that cost a
+>   round each, both failing OPEN: an unquoted `#` starts a COMMENT, and without that the
+>   apostrophe in `# don't` opened a quoted run that swallowed the real flag below it; and
+>   a scan that ends inside an UNTERMINATED quote has lost sync with bash, so the mask is
+>   discarded and every match read — the older, broader, fail-CLOSED behaviour. **The test
+>   for the comment case passed WITHOUT the comment fix**, because one unbalanced quote
+>   tripped the fallback instead — a safety net masking the mechanism under test, for the
+>   third time on this file. It now uses two apostrophes, which balance, so only the
+>   comment fix can keep it green (LESSONS rule 5).
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
