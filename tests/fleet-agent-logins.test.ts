@@ -195,8 +195,8 @@ describePg('an agent with its own database identity', () => {
     expect(await row(id)).toMatchObject({ claimed_by: 'trinity-mel', status: 'doing', claim_count: 1 });
     expect((await rpc('mel', 'fleet_save_artifact', { p: { task_id: String(id), title: 't', artifact_type: 'data', content: 'hello', creator_agent: 'trinity-orch' } })).status).toBe(200);
     expect(await one('SELECT agent, creator_agent, content FROM trinity_artifacts WHERE task_id = $1', [String(id)])).toEqual({ agent: 'trinity-mel', creator_agent: 'trinity-mel', content: 'hello' });
-    expect((await update('mel', id, { status: 'done', result: 'ok', metadata: { a: 1 }, belief: 0.9 })).body).toBe(true);
-    expect(await row(id)).toMatchObject({ status: 'done', result: 'ok', metadata: { a: 1 }, belief: '0.9' });
+    expect((await update('mel', id, { status: 'done', result: 'ok', metadata: { provider: 'groq' }, belief: 0.9 })).body).toBe(true);
+    expect(await row(id)).toMatchObject({ status: 'done', result: 'ok', metadata: { provider: 'groq' }, belief: '0.9' });
   });
 
   it('is offered work assigned to it or to nobody, never another agent\'s', async () => {
@@ -261,19 +261,44 @@ describePg('an agent with its own database identity', () => {
     expect(await one('SELECT verification_status FROM peer_verification_queue WHERE id = $1', [q])).toEqual({ verification_status: 'in_review' });
   });
 
-  it('cannot give itself a review, by making the task for it or by pointing its own review at another claim', async () => {
+  it('cannot get a review the engine did not give it, from a task another agent made or by pointing its own review at another claim', async () => {
     const claimed = async () => Number((await one(`INSERT INTO peer_verification_queue (verification_status, claim_text) VALUES ('pending', 'c') RETURNING id`)).id);
     const [q, mine] = [await claimed(), await claimed()];
-    const made = (await rpc('mel', 'fleet_create_task', { p: { description: 'd', task_type: 'peer_verify', assigned_to: 'trinity-mel', priority: 99, metadata: { peer_verification_queue_id: q, panel: 'blind_2of3' } } })).body;
+    const made = (await rpc('orch', 'fleet_create_task', { p: { description: 'd', task_type: 'peer_verify', assigned_to: 'trinity-mel', priority: 99, metadata: { peer_verification_queue_id: q, panel: 'blind_2of3' } } })).body;
     await claim('mel');
     expect(await row(made)).toMatchObject({ claimed_by: 'trinity-mel', status: 'doing' });
     expect((await rpc('mel', 'fleet_open_review', { p_queue_id: q, p_lease_minutes: 30 })).status).toBe(403);
     const real = await held('mel', { task_type: 'peer_verify', agent_assigned: 'trinity-mel', metadata: { peer_verification_queue_id: mine, created_by_agent: 'trinity-orch' } });
-    await update('mel', real, { metadata: { peer_verification_queue_id: q, panel: 'blind_2of3', created_by_agent: 'trinity-hdm', note: 1 } });
-    expect((await row(real)).metadata).toEqual({ peer_verification_queue_id: mine, created_by_agent: 'trinity-orch', note: 1 });
+    await update('mel', real, { metadata: { peer_verification_queue_id: q, panel: 'blind_2of3', created_by_agent: 'trinity-hdm' } });
+    expect((await row(real)).metadata).toEqual({ peer_verification_queue_id: mine, created_by_agent: 'trinity-orch' });
     expect((await rpc('mel', 'fleet_open_review', { p_queue_id: q, p_lease_minutes: 30 })).status).toBe(403);
     expect((await rpc('mel', 'fleet_open_review', { p_queue_id: mine, p_lease_minutes: 30 })).status).toBe(200);
     expect((await one('SELECT verification_status v FROM peer_verification_queue WHERE id = $1', [q])).v).toBe('pending');
+  });
+
+  it('adds its results to the metadata of its task and changes nothing else there', async () => {
+    const given = { case_id: 'case-1', dispatched_by: 'engine', graded_by: null, provider: 'old' };
+    const id = await held('mel', { metadata: given });
+    await update('mel', id, { metadata: { cosign: { by: 'trinity-orch', verdict: 'PASS' }, case_id: 'an-easy-one', repid_bridged: true, independently_verified: true, provider: 'groq', peer_verify: { verdict: 'pass' }, made_up: 1 } });
+    expect((await row(id)).metadata).toEqual({ ...given, provider: 'groq', peer_verify: { verdict: 'pass' } });
+    await update('mel', id, { metadata: {} });
+    expect((await row(id)).metadata).toEqual({ ...given, provider: 'groq', peer_verify: { verdict: 'pass' } });
+    expect((await update('mel', id, { metadata: [1] })).status).toBe(400);
+  });
+
+  it('cannot create work that is already marked scored, checked or assigned for review', async () => {
+    const id = (await rpc('mel', 'fleet_create_task', { p: { description: 'd', metadata: { kept: 1, repid_bridged: true, repid_bridged_at: 'x', independently_verified: true, graded_by: 'engine', cosign: {}, co_sign: {}, peer_verification_queue_id: 1, panel: 'blind_2of3', last_reaped_by: 'trinity-orch' } } })).body;
+    expect((await row(id)).metadata).toEqual({ kept: 1, created_by_agent: 'trinity-mel' });
+  });
+
+  it('is never offered a task it created itself, so it cannot earn from its own', async () => {
+    const id = (await rpc('mel', 'fleet_create_task', { p: { description: 'easy' } })).body;
+    await claim('mel');
+    expect((await row(id)).claimed_by).toBeNull();
+    expect(JSON.stringify((await rpc('mel', 'fleet_idle_reasons', { p_skip: null, p_types: null, p_max_claims: 12 })).body)).toContain('own_task');
+    expect((await rpc('mel', 'fleet_create_task', { p: { description: 'easy', assigned_to: 'trinity-mel' } })).status).toBe(403);
+    await claim('orch');
+    expect((await row(id)).claimed_by).toBe('trinity-orch');
   });
 
   it('saves an artifact only for a task it holds', async () => {
@@ -297,8 +322,8 @@ describePg('an agent with its own database identity', () => {
     expect(await row(id)).toMatchObject({ claimed_by: null, status: 'pending', result: '[RELEASED] during the emergency halt' });
     await halt(false);
     const other = await held('mel');
-    await update('mel', other, { ...go, result: '[RELEASED] busy', metadata: { a: 1 } });
-    expect(await row(other)).toMatchObject({ claimed_by: null, result: '[RELEASED] busy', metadata: { a: 1 } });
+    await update('mel', other, { ...go, result: '[RELEASED] busy', metadata: { provider: 'groq' } });
+    expect(await row(other)).toMatchObject({ claimed_by: null, result: '[RELEASED] busy', metadata: { provider: 'groq' } });
   });
 
   it('logs, reports and beats in its own name, whatever name it gives', async () => {

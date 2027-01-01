@@ -107,6 +107,7 @@ BEGIN
       WHERE (c.assigned_to = me OR (c.assigned_to IS NULL AND (c.agent_assigned = me OR c.agent_assigned IS NULL)))
         AND c.status IN ('pending', 'todo', 'assigned', 'pending_clarification')
         AND c.claimed_by IS NULL
+        AND c.metadata->>'created_by_agent' IS DISTINCT FROM me -- Finished work is scored, so nobody does their own.
         AND (p_types IS NULL OR c.task_type IS NULL OR c.task_type = ANY (p_types))
         AND NOT (c.id = ANY (coalesce(p_skip, '{}')))
         AND coalesce(c.claim_count, 0) < least(p_max_claims, 100)
@@ -127,6 +128,7 @@ BEGIN
     SELECT CASE
       WHEN c.claimed_by IS NOT NULL THEN 'claimed_by_set'
       WHEN NOT coalesce(c.assigned_to = me OR (c.assigned_to IS NULL AND (c.agent_assigned = me OR c.agent_assigned IS NULL)), false) THEN 'assigned_elsewhere'
+      WHEN c.metadata->>'created_by_agent' = me THEN 'own_task'
       WHEN coalesce(c.claim_count, 0) >= p_max_claims THEN 'claim_cap'
       WHEN NOT (p_types IS NULL OR c.task_type IS NULL OR c.task_type = ANY (p_types)) THEN 'type_filtered'
       WHEN c.id = ANY (coalesce(p_skip, '{}')) THEN 'blacklisted'
@@ -138,13 +140,16 @@ END $$;
 -- Changes a task this agent holds. Returns false when it does not hold it. It can let go of a task, never
 -- hand it to someone. 'verified' is not one of its choices, and a verified task is closed to it.
 -- Letting go is allowed during a halt; nothing else is, so then a reason given for it is replaced by a fixed one.
--- It can't rewrite the parts of the metadata that say what the task is for or who did what: the engine trusts
--- those when it decides who may review a claim.
+-- In the metadata it can set only the fields listed here, which say how it got its result. Everything else there
+-- stays as it was: the engine trusts it to decide who may review a claim, which answer is right and what was already
+-- scored. Anything else an agent sends is dropped, so a new result field has to be added here first.
 CREATE FUNCTION public.fleet_update_task(p_id bigint, p_patch jsonb, p_if_status text DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 DECLARE
   me text; v_running boolean;
-  v_fixed constant text[] := ARRAY['peer_verification_queue_id', 'panel', 'created_by_agent', 'spawner_agent', 'reap_count', 'last_reaped_at', 'last_reaped_by'];
+  v_own constant text[] := ARRAY['provider', 'provider_used', 'model_used', 'lessons_arm', 'lessons_sha256_prefix', 'quote_gate',
+    'substance_gate_event_id', 'substance_gate_failure', 'substance_gate_reasoning', 'substance_gate_outcome', 'declared_not_checked',
+    'peer_verify', 'peer_verify_verdict', 'peer_verify_timeout_reason', 'low_certainty', 'delivery'];
 BEGIN
   IF p_patch->>'status' = 'pending' AND p_patch ? 'claimed_by' AND p_patch - ARRAY['status', 'claimed_by', 'claimed_at', 'result'] = '{}' THEN
     SELECT emergency_halt IS FALSE INTO v_running FROM trinity_system_config WHERE id = 1 FOR SHARE;
@@ -169,8 +174,9 @@ BEGIN
     completed_at        = CASE WHEN p_patch ? 'completed_at' THEN (p_patch->>'completed_at')::timestamptz ELSE t.completed_at END,
     claimed_by          = CASE WHEN p_patch ? 'claimed_by' THEN NULL ELSE t.claimed_by END,
     claimed_at          = CASE WHEN p_patch ? 'claimed_by' THEN NULL ELSE t.claimed_at END,
-    metadata            = CASE WHEN p_patch ? 'metadata' THEN coalesce(nullif(p_patch->'metadata', 'null'), '{}') - v_fixed || coalesce(
-                            (SELECT jsonb_object_agg(k.key, k.value) FROM jsonb_each(CASE WHEN jsonb_typeof(t.metadata) = 'object' THEN t.metadata ELSE '{}' END) k WHERE k.key = ANY (v_fixed)), '{}')
+    metadata            = CASE WHEN jsonb_typeof(p_patch->'metadata') = 'object' THEN
+                            CASE WHEN jsonb_typeof(t.metadata) = 'object' THEN t.metadata ELSE '{}' END || coalesce(
+                            (SELECT jsonb_object_agg(k.key, k.value) FROM jsonb_each(p_patch->'metadata') k WHERE k.key = ANY (v_own)), '{}')
                           ELSE t.metadata END,
     artifact_url        = CASE WHEN p_patch ? 'artifact_url' THEN p_patch->>'artifact_url' ELSE t.artifact_url END,
     belief              = CASE WHEN p_patch ? 'belief' THEN (p_patch->>'belief')::numeric ELSE t.belief END,
@@ -181,7 +187,8 @@ BEGIN
   RETURN FOUND;
 END $$;
 
--- New work for the queue. The creator recorded on it is always the caller.
+-- New work for the queue. The creator recorded on it is always the caller, and the marks that only the engine or
+-- a cleanup may leave on a task are dropped.
 CREATE FUNCTION public.fleet_create_task(p jsonb) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 DECLARE me text := fleet_acting_caller(); v_id bigint; v_meta jsonb := coalesce(nullif(p->'metadata', 'null'), '{}');
@@ -191,8 +198,10 @@ BEGIN
   IF coalesce(p->>'status', 'pending') <> 'pending' OR coalesce((p->>'is_evergreen')::boolean, false) THEN
     RAISE EXCEPTION 'a new task starts pending and does not repeat' USING ERRCODE = '42501';
   END IF;
+  IF p->>'assigned_to' = me THEN RAISE EXCEPTION 'an agent cannot do a task it created' USING ERRCODE = '42501'; END IF;
   IF jsonb_typeof(v_meta) <> 'object' THEN RAISE EXCEPTION 'metadata must be an object' USING ERRCODE = '22023'; END IF;
-  v_meta := v_meta || jsonb_build_object('created_by_agent', me);
+  v_meta := v_meta - ARRAY['peer_verification_queue_id', 'panel', 'repid_bridged', 'repid_bridged_at', 'independently_verified', 'graded_by', 'cosign', 'co_sign',
+    'reap_count', 'last_reaped_at', 'last_reaped_by'] || jsonb_build_object('created_by_agent', me);
   IF v_meta ? 'spawner_agent' THEN v_meta := v_meta || jsonb_build_object('spawner_agent', me); END IF;
   INSERT INTO trinity_tasks (title, description, task_type, assigned_to, priority, status, is_evergreen, parent_task_id, success_criteria, max_duration_minutes, metadata)
   VALUES (p->>'title', p->>'description', p->>'task_type', p->>'assigned_to', coalesce((p->>'priority')::int, 5), 'pending', false,
