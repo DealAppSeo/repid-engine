@@ -513,6 +513,29 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   is now read as real, so `--body "$(echo --body-file nope.md)"` is REFUSED though bash
 >   would publish that command's output and not the file. Fail-closed is the documented
 >   direction where the guard cannot tell a command from its text, and a test pins it.
+>   **UNMASKING AN INTERIOR IS NOT THE SAME AS READING IT: A ONE-BIT FIX MET A TWO-BIT
+>   QUESTION** [MEASURED 2027-01-01, filed by review against the commit above]. That fix
+>   marked the inside of a double-quoted substitution not-prose by JUMPING to its closing
+>   delimiter, which records nothing WITHIN it — and the flag readers consult two arrays,
+>   not one: `starts` is how they tell a flag that BEGINS a quoted run from one merely
+>   written in prose. A flag quoted as its own argument inside the substitution therefore
+>   matched neither spelling and its file was never opened. The interior is now SCANNED AS
+>   A COMMAND — push the quote state, carry on with none open, restore it at the matching
+>   delimiter — so inner runs are recorded like any others. **Ask what a consumer READS,
+>   not only whether the value you set is visible to it**; the previous round's lesson was
+>   which representation each consumer reads, and this is the same question one field in.
+>   **It also closed the old scan's own blind spot for free:** counting parens without
+>   knowing about quotes ended a substitution early at a `)` inside an inner quoted
+>   argument. A model that matches bash removes defects that were never reported.
+>   **And the FLAG readers were the last path-reading branch without the quoting rule**, so
+>   a flag path inside a substitution kept its `)`; a clean decoy of that exact name beside
+>   the planted file was scanned instead — the wrong-file shape, exit 0 after genuinely
+>   reading something. Three readers share one `shellPath` now.
+>   **BOTH INCOMPLETE FIXES, NOT REGRESSIONS, and only running the earlier commits says
+>   so**: 1/10 on main, 3/10 before the unmask, 4/10 with it, 7/10 with the path rule,
+>   10/10 after — monotonic, so each round improved something and none went backwards. The
+>   review's account of the CAUSE was exactly right and its framing implied a regression;
+>   **take the cause from the reviewer and the direction from the measurement.**
 >   **THE GATE GUESSED WHICH TOKENS A FLAG CONSUMES, AND A FLAG'S VALUE IS A TOKEN**
 >   [MEASURED 2027-01-01, filed by review]. The verb was "the first token that is not a
 >   flag", so `gh pr -R owner/repo create` — the spelling gh's own help gives for that

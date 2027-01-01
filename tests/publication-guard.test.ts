@@ -1512,6 +1512,66 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('the substitution interior is scanned as a command — 2027-01-01', () => {
+  // Filed by review against the commit that unmasked that interior. Unmasking it by
+  // JUMPING to the closing delimiter marks it not-prose and records nothing INSIDE, and
+  // the readers need more than one bit: `starts` is how they tell a flag that BEGINS a
+  // quoted run from one merely written in prose. So a flag quoted as its own argument in
+  // there matched neither spelling. INCOMPLETE FIX, not a regression -- 1/10 on main,
+  // 3/10 before the unmask, 4/10 with it, 10/10 here, monotonic throughout.
+  const PLANTED16 = `sb_secret_${'Zx4Cv7Bn2Mq9Ws5Ed8Rf1Tg3Yh6Uj0Ik4Ol7Pa2S'}`;
+  const plant = (decoy = false) => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-sub3-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED16}\n`);
+    // A CLEAN file whose NAME carries the delimiter, beside the planted one. Without it a
+    // guard that reads the wrong file scores the same as one that reads the right file.
+    if (decoy) writeFileSync(join(r, 'f.md)'), 'nothing secret in this one at all\n');
+    return r;
+  };
+
+  it.each([
+    ['CONTROL a quoted value, bare',  `gh pr create --title x --body-file "f.md"`],
+    ['a quoted VALUE inside it',      `"$(gh pr create --title x --body-file "f.md")"`],
+    ['a quoted FLAG inside it',       `"$(gh pr create --title x "--body-file" f.md)"`],
+    ['a quoted --input inside it',    `"$(gh api repos/o/r --method POST "--input" f.md)"`],
+    ['a single-quoted flag inside it', `"$(gh pr create --title x '--body-file' f.md)"`],
+  ])('reads %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(2);
+  });
+
+  it.each([
+    ['a long flag path',  `"$(gh pr create --title x --body-file f.md)"`],
+    ['a short -F path',   `"$(gh pr create --title x -F f.md)"`],
+    ['an =@ field path',  `"$(gh api repos/o/r -X POST -F body=@f.md)"`],
+  ])('scans the PUBLISHED file, not the `)` sibling, for %s', (_label, cmd) => {
+    // The wrong-file shape: with the decoy present, a guard that keeps the `)` resolves a
+    // clean file and allows. That is exit 0 after genuinely reading something, which is
+    // the hardest failure here to tell from a clean scan.
+    expect(runIn(plant(true), cmd).code).toBe(2);
+  });
+
+  it('a `)` inside an inner quoted argument does not end the substitution', () => {
+    // The old forward scan counted parens without knowing about quotes, so this ended the
+    // substitution early and the flag after it fell outside. Scanning the interior as a
+    // command fixes it for free, because the closing delimiter is only recognised while no
+    // inner quote is open -- which is bash's own rule.
+    const d = plant();
+    expect(runIn(d, `"$(gh pr create --title "a) b" --body-file f.md)"`).code).toBe(2);
+  });
+
+  it('CONTROL: a single-quoted substitution is still literal', () => {
+    expect(run(`gh pr create --title x --body 'see $(echo --body-file nope.md)'`).code).toBe(0);
+  });
+
+  it('CONTROL: an unterminated substitution falls back to reading everything', () => {
+    // Ending the scan inside one means every later position was attributed to the wrong
+    // nesting level, which is the same loss of sync as an unclosed quote. The mask is
+    // discarded and every match read -- the older, broader, fail-CLOSED behaviour.
+    const d = plant();
+    expect(runIn(d, `gh pr create --title "x $(echo --body-file f.md"`).code).toBe(2);
+  });
+});
+
 describe('a flag between the noun and the verb, and a quote after =@ — 2027-01-01', () => {
   // Two gaps review 25 confirmed at the head, both PRE-EXISTING: 4/12 identically on main
   // and on the two commits before this one, so neither is a regression of this branch.

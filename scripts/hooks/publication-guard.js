@@ -351,6 +351,28 @@
  * defect recurs, and this file has already recorded it recurring one commit after naming
  * it.
  *
+ * UNMASKING AN INTERIOR IS NOT THE SAME AS READING IT, and a one-bit fix met a
+ * two-bit question. The commit above marked the inside of a double-quoted substitution
+ * not-prose by JUMPING to its closing delimiter, which records nothing within it -- and
+ * the flag readers need `starts` as well as the mask, because that is how they tell a
+ * flag which BEGINS a quoted run from one merely written inside prose. A flag quoted as
+ * its own argument in there therefore matched neither spelling.
+ *
+ * The interior is now SCANNED AS A COMMAND: the quote state is pushed, scanning goes on
+ * with no quote open, and the state is restored at the matching delimiter. Inner quoted
+ * runs get their `starts` like any other, an inner comment masks like any other, and the
+ * old depth scan's blind spot closes for free -- it counted parens without knowing about
+ * quotes, so a `)` inside an inner quoted argument ended the substitution early.
+ *
+ * The FLAG readers were also the last path-reading branch without the quoting rule, so a
+ * flag path inside a substitution arrived with its `)` attached; a clean decoy of that
+ * exact name beside the planted file was scanned instead, which is the wrong-file shape.
+ * Three readers, one `shellPath` now.
+ *
+ * BOTH INCOMPLETE FIXES, NOT REGRESSIONS, and only running the earlier commits says so:
+ * 1/10 on main, 3/10 before the unmask, 4/10 with it, 7/10 with the path rule, 10/10 here
+ * -- monotonic, so every round improved something and none went backwards.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -1027,6 +1049,7 @@ function gatherText(cmd) {
     const starts = new Uint8Array(cmd.length); // 1 = a quoted run's content begins here
     let q = null;
     let runAt = -1;
+    const subs = []; // open substitutions inside double quotes, innermost last
     for (let i = 0; i < cmd.length; i++) {
       const ch = cmd[i];
       if (q !== "'" && ch === '\\') { mask[i] = 1; if (i + 1 < cmd.length) mask[++i] = 1; continue; }
@@ -1043,19 +1066,43 @@ function gatherText(cmd) {
       // Single quotes stay masked, because bash performs no substitution inside them.
       // That is bash's own rule, which is why it keeps the literal case correct rather
       // than merely safer -- the same sentence the tokenizer carries.
-      if (q === '"' && ((ch === '$' && cmd[i + 1] === '(') || ch === '`')) {
-        const backtick = ch === '`';
+      // UNMASKING BY JUMPING OVER THE INTERIOR LEFT IT UNREAD IN A DIFFERENT WAY
+      // [MEASURED 2027-01-01, filed by review against the commit above]. A forward scan to
+      // the closing delimiter marks the interior not-prose but records nothing INSIDE it,
+      // and the readers need more than one bit: `starts` is how they tell `"--body-file"
+      // path` (the flag begins a quoted run) from a flag merely written inside prose. With
+      // no run recorded, a flag quoted as its own argument inside the substitution matched
+      // neither spelling and its file was never opened. INCOMPLETE FIX, not a regression:
+      // 1/10 on main, 3/10 before the unmask, 4/10 with it, 7/10 with the path rule, 10/10
+      // here -- monotonic, so each round improved and none went backwards.
+      //
+      // So the interior is SCANNED AS A COMMAND rather than skipped: the quote state is
+      // pushed, scanning continues with no quote open, and the state is restored at the
+      // matching delimiter. Inner quoted runs then get their `starts` like any other, and
+      // an inner comment is masked like any other. That also fixes the depth scan's own
+      // blind spot for free -- it counted parens without knowing about quotes, so a `)`
+      // inside an inner quoted argument ended the substitution early. Here the closing
+      // delimiter is only recognised while no inner quote is open, which is bash's rule.
+      if (q === '"' && ch === '$' && cmd[i + 1] === '(') {
+        mask[i] = 1; mask[i + 1] = 1;
+        subs.push({ restore: q, kind: 'paren', depth: 1 });
+        q = null; i += 1; continue;
+      }
+      if (q === '"' && ch === '`') {
         mask[i] = 1;
-        let j = i + (backtick ? 1 : 2);
-        if (!backtick) mask[i + 1] = 1;
-        let depth = backtick ? 0 : 1;
-        for (; j < cmd.length; j++) {
-          if (backtick) { if (cmd[j] === '`') break; continue; }
-          if (cmd[j] === '(') depth += 1;
-          else if (cmd[j] === ')') { depth -= 1; if (depth === 0) break; }
+        subs.push({ restore: q, kind: 'tick' });
+        q = null; continue;
+      }
+      if (q === null && subs.length > 0) {
+        const top = subs[subs.length - 1];
+        if (top.kind === 'tick') {
+          if (ch === '`') { mask[i] = 1; q = top.restore; subs.pop(); continue; }
+        } else if (ch === '(') {
+          top.depth += 1;
+        } else if (ch === ')') {
+          top.depth -= 1;
+          if (top.depth === 0) { mask[i] = 1; q = top.restore; subs.pop(); continue; }
         }
-        if (j < cmd.length) { mask[j] = 1; i = j; continue; } // interior left unmasked
-        // Unterminated: fall through and mask it, which is the older, stricter behaviour.
       }
       if (q) { mask[i] = 1; if (i === runAt) starts[i] = 1; if (ch === q) q = null; continue; }
       if (ch === '"' || ch === "'") { q = ch; mask[i] = 1; runAt = i + 1; continue; }
@@ -1066,8 +1113,12 @@ function gatherText(cmd) {
         continue;
       }
     }
-    // Unterminated: out of sync with bash, so discard BOTH and read every match.
-    return q ? { mask: new Uint8Array(cmd.length), starts } : { mask, starts };
+    // Unterminated: out of sync with bash, so discard BOTH and read every match. An
+    // unterminated SUBSTITUTION counts too -- the scan ended inside one, so everything
+    // after it was attributed to the wrong nesting level, which is the same loss of sync
+    // as an unclosed quote and takes the same older, broader, fail-CLOSED behaviour.
+    const desynced = q !== null || subs.length > 0;
+    return desynced ? { mask: new Uint8Array(cmd.length), starts } : { mask, starts };
   })();
 
   // ONE reader for "a flag whose value is a path", shared by every content flag below.
@@ -1122,7 +1173,15 @@ function gatherText(cmd) {
         if (inQuotes[m.index] && !quoteStarts[m.index]) continue;
         // ...and that same bit says which of the two spellings this is.
         if (Boolean(quoteStarts[m.index]) !== quotedFlag) continue;
-        const value = unquote(m[1]);
+        // THE THIRD READER OF A PATH, AND THE ONE THAT NEVER GOT THE RULE [MEASURED
+        // 2027-01-01, filed by review]. The positional reader and the `=@` reader both cut
+        // a shell delimiter off an unquoted path; this one kept it, so a flag path inside
+        // a substitution arrived as `f.md)`. With a CLEAN decoy of that exact name beside
+        // the planted `f.md`, the guard resolved the decoy and allowed the publish -- the
+        // wrong-file shape, which reads exactly like a clean scan. INCOMPLETE FIX, not a
+        // regression: main and the two commits before fail it identically (1/10, 3/10,
+        // 4/10, this 5/10 -- monotonic, so every round improved and none regressed).
+        const value = shellPath(m[1], unquote(m[1]));
         // Not a path at all: another reader's job. See the -F call site.
         if (skip && skip.test(value)) continue;
         readInto(label, value);
