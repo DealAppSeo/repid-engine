@@ -554,3 +554,68 @@ describe('stdin as a content source', () => {
     expect(run(`gh pr create --title x --body-file - <<<'ordinary body'`).code).toBe(0);
   });
 });
+
+/**
+ * THE HEREDOC ESCAPE HATCH, AND WHY IT NEEDED MORE THAN `<<` — measured 2027-01-01.
+ *
+ * The first stdin fix allowed `-` whenever the command contained `<<` anywhere, on the
+ * reasoning that a heredoc puts its text in the command where it is scanned. True of a
+ * real heredoc; false of the STRING `<<`. Strix probed it on #1663 and it gave way at
+ * once: `cat secret | gh pr create --title 'a << b' --body-file -` exited 0, because two
+ * characters inside a quoted title satisfied the test. A guard that a title can switch
+ * off is not a guard.
+ *
+ * The fix asks a sharper question. A pipe or a `<` redirect is POSITIVE EVIDENCE that
+ * stdin comes from somewhere the hook cannot see, so it refuses whatever else the
+ * command contains; and quoted runs are blanked before looking for heredoc syntax, since
+ * text inside quotes is never syntax. Only a heredoc with no pipe and no redirect is
+ * treated as visible — which it is, because the command carries it and the command is
+ * scanned.
+ *
+ * The clean-heredoc cases are the controls that keep this from becoming cry-wolf: that
+ * content IS readable, it IS scanned, and refusing it would refuse the one stdin form
+ * that works.
+ */
+describe('the heredoc escape hatch cannot be opened by a stray <<', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'hd-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it.each([
+    ['a quoted title', `--title 'a << b' --body-file -`],
+    ['quoted body text', `--title x --body 'see << here' --body-file -`],
+    ['a label value', `--title x --label 'a<<b' --body-file -`],
+    ['a double-quoted title', `--title "a << b" --body-file -`],
+  ])('still refuses a piped body when << appears only in %s', (_l, tail) => {
+    const { code, stderr } = run(`cat ${secret} | gh pr create ${tail}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/stdin/i);
+  });
+
+  it('still refuses a redirected body when << appears only in a quoted title', () => {
+    expect(run(`gh pr create --title 'a << b' --body-file - < ${secret}`).code).toBe(2);
+  });
+
+  it('refuses when a real heredoc is present but the body comes from a pipe', () => {
+    // A pipe is positive evidence that stdin is not the heredoc, whatever else is here.
+    const { code } = run(`cat ${secret} | gh pr create --title x --body-file - <<'EOF'\nnot the body\nEOF`);
+    expect(code).toBe(2);
+  });
+
+  // Controls: the one stdin form the hook CAN see must keep working, or the fix is
+  // cry-wolf and gets switched off.
+  it('still allows a clean heredoc with no pipe or redirect', () => {
+    expect(run(`gh pr create --title x --body-file - <<'EOF'\nordinary body\nEOF`).code).toBe(0);
+  });
+
+  it('still blocks a heredoc carrying the value', () => {
+    expect(run(`gh pr create --title x --body-file - <<'EOF'\nthe value is ${planted}\nEOF`).code).toBe(2);
+  });
+
+  it('still allows a clean heredoc whose title contains <<', () => {
+    expect(run(`gh pr create --title 'a << b' --body-file - <<'EOF'\nordinary body\nEOF`).code).toBe(0);
+  });
+});

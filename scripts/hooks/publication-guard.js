@@ -117,6 +117,11 @@
  * only running every spelling showed it. Enumerate from the TOOL'S OWN `--help`, not
  * from the spellings that came to mind.
  *
+ * The stdin refusal then had to be tightened the same day, for the same reason one level
+ * down: its first version asked only whether `<<` appeared anywhere, which a quoted
+ * title satisfied. The test a guard applies must be evidence OF the thing, not of a
+ * character that usually accompanies it.
+ *
  * CANNOT reliably block: "internal metrics" as prose. A row count in a sentence is
  * indistinguishable from any other number, and a regex broad enough to catch it would
  * fire on every honest engineering claim and be switched off within a week — the same
@@ -305,7 +310,22 @@ function gatherText(cmd) {
       // fails OPEN on the next shape (`tee`, `gzip -dc`, process substitution, a path in
       // a variable) while looking like coverage, which is the defect this whole file is
       // about, one level down. Refusing needs no parser and cannot be outflanked.
-      if (/<</.test(cmd)) return; // heredoc / here-string: the text is in `cmd`, scanned
+      //
+      // TIGHTENED 2027-01-01, same day: the first version of this allowed `-` whenever
+      // the command contained `<<` ANYWHERE, which two characters inside a quoted title
+      // satisfied — `cat secret | gh pr create --title 'a << b' --body-file -` exited 0.
+      // Strix found it within minutes of the push. A guard a title can switch off is not
+      // a guard, and "there is a heredoc somewhere" was never the question.
+      //
+      // The question is whether stdin is reachable. A pipe or a `<` redirect is POSITIVE
+      // EVIDENCE that it is not, so they refuse whatever else the command holds; and
+      // quoted runs are blanked before looking for heredoc syntax, because text inside
+      // quotes is never syntax. Only a heredoc with neither is treated as visible — and
+      // it genuinely is, since the command carries it and the command is scanned.
+      const skeleton = cmd.replace(/'[^']*'|"[^"]*"/g, '""');
+      const heredoc = /<</.test(skeleton);
+      const streamed = /\|/.test(skeleton) || /(?<!<)<(?!<)/.test(skeleton);
+      if (heredoc && !streamed) return; // the text is in `cmd`, and `cmd` is scanned
       notes.push(`${label} - reads stdin, whose content this hook cannot see`);
       return;
     }
