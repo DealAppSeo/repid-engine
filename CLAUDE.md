@@ -1245,6 +1245,34 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   crediting or dismissing a report whole, now the fourth time on this file.
 >   5/5 after, against 3/5 on the two commits before, 4/5 on the commit before those, and 1/5 on
 >   main. Red-first 2 of 5 new assertions; the other 3 are controls. 445 guard tests.
+>   **AN OPERATOR INSIDE AN UNQUOTED SUBSTITUTION WAS READ AS REAL, AND THE TWO SIDES FAILED
+>   IT FOR DIFFERENT REASONS** [MEASURED 2027-01-01, filed by review]. bash runs the interior
+>   of an unquoted `$(...)` as its own command too, so an operator there ends the INNER
+>   command and the outer invocation carries on -- `printf` prints
+>   `[--title][a][b][--body-file][f.md]`. The tokenizer lifts and marks the interior of a
+>   DOUBLE-QUOTED substitution; an unquoted one is ALREADY split across the token stream, so
+>   nothing marked it and both consumers of the boundary test read its operator as syntax. The
+>   verb walk stopped early, so the gate armed on nothing and **no reader ran at all**; the
+>   `gh api` scoping cut before the write flags.
+>   **Neither "pre-existing" nor "regression" described it, and only running both sides said
+>   so.** main cannot find the verb past an unquoted substitution AT ALL -- it fails the
+>   no-operator control too -- so the verb shapes are PRE-EXISTING and this branch's earlier
+>   work fixed the control and left the operator cases: an incomplete fix. The `gh api` shape
+>   is the opposite: main BLOCKS it, because main does not scope the invocation at all, so
+>   that one is a REGRESSION of this branch and the **third** fail-open that same scoping has
+>   produced of exactly this shape. 2/5 on main and on every commit of this branch, 5/5 after;
+>   the flattering reading and the condemning one were both available, for different halves of
+>   one finding.
+>   **AND THE CLAMP TURNED ZERO TESTS RED, WHICH IS THIS FILE'S RULE FOR SURFACE AREA --
+>   EXCEPT THAT IT WAS CORRECT.** Depth goes NEGATIVE on a bare `)` that closes an ordinary
+>   subshell wrapper this walk never saw open; unclamped, a later real substitution lifts it to
+>   0 rather than 1 and its operator is read as a boundary again. Measured: **clamped 2/2,
+>   unclamped 0/2**, on two shapes with no evasion in them. The right answer was to find the
+>   input that distinguishes a correct guard, not to delete it -- the mirror of "an addition no
+>   assertion can distinguish is surface area", and the fourth form on this file of *count the
+>   red assertions; do not assume a test measures what it was written for.*
+>   Red-first 5 of 7 new assertions (3 by the depth carry, 2 by the clamp); the other 2 are
+>   controls. 452 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

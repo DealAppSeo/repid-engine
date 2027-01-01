@@ -3241,3 +3241,99 @@ describe('$$ is the PID, not a quote prefix', () => {
     expect(runIn(plant51(false), `gh pr create --title t $'${F51}' f.md`).code).toBe(2);
   });
 });
+
+describe('an operator inside an UNQUOTED substitution ends the INNER command', () => {
+  // bash runs the interior of an unquoted $(...) as its own command too, so an operator
+  // there ends the INNER command and the outer gh invocation continues past it -- printf
+  // prints [--title][a][b][--body-file][f.md] for the && spelling. The tokenizer lifted and
+  // marked the interior of a DOUBLE-QUOTED substitution only; an unquoted one is already
+  // split across the token stream, so nothing marked it and every consumer of the boundary
+  // test read its operator as real.
+  //
+  // Two consumers, two failures. The verb walk stopped early, so the gate armed on nothing
+  // and NO READER RAN -- the widest failure available here. The gh api invocation scoping
+  // cut before the write flags, so the content gate saw neither a method nor a field.
+  //
+  // The two sides failed this for DIFFERENT reasons, which only running both could show:
+  // main cannot find the verb past an unquoted substitution AT ALL (it fails the
+  // no-operator control too), so the verb shapes are PRE-EXISTING and this is an incomplete
+  // fix rather than a regression. The gh api shape is the opposite -- main blocks it,
+  // because main does not scope the invocation at all, so that one IS a regression of this
+  // branch, and the THIRD fail-open that same scoping has produced of exactly this shape.
+  const PLANTED52 = `sb_secret_${'Hq5Mv8Tz1Bd6Nx3Ky9Pw4Rf7Lg2Jc0Su5Ae1Zo8T'}`;
+  const BODY52 = `--body${'-'}file`;
+  const FIELD52 = `-${'F'} body=${'@'}f.md`;
+  const SUB52 = (inner: string): string => `$(echo ${inner})`;
+
+  const plant52 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-usub-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED52}\n`);
+    return r;
+  };
+
+  it.each([
+    ['&&', `gh pr -R ${SUB52('o && echo r')} create --title t ${BODY52} f.md`],
+    [';', `gh pr -R ${SUB52('o ; echo r')} create --title t ${BODY52} f.md`],
+  ])('reads the content flag when the verb follows an unquoted substitution holding %s',
+    (_op, command) => {
+      expect(runIn(plant52(false), command).code).toBe(2);
+      expect(runIn(plant52(true), command).code).toBe(0);
+    });
+
+  it('scopes a gh api invocation past an operator inside an unquoted substitution', () => {
+    const command =
+      `gh api repos/o/r/releases --template ${SUB52('a && echo b')} -X POST ${FIELD52}`;
+    expect(runIn(plant52(false), command).code).toBe(2);
+    expect(runIn(plant52(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: the same shapes with no operator inside still behave', () => {
+    // Without these, a guard that simply stopped treating ANY token as a boundary would
+    // score the same. main fails the first of them and passes the second.
+    const verb = `gh pr -R ${SUB52('or')} create --title t ${BODY52} f.md`;
+    const api = `gh api repos/o/r/releases --template ${SUB52('a')} -X POST ${FIELD52}`;
+    expect(runIn(plant52(false), verb).code).toBe(2);
+    expect(runIn(plant52(true), verb).code).toBe(0);
+    expect(runIn(plant52(false), api).code).toBe(2);
+    expect(runIn(plant52(true), api).code).toBe(0);
+  });
+
+  it('CONTROL: a REAL operator, outside any substitution, still ends the command', () => {
+    // The clamp matters here: an ordinary subshell wrapper closes a paren the walk never
+    // saw open, and must not drive the depth negative and swallow later boundaries.
+    const command = `true && gh pr create --title t ${BODY52} f.md`;
+    expect(runIn(plant52(false), command).code).toBe(2);
+    expect(runIn(plant52(true), command).code).toBe(0);
+  });
+});
+
+describe('the substitution depth is clamped at zero', () => {
+  // An ordinary subshell wrapper closes a paren this walk never saw open, so the running
+  // depth goes NEGATIVE. Unclamped, a later real substitution lifts it to 0 rather than 1,
+  // its operator is read as a real boundary again, and the fail-open returns.
+  //
+  // MEASURED: clamped 2/2, unclamped 0/2 on these shapes, neither of which has any evasion
+  // in it. The clamp was written from the reasoning and then turned ZERO tests red, which by
+  // this file's own rule is surface area -- so the input that distinguishes it was found
+  // rather than a correct guard deleted. Count the red assertions; do not assume a test
+  // measures the thing it was written for.
+  const PLANTED52B = `sb_secret_${'Hq5Mv8Tz1Bd6Nx3Ky9Pw4Rf7Lg2Jc0Su5Ae1Zo8T'}`;
+  const FIELD52B = `-${'F'} body=${'@'}f.md`;
+
+  const plant52b = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-clamp-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED52B}\n`);
+    return r;
+  };
+
+  it.each([
+    ['one wrapper', `(gh api repos/o/r/releases) ; `],
+    ['two wrappers', `(echo x) ; (echo y) ; `],
+  ])('a wrapper paren before a real substitution does not unmask its operator: %s',
+    (_label, prefix) => {
+      const command =
+        `${prefix}gh api repos/o/r/rel --template $(echo a && echo b) -X POST ${FIELD52B}`;
+      expect(runIn(plant52b(false), command).code).toBe(2);
+      expect(runIn(plant52b(true), command).code).toBe(0);
+    });
+});

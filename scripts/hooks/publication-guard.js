@@ -739,6 +739,7 @@ function tokenize(cmd) {
    * quoted form already does. Only the boundary test changes.
    */
   const inner = new Set();
+  let depth = 0;
   // Where each output token STARTS in `cmd`. Only the flag-token reader uses it, to skip
   // a token that lies inside a comment -- a word bash never passes to any command.
   const starts = [];
@@ -751,8 +752,15 @@ function tokenize(cmd) {
       }
       continue;
     }
+    if (depth > 0) inner.add(out.length);
     out.push(t);
     starts.push(m.index);
+    // bash runs the interior of an UNQUOTED substitution as its own command too, and that
+    // interior is NOT one token -- it is already split across the stream, so nothing above
+    // lifts or marks it. Accumulate the nesting each word opens and closes, and mark every
+    // token that falls inside one. Clamped at 0, because an ordinary subshell wrapper
+    // closes a paren this walk never saw open.
+    depth = Math.max(0, depth + shellWord(t).substDelta);
   }
   out.inner = inner;
   out.starts = starts;
@@ -1247,6 +1255,12 @@ function shellWord(token) {
   let literal = '';
   let cutAt = -1;
   let hasSubst = false;
+  // Net change in BARE substitution nesting contributed by this word, for the tokenizer's
+  // boundary test. Only `q === null` counts: inside DOUBLE quotes the tokenizer already
+  // lifts the interior out and marks it, and inside SINGLE quotes bash substitutes nothing.
+  // A word reports its own opens and closes; the running depth, and its clamp, belong to the
+  // caller that accumulates them.
+  let substDelta = 0;
   let q = null;
   // Whether the word's FIRST character was bare -- neither quoted nor escaped. A `;` is
   // syntax; `\;` and `';'` are the argument `;`, and bash hands both to the command.
@@ -1366,6 +1380,8 @@ function shellWord(token) {
     // name -- measured separately four rounds earlier and unchanged.
     if (q !== "'" && ((ch === '`' && i !== token.length - 1)
         || (ch === '$' && token[i + 1] === '('))) hasSubst = true;
+    if (q === null && ch === '$' && token[i + 1] === '(') substDelta += 1;
+    else if (q === null && ch === ')') substDelta -= 1;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
     if (bareStart === null) bareStart = true;
     literal += ch;
@@ -1392,6 +1408,7 @@ function shellWord(token) {
     // VALUE holding an expansion, which stays as it is: refusing those would refuse
     // `--body "$(date)"`, and the header reserves that decision.
     expands: hasSubst,
+    substDelta,
   };
 }
 
