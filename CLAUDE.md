@@ -262,6 +262,29 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   lesson three paragraphs up, reproduced in the tests for the very commit that cites it — so
 >   they are labelled as controls rather than left looking like measurements. **Count the red
 >   assertions; do not assume a test measures the thing it was written for.**
+>   **A THIRD ANCHORING MISTAKE, IN THE FIX FOR THE SECOND** [MEASURED 2027-01-01]. The
+>   positional strip was widened to take more trailing delimiters, and kept the `$`. An
+>   operator that CONTINUES the token leaves the path buried mid-token: `(gh gist create
+>   f.md)|cat` arrives as `f.md)|cat`, which ends in `t`, so nothing was stripped and the
+>   file was never opened. Pipes, `>out`, `2>/dev/null`, `||true`, `&&cat` all take that
+>   shape, and so does an unquoted `f.md|cat` with no wrapper at all — **7 of 10 shapes
+>   published a planted key at exit 0**, with the one operator that does end the token
+>   blocking as the control. The path is now CUT AT THE FIRST delimiter, which needs no
+>   rule about which operators terminate; over-cutting stays free because the literal
+>   token is tried first. **PRE-EXISTING, and measuring that is what kept the report
+>   honest**: main scores 2/10 on these shapes and the pre-widening commit 2/10, against
+>   this base's 3/10, so the widening fixed one and left seven — an incomplete fix, not a
+>   regression. Claiming either without running both would have been a guess in whichever
+>   direction flattered the branch.
+>   **The reviewer ALSO found the false block above independently, and filed neither it nor
+>   this as security findings** — it rated the attached-quote truncation an internal
+>   correctness defect of a local pre-command hook, on the grounds that whoever runs the
+>   command already holds the file, so no boundary is crossed. That reasoning is sound for
+>   a threat model and wrong as a reason not to fix: this guard's failure mode is an agent
+>   or a person publishing by accident, and the header's own four limits are documented
+>   precisely because a guard that refuses clean commands gets switched off. **Take the
+>   measurement from the probe and the severity from the threat model, and do not let a
+>   low severity decide whether a defect is real.**
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

@@ -1373,4 +1373,43 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     // fix above would have traded one fail-open for another.
     expect(run(`gh pr create --title t "-F" ${hot('sep e.md')}`).code).toBe(2);
   });
+
+  // ---- an operator that CONTINUES the token, not one that ends it ----
+  // 2027-01-01, filed by review against the commit that widened the strip. Anchoring to
+  // the END of the token was the same mistake a third time: `)|cat` ends in `t`, so a
+  // trailing strip removed nothing and the path stayed buried mid-token. PRE-EXISTING --
+  // main and the pre-widening commit both score 2/10 on these shapes, this base 3/10 --
+  // so the widening fixed the one operator that ends the token and left the seven that
+  // do not. The path is now cut at the FIRST delimiter.
+
+  it.each([
+    ['a pipe', '|cat'],
+    ['a redirect', '>/dev/null'],
+    ['a numbered redirect', '2>/dev/null'],
+    ['an or-chain', '||true'],
+    ['an and-chain', '&&cat x'],
+  ])('resolves a wrapped positional followed by %s', (_label, tail) => {
+    expect(run(`(gh gist create ${hot(`op-${tail.replace(/\W/g, '')}.md`)})${tail}`).code).toBe(2);
+  });
+
+  it('resolves an unwrapped positional piped onward', () => {
+    // No wrapper at all, so this one is not about the parens: the token is `f.md|cat`.
+    expect(run(`gh gist create ${hot('op-bare.md')}|cat`).code).toBe(2);
+  });
+
+  it('resolves an unwrapped positional redirected to a file', () => {
+    expect(run(`gh gist create ${hot('op-bare2.md')}>out.txt`).code).toBe(2);
+  });
+
+  it('allows those same shapes when the file is clean', () => {
+    // Weak on its own -- an unresolvable path also exits 0 -- so the discriminator for
+    // the block is the planted cases above, which were 0 before the fix and 2 after.
+    expect(run(`(gh gist create ${cold('op-clean.md')})|cat`).code).toBe(0);
+  });
+
+  it('still resolves a quoted name that itself ends in a delimiter', () => {
+    // The cut is wider than the strip was, so this is the case that pays for it: the
+    // literal token is tried FIRST, so a real filename containing `)` still resolves.
+    expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
+  });
 });

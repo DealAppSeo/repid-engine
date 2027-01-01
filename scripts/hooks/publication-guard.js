@@ -779,7 +779,18 @@ function gatherText(cmd) {
       // Safe to widen because the literal name is tried FIRST: these characters cannot
       // appear in an unquoted path anyway, and a quoted path that contains one resolves
       // literally before the strip is ever consulted.
-      const stripped = base.replace(/[)`;&|]+$/, '');
+      // CUT AT THE FIRST delimiter, do not strip from the END. Anchoring to the end was
+      // the same mistake a third time [MEASURED 2027-01-01]: an operator that CONTINUES
+      // the token leaves the path buried mid-token -- `(gh gist create f.md)|cat` arrives
+      // as `f.md)|cat`, which ends in `t`, so a trailing strip removed nothing and the
+      // file was never opened. Pipes, redirects (`>out`, `2>/dev/null`) and chained
+      // commands all take that shape, and so does an unquoted `f.md|cat` with no wrapper
+      // at all. PRE-EXISTING, not a regression: main scores 2/10 on these shapes and the
+      // commit before the widening scores 2/10, this base 3/10 -- the widening fixed the
+      // one operator that ends the token and left the seven that do not. Over-cutting is
+      // free only because the literal token is tried FIRST, so a filename that genuinely
+      // contains one of these characters still resolves.
+      const stripped = base.split(/[)`;&|<>]/)[0] ?? '';
       // resolveCandidate returns a DESCRIPTOR, never a bare truthy path, so testing it
       // as a boolean was always true and the fallback never fired -- caught by the
       // subshell control going red in the same run as the fix. Compare the kind.
