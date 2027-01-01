@@ -338,10 +338,15 @@
  *    `gh pr create --title a\" --body-file - < secret --body "z" --label $((1<<2))`
  *    exits 0. A second regex over the first regex's output loses the same argument.
  *
- * 3. CHAINED `gh api`. `isApi` is decided over the whole command with quoted runs
- *    blanked, so an UNQUOTED `gh api` beside a publishing command — `gh pr create
- *    --title x -F secret.md && gh api repos/o/r` — still mutes the `-F` reader.
- *    Splitting on `&&`/`;`/`|` is itself shell parsing, which is limit 2 again.
+ * 3. CLOSED 2027-01-01, and kept here because its cause is the lesson. This limit read
+ *    "an UNQUOTED `gh api` beside a publishing command still mutes the `-F` reader",
+ *    and it existed only because that reader was gated on whether the command looked
+ *    like an api call at all. It is not a shell-parsing problem and never was: gh tells
+ *    a field from a body file by the VALUE's shape, so the reader now runs for every
+ *    publishing command and the question that created the limit is gone. A limit whose
+ *    stated cause is "splitting on `&&` is itself shell parsing" was describing the
+ *    workaround, not the defect -- which is why closing it took a deletion rather than
+ *    a parser. The pin for this one now asserts the chained command BLOCKS.
  *
  * 4. UNRESOLVABLE POSITIONALS. A `gh gist create` or `gh release create` positional
  *    the hook cannot resolve (`~/x`, `$HOME/x`, a glob, a `cd`-relative path) is
@@ -970,7 +975,7 @@ function gatherText(cmd) {
   // what separated the halves: that reader matches the `=@` MARKER rather than the flag,
   // so quoting the flag cannot hide it. Both spellings blocked, before and after. A fix
   // there would have been a change with no defect under it.
-  const readFlagValue = (flag, label = flag, gap = '[=\\s]+') => {
+  const readFlagValue = (flag, label = flag, gap = '[=\\s]+', skip = null) => {
     // WHETHER A QUOTE AFTER THE FLAG BELONGS TO THE FLAG OR TO THE VALUE IS DECIDED BY
     // WHERE THE QUOTED RUN BEGINS, not by what follows the quote. Three attempts, two of
     // them measured fail-opens, all because that question was answered from the wrong
@@ -1007,7 +1012,10 @@ function gatherText(cmd) {
         if (inQuotes[m.index] && !quoteStarts[m.index]) continue;
         // ...and that same bit says which of the two spellings this is.
         if (Boolean(quoteStarts[m.index]) !== quotedFlag) continue;
-        readInto(label, unquote(m[1]));
+        const value = unquote(m[1]);
+        // Not a path at all: another reader's job. See the -F call site.
+        if (skip && skip.test(value)) continue;
+        readInto(label, value);
       }
     }
   };
@@ -1050,7 +1058,28 @@ function gatherText(cmd) {
   // `F` must end the bundle because pflag gives the value to the FINAL shorthand only.
   // A bundle with it elsewhere (`-Fd`) hands pflag `d` as the value; this reads `d` as
   // a path, fails to resolve it and refuses — the same answer gh's own parse implies.
-  if (!isApi) {
+  {
+    // THE READERS WERE NEVER IN COMPETITION, AND GATING THIS ONE ON THE SUBCOMMAND WAS A
+    // FAIL-OPEN I INTRODUCED [MEASURED 2027-01-01, filed by review against the commit
+    // that introduced it]. Deciding `isApi` from the shared token walk made ANY token
+    // spelled like the api noun count -- a flag's VALUE included -- so an ordinary
+    // `--title api -F <file>` was judged an api call and this reader never ran: a planted
+    // key published at exit 0 where the commit before BLOCKED it. A REGRESSION, 7/8 to
+    // 6/8, on a shape that needs no evasion at all.
+    //
+    // BOTH directions of that guess cost a fail-open -- over-detecting skips this reader,
+    // under-detecting skips the --input one -- which is the signal that the guess itself
+    // was the defect rather than its threshold. Same conclusion this file reached about
+    // the safe-method exception an hour earlier, and the same fix: delete the question.
+    //
+    // gh tells the two apart by the VALUE's shape, not by the subcommand: `-F key=value`
+    // sets a field, `-F path` names a body file. So this reader runs for every publishing
+    // command and steps aside for a field assignment, which the `=@` reader opposite
+    // already covers. Nothing here depends on identifying the subcommand any more.
+    //
+    // The cost, said out loud rather than left implicit: a body-file path that itself
+    // contains `=` is stepped over. That is narrower than the hole it replaces, and it is
+    // pinned by a test so it cannot widen unnoticed.
     // THROUGH THE SHARED READER, not its own regex -- the third and last copy, retired
     // 2027-01-01 in the same hour the second one was. Its own boundary wanted start-of-
     // string or whitespace before the flag, so a flag quoted as its own argument was
@@ -1066,7 +1095,7 @@ function gatherText(cmd) {
     // quoted-run filter inside the reader can tell an argument from prose -- which also
     // removes a false block this reader had, since a flag written inside a title was
     // read as a real one before.
-    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '[=\\s]*');
+    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '[=\\s]*', /^[A-Za-z0-9_.[\]-]+=/);
   }
 
   // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to

@@ -470,6 +470,29 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   A probe written two commits earlier read 6/7 where HEAD was 7/7. The entry above
 >   records this as `head -1` versus `tail -1` and it recurred anyway — **an instrument's
 >   output format is part of the instrument, and knowing that does not fix the habit.**
+>   **AND REPLACING THAT REGEX WITH THE TOKEN WALK PUT A FAIL-OPEN IN ITS PLACE, ON A
+>   COMMAND WITH NOTHING UNUSUAL IN IT** [MEASURED 2027-01-01, filed by review against the
+>   commit above]. The walk collects every token that matches a subcommand name, and a
+>   flag's VALUE is a token: `--title api -F <file>` was therefore judged an api call, which
+>   suppressed the short `-F` reader, and a planted key published at **exit 0** where the
+>   commit before blocked it. 7/8 to 6/8. The long `--body-file` spelling kept working,
+>   which is what located it — only the short reader was behind that gate.
+>   **Both directions of the guess cost a fail-open**, over-detecting skipping one reader
+>   and under-detecting the other, **which is the signal that the guess was the defect
+>   rather than its threshold** — the same conclusion this file reached about the
+>   safe-method exception an hour earlier, reached again because the first fix deleted a
+>   regex and kept the question. gh tells a field from a body file by the VALUE's shape,
+>   not by the subcommand, so the reader now runs for every publishing command and steps
+>   aside for a `key=value`. The cost is stated rather than implied: a body-file path
+>   containing `=` is stepped over, and a test pins it so it cannot widen unnoticed.
+>   **ONE OF THE FOUR DOCUMENTED LIMITS CLOSED AS A SIDE EFFECT, AND THE PIN IS WHAT SAID
+>   SO.** Limit 3 — a chained `gh api` muting the `-F` reader — existed only because of
+>   that same gate, and the suite went red on the limit's own test the moment the gate
+>   went. Its stated cause, "splitting on `&&` is itself shell parsing", **described the
+>   workaround rather than the defect**, which is why closing it took a deletion and not a
+>   parser. A limit that reads as unclosable is worth re-reading after any change to the
+>   mechanism underneath it; the pin exists because a stale caveat sends a reader to a
+>   control that no longer covers what they think it does.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

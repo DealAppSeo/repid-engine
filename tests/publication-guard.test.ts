@@ -913,9 +913,12 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
 
   // LIMIT 3 — isApi is decided over the whole command. Splitting on && ; | would itself
   // be shell parsing, which is LIMIT 2 again one level down.
-  it('LIMIT 3: an unquoted chained gh api still mutes the -F reader', () => {
-    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(0);
-    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(0);
+  it('LIMIT 3 is CLOSED: a chained gh api no longer mutes the -F reader', () => {
+    // Was 0 on both until the -F reader stopped depending on identifying the
+    // subcommand. Kept as a measurement of the closure rather than deleted, so the
+    // header and the behaviour cannot drift apart again.
+    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(2);
+    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(2);
   });
 
   // LIMIT 4 — the one deliberate trade rather than a defeat. A bare token may be a
@@ -1509,6 +1512,56 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('the -F reader does not guess the subcommand — 2027-01-01', () => {
+  // Filed by review against the commit that introduced it. Deciding `isApi` from the
+  // shared token walk counted any token spelled like the api noun, a FLAG'S VALUE
+  // included, and that suppressed the short -F reader. REGRESSION: 7/8 to 6/8 on an
+  // ordinary publish with no evasion in it.
+  const PLANTED13 = `sb_secret_${'Mk9Pl3Qa7Zs1Xd5Cf8Vg2Bh6Nj0Tr4Yu8Iw2Oe6L'}`;
+  const plant = () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-isapi-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED13}\n`);
+    return r;
+  };
+
+  it.each([
+    ['a title spelled like the api noun', `gh pr create --title api -F f.md`],
+    ['a label spelled like it',           `gh pr create --title x --label api -F f.md`],
+    ['CONTROL the same without it',       `gh pr create --title x -F f.md`],
+  ])('reads the body file behind %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(2);
+  });
+
+  it.each([
+    ['the field marker', `gh api repos/o/r/x -X POST -F body=@f.md`],
+    ['--input',          `gh api repos/o/r/x -X POST --input f.md`],
+    ['a global flag before the verb', `gh -R o/r api repos/o/r/x --input f.md`],
+  ])('still reads an api content source through %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(2);
+  });
+
+  it('CONTROL: a field assignment is stepped over, not read as a path', () => {
+    // Without the step-aside this reader would take `state=open` for a path, fail to
+    // resolve it, and refuse a clean read -- the cry-wolf direction.
+    const r = mkdtempSync(join(tmpdir(), 'pg-isapi2-'));
+    expect(runIn(r, `gh api repos/o/r/x --method GET -f state=open`).code).toBe(0);
+  });
+
+  it('CONTROL: a clean body file through -F is allowed', () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-isapi3-'));
+    writeFileSync(join(r, 'f.md'), 'nothing secret here\n');
+    expect(runIn(r, `gh pr create --title api -F f.md`).code).toBe(0);
+  });
+
+  it('the cost, pinned: a body-file path containing = is stepped over', () => {
+    // Said out loud in the header rather than left implicit. Narrower than the hole it
+    // replaces, and this test is what stops it widening unnoticed.
+    const r = mkdtempSync(join(tmpdir(), 'pg-isapi4-'));
+    writeFileSync(join(r, 'a=b.md'), `${PLANTED13}\n`);
+    expect(runIn(r, `gh pr create --title x -F a=b.md`).code).toBe(0);
+  });
+});
+
 describe('a substitution that RESOLVES to the binary — 2027-01-01', () => {
   // GH_TOKEN allowed a wrapper character only BEFORE the match, so an unquoted
   // substitution split into two tokens and the second one, with the closing paren glued
