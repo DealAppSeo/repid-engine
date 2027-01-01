@@ -1274,3 +1274,63 @@ describe('every content flag goes through ONE reader — 2027-01-01', () => {
     expect(run(`gh api -X POST repos/o/r/issues --input ${planted()}`).code).toBe(2);
   });
 });
+
+describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
+  // Two findings against the two commits immediately before this one, both confirmed by
+  // measurement, both in code this PR wrote.
+  //
+  // 1. The short alias kept its OWN regex, whose boundary wanted start-of-string or
+  //    whitespace before the flag -- so a flag quoted as its own argument was preceded by
+  //    a quote, matched nothing, and published a planted key at exit 0 in both quote
+  //    styles. The same defect as the sibling reader fixed one commit earlier, one screen
+  //    away, because the report naming them together was only half measured. It now goes
+  //    through the shared reader: the third and last copy.
+  //
+  // 2. The positional strip was anchored to the END of the token, so a wrapper followed
+  //    DIRECTLY by an operator left its delimiter mid-token. The same shapes with a space
+  //    before the operator blocked, because there the token does end in a paren -- which
+  //    is why this needs its own cases rather than the ones written for the strip.
+  const PLANTED6 = `sb_secret_${'Pq3Nw7Zt1Kv5Bd9Mj2Hs6Lr4Gc0Xe8Ua3Ji7Fo5T'}`;
+  const hot = (n: string) => {
+    const q = join(dir, n);
+    writeFileSync(q, `${PLANTED6}\n`);
+    return q;
+  };
+  const cold = (n: string) => {
+    const q = join(dir, n);
+    writeFileSync(q, 'nothing secret here\n');
+    return q;
+  };
+
+  it('reads a double-quoted short flag', () => {
+    expect(run(`gh pr create --title t "-F" ${hot('sf-a.md')}`).code).toBe(2);
+  });
+
+  it('reads a single-quoted short flag', () => {
+    expect(run(`gh pr create --title t '-F' ${hot('sf-b.md')}`).code).toBe(2);
+  });
+
+  it('allows the same quoted short flag when the file is clean', () => {
+    // The discriminator for both assertions above.
+    expect(run(`gh pr create --title t "-F" ${cold('sf-c.md')}`).code).toBe(0);
+  });
+
+  it('does NOT read a short flag written inside a quoted value', () => {
+    // The other direction, and a false block this reader had before it was given the
+    // position filter: a flag inside a title is the title's text, not an argument.
+    const r = run(`gh pr create --body-file ${cold('sf-d.md')} --title "pass -F to gh"`);
+    expect(r.code).toBe(0);
+  });
+
+  it('resolves a positional path when a subshell is followed directly by an operator', () => {
+    expect(run(`(gh gist create ${hot('wrap-a.md')});`).code).toBe(2);
+  });
+
+  it('resolves one wrapped in a command substitution followed by an operator', () => {
+    expect(run(`x=$(gh gist create ${hot('wrap-b.md')});`).code).toBe(2);
+  });
+
+  it('allows that shape when the file is clean', () => {
+    expect(run(`(gh gist create ${cold('wrap-c.md')});`).code).toBe(0);
+  });
+});

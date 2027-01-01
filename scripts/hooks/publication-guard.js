@@ -604,12 +604,12 @@ function gatherText(cmd) {
   // what separated the halves: that reader matches the `=@` MARKER rather than the flag,
   // so quoting the flag cannot hide it. Both spellings blocked, before and after. A fix
   // there would have been a change with no defect under it.
-  const readFlagValue = (flag, label = flag) => {
+  const readFlagValue = (flag, label = flag, sep = '["\']?[=\\s]+') => {
     // The `["']?` closes a flag quoted as its own argument: a quoted flag token followed by
     // a path is ordinary quoting that bash hands to gh as one flag, and without it the
     // regex wanted `=` or a space right after the flag, met the closing quote, and never
     // matched at all.
-    const re = new RegExp(`${flag}["']?[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
+    const re = new RegExp(`${flag}${sep}("[^"]+"|'[^']+'|\\S+)`, 'g');
     for (const m of cmd.matchAll(re)) {
       // A flag inside a quoted run is PROSE -- unless it begins that run, in which case the
       // quotes delimit the flag itself and it is an argument. Keying on "begins the run"
@@ -658,9 +658,22 @@ function gatherText(cmd) {
   // A bundle with it elsewhere (`-Fd`) hands pflag `d` as the value; this reads `d` as
   // a path, fails to resolve it and refuses — the same answer gh's own parse implies.
   if (!isApi) {
-    for (const m of cmd.matchAll(/(?:^|\s)-[A-Za-z]*F[=\s]*("[^"]+"|'[^']+'|[^\s]+)/g)) {
-      readInto('-F', unquote(m[1]));
-    }
+    // THROUGH THE SHARED READER, not its own regex -- the third and last copy, retired
+    // 2027-01-01 in the same hour the second one was. Its own boundary wanted start-of-
+    // string or whitespace before the flag, so a flag quoted as its own argument was
+    // preceded by a quote instead and matched nothing: a planted key published at exit 0
+    // in both quote styles, measured, with the bare spelling blocking as the control.
+    // That is the same defect as the sibling reader's, one screen away, found one round
+    // later because the report that named them together was only half measured.
+    //
+    // Two things this flag needs that the long ones do not, which is why `sep` exists
+    // rather than a fourth copy. Its separator is OPTIONAL (`-Ffile` is one token to
+    // pflag, and shorthands cluster with the value going to the last: `-dF file`). And
+    // its boundary is a LOOKBEHIND, so `m.index` lands on the flag itself and the
+    // quoted-run filter inside the reader can tell an argument from prose -- which also
+    // removes a false block this reader had, since a flag written inside a title was
+    // read as a real one before.
+    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '["\']?[=\\s]*');
   }
 
   // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to
@@ -743,7 +756,19 @@ function gatherText(cmd) {
       // through to the stripped form. Preferring the name gh was actually handed is
       // also the right default -- this hook should scan the file that publishes.
       const base = splitLabel ? unq.split('#')[0] : unq;
-      const stripped = base.replace(/[)`]+$/, '');
+      // WIDENED 2027-01-01, filed by review against the commit that added it: the strip
+      // was anchored to the END of the token, so a wrapper followed DIRECTLY by an
+      // operator left its delimiter mid-token -- `(gh gist create f);` arrives as `f);`,
+      // which ends in `;` and was not stripped at all. Measured: exit 0 on a planted key
+      // for a subshell and for a command substitution, while the same shapes with a
+      // space before the operator blocked, because there the token does end in `)`.
+      // A direct twin of the case the strip was written for, and the reviewer's word for
+      // it is the right one.
+      //
+      // Safe to widen because the literal name is tried FIRST: these characters cannot
+      // appear in an unquoted path anyway, and a quoted path that contains one resolves
+      // literally before the strip is ever consulted.
+      const stripped = base.replace(/[)`;&|]+$/, '');
       // resolveCandidate returns a DESCRIPTOR, never a bare truthy path, so testing it
       // as a boolean was always true and the fallback never fired -- caught by the
       // subshell control going red in the same run as the fix. Compare the kind.

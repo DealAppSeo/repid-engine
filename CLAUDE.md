@@ -228,6 +228,24 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   **half right**: that reader matches the `=@` marker rather than the flag, so quoting the
 >   flag cannot hide it, measured both ways. Fixing that half would have been a change with no
 >   defect under it — which is why each half of a finding is measured separately.
+>   **AND THE HALF LEFT UNMEASURED WAS THE NEXT ROUND'S FINDING** [MEASURED 2027-01-01]. The
+>   same report named the SHORT alias beside the two above; the `=@` half was refuted, and that
+>   verdict was allowed to stand for the whole report. It should not have: the short alias kept
+>   a third copy of the reader, whose boundary wanted start-of-string or whitespace before the
+>   flag, so a quoted flag token was preceded by a quote, matched nothing, and published a
+>   planted key at **exit 0 in both quote styles**. **Refuting one half of a finding does not
+>   refute the other half** — measure each, or the unmeasured one comes back a round later with
+>   the same shape it always had. It now goes through the shared reader (a lookbehind boundary,
+>   so the quoted-run filter can see the flag), which also removed a false block: a flag written
+>   inside a title was read as a real one before.
+>   **The positional strip had the same anchoring bug one level down**, filed the same day
+>   against the commit that added it: it matched only at the END of a token, so a wrapper
+>   followed DIRECTLY by an operator left its delimiter mid-token — `(… );` arrives as `…);`,
+>   which ends in `;`. The same shapes with a space before the operator blocked, because there
+>   the token does end in a paren, so the tests written for the strip could not have caught it.
+>   **Twice in one file, a matcher was anchored to the spelling in front of the author rather
+>   than to what the shell produces.** Widening it is safe only because the literal name is
+>   tried first — that ordering, added the commit before, is what makes over-stripping free.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
