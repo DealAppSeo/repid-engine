@@ -777,11 +777,12 @@ function gatherText(cmd) {
       // never ran in it: A TEST OF A TRANSFORMATION MUST USE AN INPUT THE
       // TRANSFORMATION ACTUALLY TOUCHES, or it measures the untouched path.
       //
-      // The literal name is now tried FIRST and the strip is a fallback, which needs no
-      // rule about quoting and cannot lose either case: a real file named `notes (1)`
-      // resolves literally, and `/tmp/x.md)` from a subshell does not, so it falls
-      // through to the stripped form. Preferring the name gh was actually handed is
-      // also the right default -- this hook should scan the file that publishes.
+      // The literal name was tried FIRST, with the strip as a fallback. That fixed this
+      // case and was WRONG as stated -- it claimed to need "no rule about quoting" and
+      // to be unable to lose either case, and it lost the case where a clean file named
+      // `h.md)` exists beside the planted `h.md`. See the quoting rule below, which is
+      // what decides it. The sentence kept from that commit is the one that still holds:
+      // this hook should scan the file that publishes, not a sibling of it.
       const base = splitLabel ? unq.split('#')[0] : unq;
       // WIDENED 2027-01-01, filed by review against the commit that added it: the strip
       // was anchored to the END of the token, so a wrapper followed DIRECTLY by an
@@ -807,10 +808,31 @@ function gatherText(cmd) {
       // free only because the literal token is tried FIRST, so a filename that genuinely
       // contains one of these characters still resolves.
       const stripped = base.split(/[)`;&|<>]/)[0] ?? '';
-      // resolveCandidate returns a DESCRIPTOR, never a bare truthy path, so testing it
-      // as a boolean was always true and the fallback never fired -- caught by the
-      // subshell control going red in the same run as the fix. Compare the kind.
-      const raw = resolveCandidate(base).kind === 'absent' ? stripped : base;
+      // WHICH CANDIDATE THE SHELL ACTUALLY HANDS OVER IS DECIDED BY QUOTING, and trying
+      // the literal first was a heuristic standing in for that question [MEASURED
+      // 2027-01-01, filed by review against the commit that introduced it]. With a clean
+      // decoy named `h.md)` sitting beside the planted `h.md`, the literal resolved, the
+      // cut was never consulted, and the guard scanned the decoy: exit 0 after genuinely
+      // reading a file, which is the same wrong-file shape as the separator fail-open in
+      // the flag reader, one level down. A REGRESSION, measured on four wrapper shapes:
+      // the commit before literal-first scores 6/7 and literal-first 3/7 (main 2/7, for
+      // the different reason that it cuts nothing).
+      //
+      // The comment above used to claim literal-first "needs no rule about quoting and
+      // cannot lose either case". Both halves were wrong, and the rule it declined to
+      // write is the one bash uses: a `)` or `|` inside QUOTES is part of the name, and
+      // outside them it is shell syntax that never reached gh. `tokenize` keeps the
+      // token's own quotes, so that question is already answered here.
+      //
+      // Quoted: the literal only. The cut is not a fallback for it -- bash hands gh the
+      // name with its delimiters, so a cut path is a file that does NOT publish, and
+      // scanning it is the wrong-file failure again with the sides swapped.
+      // Unquoted: the cut, since that is what gh receives; the literal stays a fallback
+      // for when the cut resolves to nothing, where it can only add coverage.
+      const quotedToken = /^["']/.test(t);
+      const raw = quotedToken
+        ? base
+        : (resolveCandidate(stripped).kind === 'absent' ? base : stripped);
       const found = resolveCandidate(raw);
       // 'absent' is KNOWN LIMIT 4: a bare token may be a flag's value or prose, and
       // refusing every unrecognised word is the cry-wolf failure. 'special' is NOT that

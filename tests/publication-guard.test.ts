@@ -1421,6 +1421,50 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`(gh gist create ${cold('op-clean.md')})|cat`).code).toBe(0);
   });
 
+  const PLANTED7 = `sb_secret_${'Zx4Qm8Rt2Vy6Bn1Cp5Fd9Hj3Kl7Ws0Ae4Gu8Io2T'}`;
+
+  // ---- a decoy sibling must not shadow the file that publishes ----
+  // 2027-01-01, filed by review against the literal-first commit. A clean file named
+  // `h.md)` beside the planted `h.md` was resolved literally, so the guard scanned the
+  // decoy and exited 0 while the tool published the secret. Quoting decides it: a
+  // delimiter inside quotes is part of the name, outside them it is shell syntax.
+
+  it.each([
+    ['subshell', (f: string) => `(gh gist create ${f})`, ')'],
+    ['backtick substitution', (f: string) => '`gh gist create ' + f + '`', '`'],
+    ['pipe, no wrapper', (f: string) => `gh gist create ${f}|cat`, '|cat'],
+    ['release positional', (f: string) => `(gh release create v1 ${f})`, ')'],
+  ])('reads the published file, not the %s decoy beside it', (_label, build, suffix) => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-decoy-'));
+    writeFileSync(join(r, 'h.md'), `${PLANTED7}\n`);        // what the tool publishes
+    writeFileSync(join(r, `h.md${suffix}`), 'clean decoy\n'); // what the literal resolves to
+    expect(runIn(r, build('h.md')).code).toBe(2);
+  });
+
+  it('CONTROL: allows it when the published file is the clean one', () => {
+    // Without this a guard that blocked every wrapped positional on sight would pass the
+    // four above.
+    const r = mkdtempSync(join(tmpdir(), 'pg-decoy2-'));
+    writeFileSync(join(r, 'h.md'), 'clean published file\n');
+    writeFileSync(join(r, 'h.md)'), `${PLANTED7}\n`);       // planted, but NOT published
+    expect(runIn(r, `(gh gist create h.md)`).code).toBe(0);
+  });
+
+  it('CONTROL: a quoted name that owns its delimiter is still read literally', () => {
+    // The other direction: here the delimiter IS the name, so the cut must not be used.
+    const r = mkdtempSync(join(tmpdir(), 'pg-decoy3-'));
+    writeFileSync(join(r, 'keep (2).md'), `${PLANTED7}\n`);
+    expect(runIn(r, `gh gist create "keep (2).md"`).code).toBe(2);
+  });
+
+  it('CONTROL: a quoted name does NOT fall back to its cut sibling', () => {
+    // `"f.md)"` is handed to gh with the paren, so `f.md` does not publish and scanning
+    // it would be the wrong-file failure with the sides swapped -- a false block.
+    const r = mkdtempSync(join(tmpdir(), 'pg-decoy4-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED7}\n`);        // planted, NOT published
+    expect(runIn(r, `gh gist create "f.md)"`).code).toBe(0);
+  });
+
   // ---- the quote's owner is decided by where the RUN begins ----
   // 2027-01-01, filed by review against the lookahead commit. Peeking at the character
   // after the quote put the guard on the WRONG FILE: `-F" p.md"` read the quote as the

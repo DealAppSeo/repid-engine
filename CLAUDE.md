@@ -307,6 +307,27 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   hand.** Keying the reader on the run boundary broke `"-Fpath"`, where the run closes after
 >   the VALUE, into a fail-open; nothing in the new reasoning would have caught it, and the
 >   probe that did was written two commits earlier for something else.
+>   **A HEURISTIC STANDING IN FOR A QUESTION YOU CAN ANSWER IS THE SAME DEFECT, AND IT WAS
+>   IN THE POSITIONAL READER THE WHOLE TIME** [MEASURED 2027-01-01]. "Try the literal name
+>   first, cut as a fallback" was adopted precisely because it "needs no rule about
+>   quoting" — and a clean decoy named `h.md)` beside the planted `h.md` resolved
+>   literally, so the guard scanned the decoy and allowed the publish. **Exit 0 after
+>   genuinely reading a file: the wrong-file shape again, one level down from the flag
+>   reader, for the same reason.** A REGRESSION, measured on four wrapper shapes: the
+>   commit before literal-first scores 6/7 against its 3/7 (main 2/7, because it cuts
+>   nothing). The rule it declined to write is the one bash uses and the tokenizer already
+>   records: a delimiter INSIDE quotes is part of the name, outside them it is syntax that
+>   never reached the command. Quoted takes the literal and never the cut — a cut path
+>   there is a file that does NOT publish, which is the same failure with the sides
+>   swapped, and it was a live false block. **Reverting turns 6 red: 4 fail-opens and 2
+>   false blocks**, so this one change moved both directions at once, which is the
+>   signature of a wrong model rather than a threshold in need of tuning.
+>   **The sweep is what kept this honest, and it also produced a false alarm worth the
+>   line:** a probe that runs several guard versions prints one score each, so reading its
+>   LAST line reports the baseline's score, not this branch's. Switching `head -1` to
+>   `tail -1` in the sweep made a passing probe look like a 7/7 → 6/7 regression. **An
+>   instrument's output format is part of the instrument** — the number was real and
+>   belonged to a different guard.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
