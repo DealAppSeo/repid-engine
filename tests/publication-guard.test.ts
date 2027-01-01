@@ -1056,3 +1056,153 @@ describe('a path that EXISTS but is not a regular file is refused, never skipped
     expect(runBounded(`gh pr create --title x --body-file ${join(dir, 'nope.md')}`)).toBe(2);
   });
 });
+
+describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
+  // The gate is the one question asked BEFORE any of the above matters: is this command
+  // a publish at all? A `false` here means the hook exits 0 having scanned nothing, so a
+  // gap in this gate is not narrower than a gap in the source readers — it is wider than
+  // all of them at once. Every case below is ordinary documented usage with no evasion,
+  // and every one was ALLOWED before 2027-01-01 [MEASURED, against the four positive
+  // controls in the first block, which were blocked on both sides].
+  let body: string;
+  beforeAll(() => {
+    body = join(dir, 'gate-body.md');
+    // Split so no contiguous key shape is ever written to disk — see the note at the top
+    // of this file. A real-shaped value planted here IS caught by the gitleaks rule, and
+    // that negative control was re-run on 2027-01-01.
+    writeFileSync(body, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+  describe('positive controls — these were blocked before the change too', () => {
+    it('gh pr create --body-file', () => {
+      expect(run(`gh pr create --title x --body-file ${body}`).code).toBe(2);
+    });
+    it('gh api -X POST with a field file', () => {
+      expect(run(`gh api repos/o/r/issues -X POST -F body=@${body}`).code).toBe(2);
+    });
+    it('gh release create --notes-file', () => {
+      expect(run(`gh release create v1 --notes-file ${body}`).code).toBe(2);
+    });
+  });
+
+  describe('--method, gh\u2019s own long form of -X', () => {
+    // Not read off the help text: each spelling was sent to the live CLI against a route
+    // where GET answers 200, and each answered 403, so each really does become a POST.
+    it.each([
+      ['--method POST', `gh api repos/o/r/issues --method POST -F body=@`],
+      ['--method=POST', `gh api repos/o/r/issues --method=POST -F body=@`],
+      ['--method PATCH', `gh api repos/o/r/issues/1 --method PATCH -F body=@`],
+      ['-X=POST', `gh api repos/o/r/issues -X=POST -F body=@`],
+    ])('%s is a publish', (_label, prefix) => {
+      expect(run(`${prefix}${body}`).code).toBe(2);
+    });
+
+    it('-iX POST — clustered, which is the THIRD clustering hole in this file', () => {
+      // gh bundles shorthands with the last taking the value, so `-iX POST` is `--include
+      // --method POST`. Matching a trailing X in a cluster is the rule; listing `-iX`
+      // would be the instance, and this file has been bitten by that choice twice.
+      expect(run(`gh api repos/o/r/issues -iX POST -F body=@${body}`).code).toBe(2);
+    });
+
+    it('a GET is not a publish, however it is spelt', () => {
+      expect(run(`gh api repos/o/r/pulls --method GET`).code).toBe(0);
+      expect(run(`gh api repos/o/r/pulls`).code).toBe(0);
+    });
+  });
+
+  describe('a flag may sit between gh and its subcommand', () => {
+    // Measured against a control rather than assumed: `gh -Q x/y pr create` answers
+    // "unknown shorthand flag" while `gh -R x/y pr create` prints help, so gh really
+    // does accept it there — and so does any other value-taking flag.
+    it.each([
+      ['-R before pr create', `gh -R o/r pr create --title x --body-file `],
+      ['--repo before pr create', `gh --repo o/r pr create --title x --body-file `],
+      ['-R before issue create', `gh -R o/r issue create --title x --body-file `],
+      ['--repo before release create', `gh --repo o/r release create v1 --notes-file `],
+    ])('%s', (_label, prefix) => {
+      expect(run(`${prefix}${body}`).code).toBe(2);
+    });
+
+    it('-R before gist create, whose file is a positional', () => {
+      expect(run(`gh -R o/r gist create ${body}`).code).toBe(2);
+    });
+
+    it('a flag between the noun and the verb does not hide the verb either', () => {
+      expect(run(`gh gist --public create ${body}`).code).toBe(2);
+    });
+
+    it('a flag VALUE spelt like a subcommand cannot shadow the real one', () => {
+      // This is why every candidate pair is read instead of the first: if the scan
+      // stopped at `gist` here, a caller could mute the gate by choosing a repo name.
+      expect(run(`gh --repo gist pr create --title x --body-file ${body}`).code).toBe(2);
+    });
+  });
+
+  describe('publishing subcommands the list never named', () => {
+    it('gh pr review posts a review body', () => {
+      expect(run(`gh pr review 1 --comment -F ${body}`).code).toBe(2);
+      expect(run(`gh pr review 1 --approve --body-file ${body}`).code).toBe(2);
+    });
+
+    it('gh release edit rewrites the notes of a PUBLISHED release', () => {
+      expect(run(`gh release edit v1 --notes-file ${body}`).code).toBe(2);
+    });
+
+    it('gh release upload adds asset FILES to a published release', () => {
+      // The sibling of release create's assets, which this file already records as a
+      // hole it shipped. `upload` is how an asset reaches a release that already exists.
+      expect(run(`gh release upload v1 ${body}`).code).toBe(2);
+    });
+
+    it('gh gist edit replaces a gist\u2019s file, skipping the id positional', () => {
+      expect(run(`gh gist edit abc123 ${body}`).code).toBe(2);
+    });
+
+    it('a non-publishing verb on a publishing noun stays allowed', () => {
+      expect(run('gh pr list --limit 10').code).toBe(0);
+      expect(run('gh release list').code).toBe(0);
+      expect(run('gh gist list').code).toBe(0);
+    });
+  });
+
+  describe('the gate stays anchored to gh', () => {
+    it('a noun and verb with no gh in the command is not a publish', () => {
+      expect(run(`npm run release create ${body}`).code).toBe(0);
+      expect(run(`./deploy.sh gist create ${body}`).code).toBe(0);
+    });
+  });
+
+  describe('the unit behind the gate', () => {
+    it('ghSubcommands reports every candidate pair, in order', () => {
+      const toks = 'gh --repo gist pr create --title x'.split(' ');
+      expect(guard.ghSubcommands(toks)).toEqual([
+        { noun: 'gist', verb: 'pr', nounAt: 2 },
+        { noun: 'pr', verb: 'create', nounAt: 3 },
+      ]);
+    });
+
+    it('ghSubcommands returns nothing without a gh token', () => {
+      expect(guard.ghSubcommands('npm run pr create'.split(' '))).toEqual([]);
+    });
+
+    it('hasMutatingMethod covers every spelling gh accepts, and no read method', () => {
+      for (const t of ['-X POST', '-XPOST', '-X=POST', '--method POST', '--method=POST', '-iX POST']) {
+        expect(guard.hasMutatingMethod(t.split(' '))).toBe(true);
+      }
+      for (const t of ['--method GET', '-X GET', '-X HEAD', '--methodology POST']) {
+        expect(guard.hasMutatingMethod(t.split(' '))).toBe(false);
+      }
+    });
+
+    it('the table is a table, so a new subcommand is a row and not a regex', () => {
+      expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
+        'api',
+        'gist',
+        'issue',
+        'pr',
+        'release',
+      ]);
+      expect(guard.PUBLISHING_SUBCOMMANDS['api']).toEqual([]);
+    });
+  });
+});
