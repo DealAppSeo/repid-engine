@@ -1509,6 +1509,71 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('the gate and the reader read the SAME tokens — 2027-01-01', () => {
+  // Review 20's two new findings. Both are ordinary quoting that bash and gh treat
+  // exactly like the bare spelling, and both are PRE-EXISTING -- main fails them too.
+  const PLANTED10 = `sb_secret_${'Mk9Pl3Qa7Zs1Xd5Cf8Vg2Bh6Nj0Tr4Yu8Iw2Oe6L'}`;
+  const plant = (r: string) => {
+    writeFileSync(join(r, 'f.md'), `${PLANTED10}\n`);
+    return r;
+  };
+
+  it.each([
+    ['bare, as the control',    () => `gh gist create f.md`],
+    ['an unquoted $( ) wrapper, as the control', () => `$(gh gist create f.md)`],
+  ])('blocks %s', (_label, build) => {
+    expect(runIn(plant(mkdtempSync(join(tmpdir(), 'pg-tok-'))), build()).code).toBe(2);
+  });
+
+  describe('a DOUBLE-quoted command substitution is a command, not a string', () => {
+    // bash RUNS what is inside it, so the whole run came back as one token that no
+    // pattern could match: the gate said "not publishing" and nothing was scanned.
+    it.each([
+      ['quoted $( )',      () => `"$(gh gist create f.md)"`],
+      ['quoted backticks', () => '"`' + 'gh gist create' + ' f.md`"'],
+    ])('blocks a gist wrapped in %s', (_label, build) => {
+      expect(runIn(plant(mkdtempSync(join(tmpdir(), 'pg-tok2-'))), build()).code).toBe(2);
+    });
+
+    it('CONTROL: SINGLE quotes take no substitution, so they stay one literal token', () => {
+      // bash performs no substitution inside single quotes, so this really is a literal
+      // string and not a gh invocation. Expanding it would be wrong, not safer.
+      const r = plant(mkdtempSync(join(tmpdir(), 'pg-tok3-')));
+      expect(runIn(r, `echo '$(gh gist create f.md)'`).code).toBe(0);
+    });
+
+    it('CONTROL: a quoted name that merely CONTAINS parens is still one token', () => {
+      const r = mkdtempSync(join(tmpdir(), 'pg-tok4-'));
+      writeFileSync(join(r, 'keep (2).md'), `${PLANTED10}\n`);
+      expect(runIn(r, `gh gist create "keep (2).md"`).code).toBe(2);
+    });
+  });
+
+  describe('a quoted VERB still names the subcommand', () => {
+    // The gate was handed the unquoted tokens while the verb was then looked up in the
+    // RAW array, so the gate judged this publishing and the reader found nothing and
+    // skipped. The quoted NOUN blocked, which is what pointed at the mismatch.
+    it.each([
+      ['double-quoted gist verb', () => `gh gist "create" f.md`],
+      ['single-quoted gist verb', () => `gh gist 'create' f.md`],
+      ['double-quoted release verb', () => `gh release "create" v1 f.md`],
+    ])('blocks a %s', (_label, build) => {
+      expect(runIn(plant(mkdtempSync(join(tmpdir(), 'pg-verb-'))), build()).code).toBe(2);
+    });
+
+    it('CONTROL: the quoted NOUN already worked, and still does', () => {
+      const r = plant(mkdtempSync(join(tmpdir(), 'pg-verb2-')));
+      expect(runIn(r, `gh "gist" create f.md`).code).toBe(2);
+    });
+
+    it('CONTROL: a clean file through a quoted verb is allowed', () => {
+      const r = mkdtempSync(join(tmpdir(), 'pg-verb3-'));
+      writeFileSync(join(r, 'f.md'), 'nothing secret here\n');
+      expect(runIn(r, `gh gist "create" f.md`).code).toBe(0);
+    });
+  });
+});
+
 describe('stdin spelling, and the gate reading CONTENT rather than a method — 2027-01-01', () => {
   // Two findings from review 19, both measured, both PRE-EXISTING (main fails each the
   // same way), and both with their own controls because a crash in this hook blocks

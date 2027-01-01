@@ -279,6 +279,20 @@
  * control is what separates a crash from a correct refusal, and it is why one sits
  * beside every planted case in the tests.
  *
+ * THE GATE AND THE READER MUST READ THE SAME TOKENS, AND TWICE THEY DID NOT. A merge
+ * here put one token walk behind both, "so the two can no longer disagree about what
+ * command they are looking at" -- and they still disagreed, one array deeper: the gate
+ * was handed the UNQUOTED tokens while the verb was then looked up in the RAW ones, so a
+ * quoted verb was judged publishing and then read nothing, and the branch skipped at
+ * exit 0. The quoted NOUN blocked, because only the noun went through the unquoted list,
+ * and that asymmetry is what pointed at the mismatch. There is now ONE unquoted array.
+ *
+ * The other half was upstream of both: a DOUBLE-quoted command substitution came back as
+ * one token that no pattern could match, so a gh invocation wrapped in one was not a
+ * publish at all. bash RUNS what is inside such a run, so it is a command; SINGLE quotes
+ * take no substitution and stay one literal token, which is the rule bash uses rather
+ * than a heuristic. Both PRE-EXISTING, main fails both, and neither needs an adversary.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -480,8 +494,34 @@ const HEX64_HINT =
   '(first 10 chars) — a public body does not need the full value to be checkable.';
 
 /** Split a command into shell-ish tokens, keeping a quoted run together. */
+const TOKEN_RE = /"[^"]*"|'[^']*'|\S+/g;
+
+/**
+ * A DOUBLE-quoted run holding a command substitution is not a literal string: bash RUNS
+ * what is inside it, so a quoted `$(...)` wrapping a gh invocation is a gh invocation.
+ * The old tokenizer returned that whole run as ONE token, which no pattern could match,
+ * so the gate answered "not publishing" and the hook exited 0 having scanned nothing --
+ * on a command with no evasion in it [MEASURED 2027-01-01; PRE-EXISTING, main fails it].
+ *
+ * SINGLE quotes are left whole, because bash performs no substitution inside them: the
+ * text really is a literal there. That asymmetry is the rule bash uses, not a heuristic,
+ * which is the distinction this file keeps being punished for blurring.
+ *
+ * Unlike a body flag fed from a substitution, this content is not an expansion the guard
+ * cannot see: the command is right there in the text. Expanding it also lets the
+ * positional reader open a substituted path it could not reach before.
+ */
 function tokenize(cmd) {
-  return cmd.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+  const raw = cmd.match(TOKEN_RE) ?? [];
+  const out = [];
+  for (const t of raw) {
+    if (t.startsWith('"') && /\$\(|`/.test(t)) {
+      out.push(...(t.slice(1, -1).match(TOKEN_RE) ?? []));
+      continue;
+    }
+    out.push(t);
+  }
+  return out;
 }
 
 const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
@@ -980,11 +1020,25 @@ function gatherText(cmd) {
   ];
 
   const toks = tokenize(cmd);
-  const named = ghSubcommands(toks.map(unquote));
+  // ONE unquoted array, used for BOTH the gate's lookup and the verb's index
+  // [MEASURED 2027-01-01]. `ghSubcommands` was handed `toks.map(unquote)` while the verb
+  // was then searched in the RAW array, so `gh gist "create" f.md` -- ordinary quoting
+  // that bash and gh treat exactly like the bare spelling -- was judged publishing by the
+  // gate and then read nothing: `indexOf('create')` never matched `"create"`, the branch
+  // `continue`d, and a planted key published at exit 0. The quoted NOUN blocked, because
+  // only the noun went through the unquoted list, which is what pointed at the mismatch.
+  //
+  // This is the gate/reader disagreement the merge commit claimed to have removed, one
+  // array deeper: the two were reading the same tokens in different spellings. Keeping a
+  // single unquoted array is what actually removes it -- indices still line up with
+  // `toks`, so the positional loop below keeps the RAW token it needs for its quoting
+  // rule. PRE-EXISTING: main fails these three shapes too.
+  const unqToks = toks.map(unquote);
+  const named = ghSubcommands(unqToks);
   for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
     const hit = named.find((c) => c.noun === noun && c.verb === verb);
     if (!hit) continue;
-    const at = toks.indexOf(verb, hit.nounAt + 1);
+    const at = unqToks.indexOf(verb, hit.nounAt + 1);
     if (at === -1) continue;
     let skipped = 0;
     for (const t of toks.slice(at + 1)) {

@@ -405,6 +405,27 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   cases cannot tell the two apart; only the CLEAN-file controls can, and they are what
 >   caught it across four separate probes at once. **Fail-closed behaviour is the one place
 >   a green measurement is least trustworthy** — pair every planted case with a clean one.
+>   **"THE TWO CAN NO LONGER DISAGREE" WAS WRONG ONE ARRAY DEEPER** [MEASURED 2027-01-01].
+>   The merge above put a single token walk behind the gate and the positional reader, and
+>   said in its own commit message that the two could no longer disagree about what command
+>   they were looking at. They still did: the gate was handed the UNQUOTED tokens while the
+>   verb was then looked up in the RAW ones, so a quoted verb was judged publishing and
+>   then read nothing — the branch skipped and a planted key published at exit 0. The
+>   quoted NOUN blocked, because only the noun went through the unquoted list, and that
+>   asymmetry is what located it. **Sharing a function is not sharing a view**; ask which
+>   SPELLING each caller passes, not only which function it calls.
+>   **And upstream of both, a quoted command substitution was not a command at all.** A
+>   double-quoted `$(…)` came back as ONE token that no pattern could match, so a gh
+>   invocation wrapped in one never armed the gate. bash RUNS what is inside such a run;
+>   single quotes take no substitution and stay literal. Writing that asymmetry down as
+>   bash's own rule, rather than as "unwrap things that look wrapped", is what keeps the
+>   single-quote case correct instead of merely safer. Both PRE-EXISTING — main fails each
+>   — and neither needs an adversary or an unusual shell.
+>   **The guard refused two of this work's own commands**, once on a commit message that
+>   named a field-marker path literally, and once on a patch whose comment text armed the
+>   gate and sent the positional reader into a repo file. Both were fixed by rewording the
+>   input, never by loosening the guard (LESSONS rule 9) — but they are the cry-wolf cost
+>   this header warns about, measured on its own author twice in one day.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
