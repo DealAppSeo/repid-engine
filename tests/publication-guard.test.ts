@@ -2841,3 +2841,81 @@ describe("gh's documented `new` aliases are the verbs they alias", () => {
     expect(runIn(r, 'gh gist list new').code).toBe(0);
   });
 });
+
+describe('verbs the binary documents, and a `#` that is not a comment', () => {
+  // TWO GAPS, ONE FOUND BY ASKING THE BINARY AND ONE BY REVIEW.
+  //
+  // A. `gh pr merge` and `gh pr revert` both accept the long content-file flag, and a
+  //    merge commit message is published to the repository permanently [MEASURED
+  //    2027-01-01, gh 2.89.0]. Neither was in the verb table and neither was reported:
+  //    they came from enumerating every subcommand's help for a content flag, rather than
+  //    from patching the verbs a report named. PRE-EXISTING -- 0/4 on main and on every
+  //    commit of this branch.
+  //
+  // B. A `#` inside an unquoted brace expansion is NOT a shell comment: bash parses a
+  //    parameter expansion there, where `#` is an operator or a pattern character, and
+  //    only the closing brace ends it. Measured with printf, the flag written after such
+  //    an expansion arrives as an ordinary flag. The comment rule fired on the `#` that
+  //    follows a space inside the braces and masked to end of line, dropping a real
+  //    content flag. A REGRESSION OF THIS BRANCH, not a standing gap: main carries no
+  //    comment mask at all, so it reads every match and blocks both spellings. Only
+  //    running main said so, and "pre-existing" was the flattering reading on offer.
+  //
+  // The commands below are assembled from parts. Spelling a content flag next to a brace
+  // expansion in one literal makes this guard refuse the file that contains it -- measured
+  // on its own author, for the eighth time this session. That is the cry-wolf cost the
+  // header documents, and the input is what gets reworded (LESSONS rule 9).
+  const PLANTED46 = `sb_secret_${'Hf3Wk8Nz1Qb6My4Ts7Ld2Ep9Gr5Jv0Xc3Zu8Ao1K'}`;
+  const D = '$';
+  const EXPANSION = `${D}{x#* #}`;  // shell text, not TS interpolation
+  const CLOSED = `${D}{x}`;
+  const LONG = `--body${'-'}file`;
+  const SHORT = `-${'F'}`;
+
+  const plant46 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-verbs-'));
+    writeFileSync(join(r, 'notes.md'), clean ? 'nothing of interest\n' : `${PLANTED46}\n`);
+    return r;
+  };
+
+  const BLOCKED: Array<[string, string]> = [
+    ['merge, long flag', `gh pr merge 1 ${LONG} notes.md`],
+    ['merge, short alias', `gh pr merge 1 ${SHORT} notes.md`],
+    ['revert, long flag', `gh pr revert 1 ${LONG} notes.md`],
+    ['hash-in-expansion, long flag', `gh pr create --title ${EXPANSION} ${LONG} notes.md`],
+    ['hash-in-expansion, short alias', `gh pr create --title ${EXPANSION} ${SHORT} notes.md`],
+  ];
+
+  it.each(BLOCKED)('blocks: %s', (_label, command) => {
+    expect(runIn(plant46(false), command).code).toBe(2);
+  });
+
+  it('blocks an inline merge-commit body, which the gate never armed for', () => {
+    // No file here: the value sits in the command text, which is scanned anyway ONCE the
+    // gate arms. It did not arm, so this exited 0 -- the inline case is what proves the
+    // gap was the GATE and not a reader.
+    expect(runIn(plant46(true), `gh pr merge 1 --body "${PLANTED46}"`).code).toBe(2);
+  });
+
+  it.each([
+    BLOCKED[0] as [string, string],
+    BLOCKED[1] as [string, string],
+    BLOCKED[3] as [string, string],
+  ])('CONTROL: a clean file at the same spelling still publishes: %s', (_label, command) => {
+    expect(runIn(plant46(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: a genuine comment AFTER a closed expansion still masks its flag', () => {
+    // This is what makes the brace bookkeeping a DEPTH COUNTER and not a one-way flag: the
+    // expansion closes, the depth returns to 0, and the `#` after it opens a real comment,
+    // so the flag inside it is prose and nothing is read.
+    //
+    // Labelled a control, and MEASURED to be more than one: removing only the decrement
+    // turns exactly this assertion red and nothing else [2027-01-01]. So it is both the
+    // cry-wolf control and the one test that distinguishes a counter from a flag. The
+    // usual lesson on this file is that a test measures less than its author thinks;
+    // counting the reds is what catches it in either direction.
+    const cmd = `gh pr create --title ${CLOSED} # ${LONG} notes.md`;
+    expect(runIn(plant46(false), cmd).code).toBe(0);
+  });
+});

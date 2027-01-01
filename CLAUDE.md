@@ -1040,6 +1040,45 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   every case. **The tell is that the CLEAN CONTROLS failed too**: a real catastrophic block and a
 >   broken instrument differ only there. Red-first 6; of the 10 new assertions 6 discriminate and 4
 >   are controls, a count taken rather than assumed.
+>   **TWO VERBS THE BINARY DOCUMENTS AND THE TABLE NEVER HAD, FOUND BY ASKING IT RATHER THAN BY
+>   PATCHING WHAT WAS REPORTED** [MEASURED 2027-01-01]. After the alias fix, every `gh`
+>   subcommand's help was enumerated for a content-file flag instead of trusting the list. Two
+>   came back that no review has ever named: `gh pr merge` and `gh pr revert` both take
+>   `-F, --body-file`, and a merge commit message is published to the repository permanently.
+>   Four shapes -- both flag spellings on one, the long one on the other, and an INLINE body --
+>   exited 0 having scanned nothing, **0/4 on main and on every commit of this branch**, so
+>   PRE-EXISTING. The inline case is the proof that the gap was the GATE: inline text is in the
+>   command, which is scanned anyway once the gate arms, so exit 0 means it never armed.
+>   **Enumerating the tool is the only thing that makes a hand-maintained list stop being a
+>   guess**, and it is cheap: one loop over `--help`. Patching the verbs a report happens to
+>   name leaves the shape intact, which is this file's house defect stated as a method.
+>   **AND THE OTHER HALF OF THE SAME ROUND WAS A REGRESSION THIS BRANCH CAUSED, IN A FEATURE
+>   ADDED TO FIX A FALSE BLOCK** [MEASURED 2027-01-01, filed by review]. A `#` inside an
+>   unquoted `${...}` is not a comment: bash parses a parameter expansion, where `#` is an
+>   operator or a pattern character and only `}` ends it -- `printf` confirms the flag written
+>   after one arrives as an ordinary flag. The comment rule fired on the `#` following a space
+>   inside the braces, masked to end of line, and dropped a real content flag: **exit 0 on a
+>   planted key in both flag spellings**. main blocks both, and the reason matters --
+>   **main carries NO comment mask at all** and reads every match. The mask exists only because
+>   a flag written in a comment being read as real was a measured FALSE BLOCK. **So a feature
+>   added to remove a cry-wolf failure opened a leak of its own**, which is the sharpest form of
+>   the trade this header keeps recording, and "pre-existing" was the flattering reading sitting
+>   right there. Only running main refused it.
+>   **The fix is a DEPTH COUNTER, and the test for it measures more than its label says.**
+>   `${x:-${y}}` nests, so a one-way flag would suppress every later comment on the line. The
+>   assertion written as a cry-wolf control -- a genuine comment after a CLOSED expansion still
+>   masks its flag -- was measured by removing only the decrement: **exactly that one test turns
+>   red and nothing else**. The usual finding here is that a test measures less than its author
+>   thought; counting the reds catches it in both directions, and this is the first time on this
+>   file it came back the generous way.
+>   **The guard refused its own author for the EIGHTH time this session, and this one was a real
+>   reading.** Spelling a content flag beside a brace expansion in one string literal makes the
+>   flag reader refuse the file containing it -- the fail-CLOSED expansion refusal added two
+>   commits earlier, working exactly as written, on the test file that documents it. Fixed by
+>   assembling the command from parts (rule 9), never by loosening the guard, and recorded
+>   because the cry-wolf cost is only honest when it is counted on oneself.
+>   Sweep: all 48 probes run with and without the change, whole outputs diffed entire, and the
+>   only hunks are this probe's 0/6 -> 6/6. Red-first 6; 403 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

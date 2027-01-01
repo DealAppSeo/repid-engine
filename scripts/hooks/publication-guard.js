@@ -536,7 +536,14 @@ const { tmpdir } = require('node:os');
  * `api` carries no verbs: its mutation lives in the method flag, see MUTATING_METHOD.
  */
 const PUBLISHING_SUBCOMMANDS = {
-  pr: ['create', 'edit', 'comment', 'review'],
+  // `merge` and `revert` BOTH take `-F, --body-file file`, and a merge commit message is
+  // published to the repository permanently [MEASURED 2027-01-01, gh 2.89.0]. Neither was
+  // reported: they were found by asking the binary which subcommands accept a content flag
+  // instead of patching the ones a report happened to name, which is the only way this list
+  // stops being a guess. Four shapes -- both flag spellings on `merge`, the long one on
+  // `revert`, and an inline `--body` -- exited 0 having scanned nothing, PRE-EXISTING and
+  // identical on main.
+  pr: ['create', 'edit', 'comment', 'review', 'merge', 'revert'],
   issue: ['create', 'edit', 'comment'],
   // `edit` rewrites the notes of a PUBLISHED release; `upload` adds asset FILES to one.
   // Both were absent while `create` was present — the same sibling-shaped hole this
@@ -1420,6 +1427,20 @@ function gatherText(cmd) {
     // word, so a separator test must not read it as a word boundary.
     let afterEsc = -1;
     const subs = []; // open substitutions inside double quotes, innermost last
+    // A `#` INSIDE `${...}` IS NOT A COMMENT [MEASURED 2027-01-01, filed by review]. bash
+    // parses a parameter expansion there, where `#` is an operator (`${#x}`, `${x#pat}`)
+    // or a literal in a pattern, and only `}` ends it: `x="q #z"; printf "[%s]\n" --title
+    // ${x#* #} --body-file f.md` prints `[--title][z][--body-file][f.md]`, so the flag
+    // after it is an ordinary flag. The comment rule below fired on the `#` that follows a
+    // space inside the braces, masked to end of line, and dropped that real content flag --
+    // exit 0 on a planted key, in both flag spellings.
+    //
+    // A REGRESSION OF THIS BRANCH, and only running main says so: main carries NO comment
+    // mask at all, so it reads every match and blocks both shapes. The mask exists to stop
+    // a flag written in a comment being read as real, which was a measured false block --
+    // so this is the cost of that feature, not a gap that was always there. Calling it
+    // pre-existing was the flattering reading and was available.
+    let braceDepth = 0;
     for (let i = 0; i < cmd.length; i++) {
       const ch = cmd[i];
       if (q !== "'" && ch === '\\') {
@@ -1514,7 +1535,15 @@ function gatherText(cmd) {
       // `#` really does begin a comment, so dropping `|` and `(` costs the mask that
       // case -- it now reads such a comment's text as real, which is the fail-CLOSED
       // direction this guard documents and the direction main takes here.
-      if (ch === '#' && (i === 0 || (i !== afterEsc && / |\t|\n|[;&]/.test(cmd[i - 1])))) {
+      // Tracked here, where the quote branches above have already `continue`d, so a `${`
+      // inside quotes is never counted -- inside a quoted run a `#` cannot open a comment
+      // anyway. Depth, not a flag, because `${x:-${y}}` nests. The interior is left
+      // UNMASKED on purpose: bash expands it, so a content flag written there is read as
+      // real, which is the fail-CLOSED direction this guard documents.
+      if (q === null && ch === '$' && cmd[i + 1] === '{') { braceDepth += 1; i += 1; continue; }
+      if (q === null && braceDepth > 0 && ch === '}') { braceDepth -= 1; continue; }
+      if (ch === '#' && braceDepth === 0
+          && (i === 0 || (i !== afterEsc && / |\t|\n|[;&]/.test(cmd[i - 1])))) {
         const nl = cmd.indexOf('\n', i);
         const end = nl === -1 ? cmd.length : nl;
         for (; i < end; i++) mask[i] = 1; // a flag written in a comment is not used
