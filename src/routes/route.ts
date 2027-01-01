@@ -285,7 +285,9 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
     }
 
     // The original, free-first request was already metered.
-    if (gateEnabled() && !approval) {
+    // A restricted agent was already charged to its own budget (middleware/restricted-agent-gate.ts).
+    const restrictedAgent = Boolean((req as any).restrictedAgent);
+    if (gateEnabled() && !approval && !restrictedAgent) {
       const gateIp = trustedClientIp(req);
       const meter = meterRun(gateIp, req.headers['x-agent-gate-token']);
       res.setHeader('x-taste-remaining', String(meter.remaining));
@@ -376,7 +378,7 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
 
     // KEYLESS CALLERS (see anonLlmBudget above). Keyed = an agent key validated in the block above
     // (resolvedAgentId), or a shared env key. Anything else is anonymous.
-    const keyed = Boolean(resolvedAgentId) || hasValidEnvApiKey(req.headers);
+    const keyed = Boolean(resolvedAgentId) || restrictedAgent || hasValidEnvApiKey(req.headers);
     const effectiveTier = operatorPin ? tier_preference : bringsOwnKeys ? 'tier1_only' : 'tier0_only';
     // An agent-keyed caller reaches a tier-1 provider only on a key it sent, never on ours.
     const anonExclusions = operatorPin ? [] : envKeyedTier1(user_paid_keys);
@@ -758,6 +760,11 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
         if (approval) {
           // A timeout can still cost money. Record it but never retry it.
           res.status(503).json({ error: 'paid_attempt_failed' });
+          return;
+        }
+        if (restrictedAgent) {
+          // Its budget was charged for one provider call. A retry comes back through the gate and pays again.
+          res.status(503).json({ error: 'provider_failed' });
           return;
         }
       }
