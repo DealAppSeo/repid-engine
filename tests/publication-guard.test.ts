@@ -2919,3 +2919,115 @@ describe('verbs the binary documents, and a `#` that is not a comment', () => {
     expect(runIn(plant46(false), cmd).code).toBe(0);
   });
 });
+
+describe('a flag is the word bash builds, not the text that was typed', () => {
+  // SIX SPELLINGS OF A CONTENT FLAG THAT NO READER COULD SEE [MEASURED 2027-01-01, filed
+  // by review]. bash drops a backslash before an ordinary character and JOINS adjacent
+  // runs, so every command below hands `gh` an ordinary content flag -- printf prints
+  // `[-F][a.md]` for the first. None of them holds the flag as contiguous literal text,
+  // so the regex readers matched nothing, `unreadable` recorded nothing, and a planted
+  // key published at exit 0. PRE-EXISTING: main and every commit of this branch fail all
+  // six identically.
+  //
+  // The cure is the rule the GATE already used -- ask the unquoted array, which is
+  // `shellWord` over every token. Sixth time on this file that a matcher was anchored to
+  // the spelling in front of its author rather than to what the shell produces.
+  const PLANTED47 = `sb_secret_${'Pm4Rt9Kz2Wb7Ny1Hs6Ld3Ef8Gq5Jv0Xc4Zu2Ao7B'}`;
+  const F = `-${'F'}`;
+  const BODY = `--body${'-'}file`;
+
+  const plant47 = (name: string, clean: boolean, extra: Record<string, string> = {}): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-word-'));
+    writeFileSync(join(r, name), clean ? 'nothing of interest\n' : `${PLANTED47}\n`);
+    // A decoy is a CLEAN file at the name a mangled parse would resolve. Without one, a
+    // guard that reads the wrong file is indistinguishable from one that reads none.
+    for (const [n, body] of Object.entries(extra)) writeFileSync(join(r, n), body);
+    return r;
+  };
+
+  it.each([
+    ['escaped leading hyphen', `gh pr create --title t \\${F} a.md`],
+    ['escaped letter', `gh pr create --title t -\\${'F'} a.md`],
+    ['both hyphens escaped', `gh pr create --title t \\-\\-body\\-file a.md`],
+    ['hyphen inside the long flag', `gh pr create --title t --body\\-file a.md`],
+  ])('blocks a content flag bash assembles: %s', (_label, command) => {
+    expect(runIn(plant47('a.md', false), command).code).toBe(2);
+  });
+
+  it.each([
+    ['quoted run inside the flag', 'gh gist edit abc123 --"add"=g.md'],
+    ['escape inside the flag', 'gh gist edit abc123 --a\\dd=g.md'],
+  ])('blocks a gist --add bash assembles: %s', (_label, command) => {
+    expect(runIn(plant47('g.md', false), command).code).toBe(2);
+  });
+
+  it.each([
+    ['escaped leading hyphen', `gh pr create --title t \\${F} a.md`],
+    ['hyphen inside the long flag', `gh pr create --title t --body\\-file a.md`],
+    ['quoted run inside the flag', 'gh gist edit abc123 --"add"=a.md'],
+  ])('CONTROL: a clean file at the same spelling still publishes: %s', (_label, command) => {
+    expect(runIn(plant47('a.md', true), command).code).toBe(0);
+  });
+
+  it('CONTROL: a content flag written inside a title is still prose', () => {
+    // The token reader decides on the DECODED word, and a flag inside a title decodes to
+    // a sentence -- which neither equals a flag nor begins with `flag=`. Without this the
+    // fix would have bought its coverage with the cry-wolf failure the header warns about.
+    const r = plant47('a.md', false);
+    expect(runIn(r, `gh pr create --title "see ${BODY} a.md for the format" --body x`).code).toBe(0);
+  });
+
+  it('blocks an operator inside a quoted substitution without losing the write flags', () => {
+    // A REGRESSION OF THIS BRANCH, and only running main said so. bash runs the interior
+    // of a quoted `$(...)` as its own command, so an operator there ends the INNER
+    // command. The tokenizer lifts that interior out to let the gate see a `gh` in it,
+    // and `isShellBoundary` was not told the difference -- so an ordinary `--template
+    // "$(echo a && echo b)"` truncated the `gh api` invocation before its own `-X POST`
+    // and field file, and a planted key published at exit 0. main BLOCKS it, because main
+    // does not scope the invocation at all; the scoping exists to stop a GET-like token
+    // elsewhere on the line vetoing a real write. Second fail-open that scoping has
+    // produced of exactly this shape.
+    const r = plant47('secret.md', false);
+    const cmd = 'gh api /repos/o/r/issues/1/comments --template "$(echo a && echo b)"'
+      + ` -X POST -${'F'} body=@secret.md`;
+    expect(runIn(r, cmd).code).toBe(2);
+  });
+
+  it.each([
+    ['ANSI-C hex escape', `gh pr create --title t ${BODY} $'notes\\x2emd'`],
+    ['line continuation inside the value', `gh pr create --title t ${BODY} no\\\ntes.md`],
+  ])('reads a path bash SPELLS differently rather than refusing it: %s', (_label, command) => {
+    // Both are SPELLINGS, not expansions: `printf` prints `[notes.md]` for each, and a
+    // scanner that runs nothing can decode them. The guard mangled both (`notesx2emd`, and
+    // a literal newline in the name), so the path did not resolve and a CLEAN publish was
+    // REFUSED -- fail-closed, so not a leak, but the cry-wolf cost this header warns
+    // about. PRE-EXISTING; main refuses both identically.
+    //
+    // Three places needed one rule: the tokenizer (which SPLIT the word at the
+    // continuation, upstream of everything), `shellWord`, and the regex reader's own value
+    // group. Fixing the first two left the third recording a bogus unreadable entry, which
+    // blocks on its own -- "one end wired" for the third time on this file, caught because
+    // the probe still said `shut` after the fix that should have settled it.
+    expect(runIn(plant47('notes.md', false), command).code).toBe(2);
+    expect(runIn(plant47('notes.md', true), command).code).toBe(0);
+  });
+
+  it.each([
+    ['backtick substitution joined to a path', `gh pr create --title t ${BODY} f.md\`printf x\``],
+    ['a bare $VAR path', `gh pr create --title t ${BODY} $F_PATH`],
+    ['a braced ${VAR} path', `gh pr create --title t ${BODY} \${F_PATH}`],
+  ])('LIMIT: refuses a word whose value only bash can produce: %s', (_label, command) => {
+    // An EXPANSION, not a spelling: the value does not exist until bash runs, so no
+    // scanner that declines to execute can ever read it. Refusing is the documented
+    // direction, and these are pinned in BOTH directions -- the clean case is refused too,
+    // which is the stated cost. If either ever exits 0 the guard has started resolving
+    // expansions and this header must be rewritten.
+    //
+    // The review reported all three as scanning a clean decoy and exiting 0. Measured,
+    // they refuse -- so the finding was right about the parse and wrong about the
+    // direction, and a planted case alone cannot tell a correct block from a refusal.
+    const decoy = { 'f.md': 'nothing of interest\n' };
+    expect(runIn(plant47('f.mdx', false, decoy), command).code).toBe(2);
+    expect(runIn(plant47('f.mdx', true, decoy), command).code).toBe(2);
+  });
+});

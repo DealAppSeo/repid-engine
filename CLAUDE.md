@@ -1079,6 +1079,70 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   because the cry-wolf cost is only honest when it is counted on oneself.
 >   Sweep: all 48 probes run with and without the change, whole outputs diffed entire, and the
 >   only hunks are this probe's 0/6 -> 6/6. Red-first 6; 403 guard tests.
+>   **A FLAG IS A DECODED WORD, AND THAT RULE REACHED THE PATH READERS AND NOT THE FLAG
+>   READERS** [MEASURED 2027-01-01, filed by review]. bash drops a backslash before an
+>   ordinary character and joins adjacent runs, so `\-F`, `-\F`, `\-\-body-file`,
+>   `--body\-file`, `--"add"=f.md` and `--a\dd=f.md` are all ordinary content flags --
+>   `printf` prints `[-F][a.md]` for the first -- and not one holds its flag as contiguous
+>   literal text. The regexes matched nothing, `unreadable` recorded nothing, and a planted
+>   key published at **exit 0** in six spellings. **PRE-EXISTING: main and every commit of
+>   this branch fail all six identically.** The header already promised that every PATH came
+>   from one word-level walk; the flags that introduce them were still matched against raw
+>   text. **Sixth anchoring mistake on this file, and the first where the rule existed, was
+>   written down, and simply had not been applied one field along.**
+>   **THE FIX CAUSED THREE FALSE BLOCKS OF ITS OWN, AND THAT IS THE REUSABLE PART.** A new
+>   reader starts with none of the corrections its siblings carry, and five rounds of them
+>   live in the regex readers: it had no COMMENT rule, so a flag after a real `#` was read as
+>   an argument; no PROSE rule, so a flag written later inside a quoted string was read as
+>   real; it handed `shellPath` an already-decoded word, which decoded it TWICE and mangled
+>   `"say\"x.md"`; and it treated bash's deleted line continuation as an empty value rather
+>   than skipping it. Then the mask had to be consulted at the token's first WORD character
+>   instead of its first byte -- a backslash is masked ON PURPOSE so no regex match can begin
+>   there, and asking at the raw start filtered `\-F` straight back out, **breaking two of
+>   the very assertions the fix was written for**. *Sharing a rule is not sharing its
+>   history*: the corrections did not transfer by living in the same function, and every one
+>   of them surfaced as a control going red, never as a leak.
+>   **AND FOUR OF THE REPORT'S FINDINGS WERE RIGHT ABOUT THE PARSE AND WRONG ABOUT THE
+>   DIRECTION.** A token-ending backtick, `$VAR` and `${VAR}` in a content path were each
+>   filed as "scans a clean decoy and exits 0". Measured, all three **refuse** -- they are
+>   expansions whose value does not exist until bash runs, which is the documented
+>   fail-CLOSED direction, and they are now pinned in BOTH directions so a future guard that
+>   starts resolving expansions turns the suite red. **A planted case alone cannot tell a
+>   correct block from a refusal**, which is why every case in this probe carries a clean
+>   control. Two neighbouring findings -- an ANSI-C hex escape and a continuation inside a
+>   value -- were genuine and of the opposite kind: pure SPELLINGS a non-executing scanner can
+>   decode, refused where they should be read, so they were cry-wolf costs rather than leaks.
+>   Closing the second needed **one rule in three places** -- the tokenizer, which SPLIT the
+>   word at the continuation upstream of everything, `shellWord`, and the regex reader's own
+>   value group -- and fixing the first two left the third recording a bogus unreadable entry,
+>   which blocks on its own.
+>   **ONE FINDING WAS MY OWN REGRESSION, AND ONLY RUNNING MAIN SAID SO.** bash runs the
+>   interior of a quoted `$(...)` as its own command, so an operator there ends the INNER
+>   command; the tokenizer lifts that interior out so the gate can see a `gh` in it, and
+>   `isShellBoundary` was never told the difference. An ordinary `--template "$(echo a && echo
+>   b)"` therefore truncated the `gh api` invocation before its own `-X POST` and field file.
+>   **main BLOCKS it, because main does not scope the invocation at all** -- the scoping exists
+>   to stop a GET-like token elsewhere on the line vetoing a real write, and this is the
+>   **second** fail-open that same scoping has produced of exactly this shape.
+>   **A LIMIT THAT LOOKED CLOSED WAS AN ARTIFACT OF A BROKEN READER, CAUGHT BY ITS OWN PIN.**
+>   Mid-round, KNOWN LIMIT 5's pinned test went red and a probe rose 6/7 -> 7/7, which reads
+>   exactly like the limit closing. It had not: the token reader was over-reading because it
+>   did not yet consult the prose mask, and adding that rule put the limit straight back.
+>   **A pin going red says the described behaviour changed, not that it improved** -- and the
+>   sentence "limit 5 closed as a side effect" was one edit away from going into this file.
+>   The limit's `${...}` SIBLING, reported beside it as one mis-count, genuinely did close: a
+>   substitution frame now keeps its own brace depth. Two shapes under one cause are two
+>   measurements.
+>   **THE SWEEP CAUGHT FOUR FALSE BLOCKS THAT NO NEW PROBE WOULD HAVE**, which is the fifth
+>   time this rule has paid on this file; all 55 probes run before and after, whole outputs
+>   diffed entire, final reading **0 lines worse** with r42 2/6 -> 6/6 and this round's probe
+>   5/17 -> 14/17, 0 fail-open. Two instrument errors worth recording. Reading a probe's
+>   labelled line without checking WHICH GUARD ROW it belonged to reported main's own false
+>   blocks as my regressions -- **a whole-output diff removes the line-SELECTION question and
+>   not the line-ATTRIBUTION one**. And jest was run while the sweep was swapping guard
+>   versions over the same path, which reported 9 failures that belonged to whichever version
+>   was in place that second: **two instruments must not share a file one of them rewrites.**
+>   Red-first 9 of 16 new assertions, 7 controls; 419 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

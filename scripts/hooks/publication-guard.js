@@ -222,6 +222,34 @@
  * word-level walk (`shellWord`/`shellPath`) applied to the whole bash word, never from a
  * regex slice of the raw text with the quoting rules bolted on afterwards.
  *
+ * AND A FLAG IS A DECODED WORD TOO, WHICH EVERY READER HERE LEARNED LAST [MEASURED
+ * 2027-01-01, filed by review]. The sentence above was true of PATHS and false of the
+ * flags that introduce them. bash drops a backslash before an ordinary character and
+ * joins adjacent runs, so `\-F`, `-\F`, `\-\-body-file`, `--body\-file`, `--"add"=f.md`
+ * and `--a\dd=f.md` are all ordinary content flags -- `printf` prints `[-F][a.md]` for
+ * the first -- and none contains its flag as contiguous literal text. The regexes matched
+ * nothing, `unreadable` recorded nothing, and a planted key published at exit 0 in six
+ * spellings. PRE-EXISTING: main and every commit of this PR fail all six identically.
+ * Sixth anchoring mistake on this file, and the cure is the rule the GATE has used since
+ * the merge: ask the unquoted array.
+ *
+ * THE FIX NEEDED FOUR CORRECTIONS, THREE OF THEM FALSE BLOCKS IT CAUSED ITSELF, and that
+ * is the part worth reading. A reader that consults the decoded word must still consult
+ * everything the raw-text readers consult, and a new reader starts with none of it:
+ *   - a COMMENT's words reach no command, and this reader had no comment rule, so a flag
+ *     after a real `#` was read as an argument and a clean publish REFUSED;
+ *   - the PROSE rule likewise, so `--body "ran $(date) then --body-file nope.md"` was read
+ *     as a real flag -- caught by the control written for exactly that false block;
+ *   - `shellPath` DECODES what it is handed, so passing it an already-decoded word decoded
+ *     twice and mangled `"say\"x.md"`;
+ *   - and bash DELETES a line continuation rather than producing an empty word, so taking
+ *     the next token literally refused an ordinary `--body-file \<newline>  f.md`.
+ * Then the mask had to be asked at the token's first WORD character rather than its first
+ * byte, because a backslash is masked on purpose so no regex match can begin there --
+ * which filtered `\-F` straight back out and broke two of the assertions the fix existed
+ * for. Five rounds of corrections live in the regex readers; none of them transferred by
+ * being in the same function.
+ *
  * ════════════════════════════════════════════════════════════════════════════════
  * WHAT THIS CONTROL PROMISES: IT STOPS ACCIDENTS, NOT ADVERSARIES
  * ════════════════════════════════════════════════════════════════════════════════
@@ -441,7 +469,12 @@
  *    workaround, not the defect -- which is why closing it took a deletion rather than
  *    a parser. The pin for this one now asserts the chained command BLOCKS.
  *
- * 5. A `)` THAT BELONGS TO A `case` PATTERN INSIDE A QUOTED SUBSTITUTION. The mask
+ * 5. A `)` THAT BELONGS TO A `case` PATTERN INSIDE A QUOTED SUBSTITUTION.
+ *    NARROWED 2027-01-01: a review reported this together with a `)` inside `${...}`, as
+ *    one mis-count. They are not one defect. The brace sibling is mechanical -- a frame
+ *    keeps its own brace depth and a `)` held inside one is not a closer -- and it is now
+ *    CLOSED, so this limit is the `case` half alone. Reporting two shapes under one cause
+ *    is a reason to measure each, not to inherit the harder one's verdict for both. The mask
  *    scans a `"$( ... )"` interior as a command and tracks paren DEPTH, so the `)` of a
  *    case pattern (`case x in x)`) closes the substitution early; everything after it
  *    falls back inside the outer quoted run and is masked as prose, so a content flag
@@ -664,7 +697,11 @@ const HEX64_HINT =
 // character -- which is what the old whitespace-delimited rule did by accident, and what
 // keeps an apostrophe in a comment from opening a run that swallows the real flag below
 // it. The mask's desync fallback stays the backstop for genuinely unbalanced quotes.
-const TOKEN_RE = /(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\\.|[^\s"']|['"])+/g;
+// `\\\n` FIRST, because `.` does not match a newline and `[^\s"']` excludes one, so a word
+// carrying a line continuation was SPLIT IN TWO here -- upstream of shellWord, which is why
+// teaching that walk the rule was not enough on its own [MEASURED 2027-01-01]. bash deletes
+// the pair before word splitting, so `no\<newline>tes.md` is the single word `notes.md`.
+const TOKEN_RE = /(?:"(?:\\[\s\S]|[^"\\\n])*"|'[^'\n]*'|\\[\s\S]|[^\s"']|['"])+/g;
 
 /**
  * A DOUBLE-quoted run holding a command substitution is not a literal string: bash RUNS
@@ -682,15 +719,43 @@ const TOKEN_RE = /(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\\.|[^\s"']|['"])+/g;
  * positional reader open a substituted path it could not reach before.
  */
 function tokenize(cmd) {
-  const raw = cmd.match(TOKEN_RE) ?? [];
   const out = [];
-  for (const t of raw) {
+  /**
+   * Which output tokens came from INSIDE a quoted substitution. bash runs that interior
+   * as its own command, so an operator there ends the INNER command and says nothing
+   * about the outer one -- and this array flattens the two together.
+   *
+   * A REGRESSION OF THIS BRANCH [MEASURED 2027-01-01, filed by review]. Unwrapping the
+   * interior was added so the gate could see a `gh` inside it; `isShellBoundary` was not
+   * told the difference, so a `&&` within an ordinary `--template "$(echo a && echo b)"`
+   * truncated the `gh api` invocation before its own `-X POST -F body=@file`, and a
+   * planted key published at exit 0. main BLOCKS it, because main does not scope the
+   * invocation at all -- the scoping exists to stop a GET-like token elsewhere on the
+   * line vetoing a real write, which is the SECOND fail-open that scoping has produced
+   * of exactly this shape. Only running main told a regression from a standing gap, and
+   * the flattering reading was available.
+   *
+   * Marked rather than dropped: the interior must still ARM the gate, as the whole-token
+   * quoted form already does. Only the boundary test changes.
+   */
+  const inner = new Set();
+  // Where each output token STARTS in `cmd`. Only the flag-token reader uses it, to skip
+  // a token that lies inside a comment -- a word bash never passes to any command.
+  const starts = [];
+  for (const m of cmd.matchAll(TOKEN_RE)) {
+    const t = m[0];
     if (t.startsWith('"') && /\$\(|`/.test(t)) {
-      out.push(...(t.slice(1, -1).match(TOKEN_RE) ?? []));
+      for (const inn of t.slice(1, -1).matchAll(TOKEN_RE)) {
+        inner.add(out.push(inn[0]) - 1);
+        starts.push(m.index + 1 + inn.index);
+      }
       continue;
     }
     out.push(t);
+    starts.push(m.index);
   }
+  out.inner = inner;
+  out.starts = starts;
   return out;
 }
 
@@ -923,7 +988,12 @@ function isShellBoundary(unq, raw) {
 }
 
 function invocationTokens(toks, from, raw = toks) {
-  const end = toks.findIndex((t, i) => i > from && isShellBoundary(t, raw[i]));
+  // `raw.inner` marks tokens lifted out of a quoted substitution: their operators belong
+  // to that inner command, not to this invocation. See tokenize().
+  const inner = raw.inner ?? new Set();
+  const end = toks.findIndex(
+    (t, i) => i > from && !inner.has(i) && isShellBoundary(t, raw[i]),
+  );
   return toks.slice(from, end === -1 ? toks.length : end);
 }
 
@@ -1135,6 +1205,32 @@ const DQ_ESCAPES = '$`"\\\n';
  * backslash protects the character after it, and a delimiter is syntax only where it is
  * neither quoted nor escaped. One walk answers all three, so the cases stop competing.
  */
+/**
+ * One ANSI-C escape inside a `$'...'` run, starting at `from` (the character AFTER the
+ * backslash). Returns the text bash produces and the index just past the escape, or null
+ * for an escape bash does not recognise -- there the caller keeps bash's own fallback of
+ * dropping the backslash. Every mapping here was read off `printf`, not from memory.
+ */
+const ANSI_SIMPLE = { a: '\x07', b: '\b', e: '\x1b', E: '\x1b', f: '\f', n: '\n', r: '\r', t: '\t', v: '\v', '\\': '\\', "'": "'", '"': '"', '?': '?' };
+function ansiEscape(token, from) {
+  const ch = token[from];
+  if (ch === undefined) return null;
+  if (Object.prototype.hasOwnProperty.call(ANSI_SIMPLE, ch)) {
+    return { text: ANSI_SIMPLE[ch], next: from + 1 };
+  }
+  const hex = /^x([0-9a-fA-F]{1,2})/.exec(token.slice(from));
+  if (hex) return { text: String.fromCharCode(parseInt(hex[1], 16)), next: from + 1 + hex[1].length };
+  const uni = /^([uU])([0-9a-fA-F]{1,8})/.exec(token.slice(from));
+  if (uni) {
+    const max = uni[1] === 'u' ? 4 : 8;
+    const digits = uni[2].slice(0, max);
+    return { text: String.fromCodePoint(parseInt(digits, 16)), next: from + 1 + digits.length };
+  }
+  const oct = /^([0-7]{1,3})/.exec(token.slice(from));
+  if (oct) return { text: String.fromCharCode(parseInt(oct[1], 8)), next: from + oct[1].length };
+  return null;
+}
+
 function shellWord(token) {
   let literal = '';
   let cutAt = -1;
@@ -1169,9 +1265,34 @@ function shellWord(token) {
       i += 1;
       continue;
     }
+    // A LINE CONTINUATION IS REMOVED OUTRIGHT, NOT ESCAPED TO A NEWLINE [MEASURED
+    // 2027-01-01, filed by review]. bash deletes `\\` + newline before word splitting, so
+    // `--body-file no\\<newline>tes.md` reaches gh as the ordinary `notes.md` -- `printf`
+    // prints `[notes.md]`, in both the bare and the double-quoted spelling. This walk took
+    // the escape branch and put a literal newline IN the name, so the path did not resolve
+    // and a CLEAN publish was REFUSED. Fail-closed, so not a leak, but it is the cry-wolf
+    // cost this guard's header warns about: a guard that refuses ordinary commands gets
+    // switched off. PRE-EXISTING -- main refuses it identically.
+    if (q !== "'" && ch === '\\' && token[i + 1] === '\n') {
+      if (bareStart === null) bareStart = false;
+      i += 1;
+      continue;
+    }
     if ((q !== "'" || ansiC) && ch === '\\' && i + 1 < token.length
         && (q !== '"' || DQ_ESCAPES.includes(token[i + 1]))) {
       if (bareStart === null) bareStart = false;
+      if (ansiC) {
+        // INSIDE AN ANSI-C RUN THE ESCAPE IS DECODED, NOT MERELY STRIPPED [MEASURED
+        // 2027-01-01, filed by review]. The commit that taught this walk ANSI-C QUOTING
+        // stopped at the quotes: `$'notes\\x2emd'` is the word `notes.md` to bash, and
+        // stripping the backslash alone gave `notesx2emd`, so a clean publish was REFUSED.
+        // One end wired again -- the quoting half landed and the escaping half did not.
+        // These are the spellings `printf` was asked to confirm, hex, octal and unicode
+        // included; an unknown escape keeps bash's own behaviour of dropping the
+        // backslash, which is what the branch below already did.
+        const dec = ansiEscape(token, i + 1);
+        if (dec !== null) { literal += dec.text; i = dec.next - 1; continue; }
+      }
       literal += token[i + 1]; // escaped: part of the NAME, never syntax
       i += 1;
       continue;
@@ -1298,6 +1419,13 @@ function gatherText(cmd) {
   const parts = [cmd];
   const notes = [];
 
+  // The command as BASH words, which is the only representation that shows a flag the
+  // shell assembles from escaped or quoted runs. `readFlagTokens` below is its only
+  // consumer; every regex reader keeps reading the raw text.
+  const rawTokens = tokenize(cmd);
+  const unqTokens = rawTokens.map(unquote);
+  const tokenStart = rawTokens.starts ?? [];
+
   /** Add one named file's contents to the scanned text, or record why we could not. */
   // The names that all mean "this process's standard input". ADDED 2027-01-01 after the
   // dash-only refusal below was measured against them: each RESOLVED as an ordinary file
@@ -1418,9 +1546,14 @@ function gatherText(cmd) {
   //     so far ends exactly that way, so rather than guess, the mask is discarded and
   //     every match is read -- i.e. the older, broader behaviour, which fails CLOSED.
   //     The next divergence does not need to be named in advance to be caught.
-  const { mask: inQuotes, starts: quoteStarts } = (() => {
+  const { mask: inQuotes, starts: quoteStarts, comments: inComment } = (() => {
     const mask = new Uint8Array(cmd.length);
     const starts = new Uint8Array(cmd.length); // 1 = a quoted run's content begins here
+    // COMMENT TEXT ALONE, reported apart from `mask` because the two have different
+    // consumers and one of them cannot use the other's answer. `mask` mixes comments with
+    // quoted runs, which a reader must still read; a comment's words are never passed to
+    // any command at all. The token reader below needs exactly this half.
+    const comments = new Uint8Array(cmd.length);
     let q = null;
     let runAt = -1;
     // Index of the character just after an escaped one: that character is part of the
@@ -1503,9 +1636,25 @@ function gatherText(cmd) {
         const top = subs[subs.length - 1];
         if (top.kind === 'tick') {
           if (ch === '`') { mask[i] = 1; q = top.restore; subs.pop(); continue; }
+        } else if (ch === '$' && cmd[i + 1] === '{') {
+          // A `)` INSIDE `${...}` IS NOT THIS SUBSTITUTION'S CLOSER [MEASURED 2027-01-01,
+          // filed by review]. `${y:-)}` is a parameter expansion whose `)` is the default
+          // VALUE, so counting it closed the substitution early, put everything after it
+          // back inside the quoted run, and masked a real content flag as prose -- a
+          // planted key published at exit 0 while the guard reported a clean command.
+          //
+          // The brace counter a commit earlier added for COMMENTS cannot serve here: it
+          // runs further down the loop, and a `$` met inside a substitution never reaches
+          // it. So the depth belongs to the FRAME, which is also what makes nesting work.
+          top.brace = (top.brace ?? 0) + 1;
+          i += 1;
+          continue;
+        } else if (ch === '}' && (top.brace ?? 0) > 0) {
+          top.brace -= 1;
+          continue;
         } else if (ch === '(') {
           top.depth += 1;
-        } else if (ch === ')') {
+        } else if (ch === ')' && (top.brace ?? 0) === 0) {
           top.depth -= 1;
           if (top.depth === 0) { mask[i] = 1; q = top.restore; subs.pop(); continue; }
         }
@@ -1546,7 +1695,8 @@ function gatherText(cmd) {
           && (i === 0 || (i !== afterEsc && / |\t|\n|[;&]/.test(cmd[i - 1])))) {
         const nl = cmd.indexOf('\n', i);
         const end = nl === -1 ? cmd.length : nl;
-        for (; i < end; i++) mask[i] = 1; // a flag written in a comment is not used
+        // a flag written in a comment is not used
+        for (; i < end; i++) { mask[i] = 1; comments[i] = 1; }
         continue;
       }
     }
@@ -1555,7 +1705,11 @@ function gatherText(cmd) {
     // after it was attributed to the wrong nesting level, which is the same loss of sync
     // as an unclosed quote and takes the same older, broader, fail-CLOSED behaviour.
     const desynced = q !== null || subs.length > 0;
-    return desynced ? { mask: new Uint8Array(cmd.length), starts } : { mask, starts };
+    // `comments` survives a desync: losing quote sync says nothing about where a comment
+    // began, and blanking it would hand the token reader a comment's words as arguments.
+    return desynced
+      ? { mask: new Uint8Array(cmd.length), starts, comments }
+      : { mask, starts, comments };
   })();
 
   // ONE reader for "a flag whose value is a path", shared by every content flag below.
@@ -1614,9 +1768,9 @@ function gatherText(cmd) {
       // two commits earlier rather than by any new insight -- which is the argument for
       // re-running every old probe after a change to shared parsing, not just the one for
       // the shape in hand.
-      { re: new RegExp(`${flag}["']?[=\\s]*((?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\'"])+)+)`, 'g'), quotedFlag: true },
+      { re: new RegExp(`${flag}["']?[=\\s]*((?:"(?:\\\\[\\s\\S]|[^"\\\\])*"|'[^']*'|(?:\\\\[\\s\\S]|[^\\s\\\\'"])+)+)`, 'g'), quotedFlag: true },
       // `-F"path"`, `--body-file path`, `--body-file=path` -- the flag is bare.
-      { re: new RegExp(`${flag}${gap}((?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\'"])+)+)`, 'g'), quotedFlag: false },
+      { re: new RegExp(`${flag}${gap}((?:"(?:\\\\[\\s\\S]|[^"\\\\])*"|'[^']*'|(?:\\\\[\\s\\S]|[^\\s\\\\'"])+)+)`, 'g'), quotedFlag: false },
     ];
     for (const { re, quotedFlag } of forms) {
       for (const m of cmd.matchAll(re)) {
@@ -1642,6 +1796,97 @@ function gatherText(cmd) {
     }
   };
 
+  /**
+   * A FLAG IS A DECODED WORD, AND EVERY READER ABOVE ASKS THE RAW TEXT [MEASURED
+   * 2027-01-01, filed by review]. bash drops a backslash before an ordinary character,
+   * so `\\-F`, `-\\F`, `\\-\\-body-file` and `--body\\-file` are the ordinary flags --
+   * `printf` prints `[-F][a.md]` for the first -- and it JOINS runs, so `--"add"=f.md`
+   * and `--a\\dd=f.md` are the word `--add=f.md`. None of those spellings contains the
+   * flag as contiguous literal text, so the regexes matched nothing, `unreadable` recorded
+   * nothing, and a planted key published at **exit 0** in six spellings. PRE-EXISTING:
+   * main and every commit of this branch fail all six identically.
+   *
+   * Sixth time on this file that a matcher has been anchored to the spelling in front of
+   * its author rather than to what the shell produces, and the cure is the one the gate
+   * already uses: ask the UNQUOTED array, which is `shellWord` applied to every token.
+   * The regex readers keep their five rounds of quote-position corrections -- this pass
+   * only adds the spellings raw text cannot show, and `readInto` dedupes nothing, so a
+   * flag both of them see is simply read twice from the same file.
+   *
+   * It cannot invent a flag out of prose: a flag written inside a title is ONE token whose
+   * decoded word is a sentence, which neither equals a flag nor begins with `flag=`. A
+   * token that IS exactly the flag, quoted, is already read as real by the reader above --
+   * treating it as prose was the measured fail-open `"--body-file" notes.md` -- so this
+   * agrees with that rule rather than competing with it.
+   */
+  const readFlagTokens = (flags, { short = null, skip = null, label = null } = {}) => {
+    // The value comes from the RAW token, never from the decoded one: `shellPath` decodes
+    // what it is given, so handing it an already-decoded word DECODES IT TWICE. Measured:
+    // `--body-file "say\"x.md"` decodes to `say"x.md`, whose stray quote then opened a run
+    // that never closed, the path came back mangled, and a CLEAN publish was REFUSED --
+    // a false block my own fix introduced, caught by a probe written for something else.
+    const pathAt = (j) => (rawTokens[j] === undefined ? null : shellPath(rawTokens[j]));
+    for (let i = 0; i < unqTokens.length; i += 1) {
+      const word = unqTokens[i];
+      if (word === null) continue;
+      // A COMMENT'S WORDS REACH NO COMMAND. This reader asks the token array, which has no
+      // comments removed, so a content flag written after a real `#` was read as an
+      // argument and a clean publish REFUSED -- the cry-wolf failure the comment mask was
+      // added to prevent, reintroduced one level along by a reader that did not consult
+      // it. "One end wired" committed by the author of the entry that names it.
+      // THE MASK IS ASKED AT THE FIRST WORD CHARACTER, NOT AT THE TOKEN'S FIRST BYTE.
+      // A token can open with shell syntax -- `\\-F`, `"--body-file"` -- and the mask marks
+      // a backslash as prose ON PURPOSE, so that a regex match cannot begin there. Asking
+      // at the raw start therefore filtered `\\-F` and `\\-\\-body-file` straight back out,
+      // breaking two of the very assertions this fix was written for: the reader read the
+      // decoded word and then consulted the mask at a byte the decoded word does not have.
+      const st = (() => {
+        const base = tokenStart[i];
+        if (base === undefined) return undefined;
+        const t = rawTokens[i] ?? '';
+        let k = 0;
+        while (k < t.length && (t[k] === '\\' || t[k] === '"' || t[k] === "'")) k += 1;
+        return base + k;
+      })();
+      if (st !== undefined) {
+        if (inComment[st]) continue;
+        // ...AND THE PROSE RULE, which is the same one the regex readers apply: a flag
+        // inside a quoted run is text unless it BEGINS that run, in which case the quotes
+        // delimit the flag itself. Without it this reader read `--body "ran $(date) then
+        // --body-file nope.md"` as a real flag -- the cry-wolf false block the position
+        // filter was added to prevent, caught by its own control. A token lifted out of a
+        // substitution keeps the mask's answer for where it sits, so the interior stays
+        // readable exactly as the header documents.
+        if (inQuotes[st] && !quoteStarts[st]) continue;
+      }
+      let rest = null;
+      let hit = null;
+      // bash DELETES a line continuation, producing no word at all, so the next real
+      // token is the value. Taking the empty word instead resolved nothing and REFUSED a
+      // clean `--body-file \\<newline>  f.md` -- ordinary formatting, and the second false
+      // block of this fix.
+      const next = (j) => {
+        let k = j + 1;
+        while (k < unqTokens.length && unqTokens[k] === '') k += 1;
+        return k;
+      };
+      for (const flag of flags) {
+        if (word === flag) { hit = flag; rest = pathAt(next(i)); break; }
+        if (word.startsWith(`${flag}=`)) { hit = flag; rest = shellPath(word.slice(flag.length + 1)); break; }
+      }
+      if (hit === null && short) {
+        // Clustered and attached short forms, e.g. `-dF notes.md` and `-Fnotes.md`.
+        const m = short.exec(word);
+        if (m) { hit = label ?? m[0]; rest = m[1] === '' ? pathAt(next(i)) : shellPath(m[1]); }
+      }
+      if (hit === null) continue;
+      // The same lexical skip the regex reader applies, so the two agree about what is a
+      // field assignment rather than a path.
+      if (typeof rest === 'string' && skip && skip.test(rest)) continue;
+      readInto(label ?? hit, rest);
+    }
+  };
+
   for (const flag of BODY_FILE_FLAGS) {
     // The `["']?` closes a flag quoted as its own argument. MEASURED 2027-01-01: `"--body-file"
     // notes.md` is ORDINARY quoting that bash hands to gh as one flag, and without this the
@@ -1653,6 +1898,11 @@ function gatherText(cmd) {
     // was asked; it is not in the 26-case matrix this PR scored itself on, which is that
     // matrix's third lesson in a day about being written by the author of the fix.
     readFlagValue(flag);
+  }
+
+  // Same flags, read as decoded WORDS: see readFlagTokens.
+  readFlagTokens(BODY_FILE_FLAGS);
+  {
   }
 
   // `-F` is gh's own short alias for both of those flags — `-F, --body-file file` on pr
@@ -1718,6 +1968,11 @@ function gatherText(cmd) {
     // removes a false block this reader had, since a flag written inside a title was
     // read as a real one before.
     readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '[=\\s]*', /^[A-Za-z0-9_.[\]-]+=/);
+    readFlagTokens([], {
+      short: /^-[A-Za-z]*F(.*)$/,
+      label: '-F',
+      skip: /^[A-Za-z0-9_.[\]-]+=/,
+    });
   }
 
   // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to
@@ -1780,6 +2035,7 @@ function gatherText(cmd) {
   // publish, the cry-wolf cost this header warns about. The price is stated rather than
   // implied: if the gate cannot resolve `gist edit`, the short spelling is not read.
   readFlagValue('--add', 'gist file');
+  readFlagTokens(['--add'], { label: 'gist file' });
 
   // `skipFirst` counts the positionals that are NOT files: a release tag, a gist id.
   const POSITIONAL = [
@@ -1811,6 +2067,7 @@ function gatherText(cmd) {
   // flag still reaches the quoted-run filter.
   if (named.some((c) => c.noun === 'gist' && c.verb === 'edit')) {
     readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*a`, 'gist file', '[=\\s]*');
+    readFlagTokens([], { short: /^-[A-Za-z]*a(.*)$/, label: 'gist file' });
   }
   for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
     const hit = named.find((c) => c.noun === noun && c.verb === verb);
@@ -1981,6 +2238,7 @@ function gatherText(cmd) {
       readInto('gh api field =@', shellPath(t, null, '=@'));
     }
     readFlagValue('--input');
+    readFlagTokens(['--input']);
   }
 
   return { text: parts.join('\n'), unreadable: notes };
