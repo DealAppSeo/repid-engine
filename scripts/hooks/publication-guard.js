@@ -703,10 +703,28 @@ function gatherText(cmd) {
       // closing paren ON THE PATH, so it did not resolve and this branch skipped it --
       // measured exit 0 on a planted key. MERGED 2027-01-01 from the parallel fix, and
       // composed with the label split above rather than replacing it: a GIST filename
-      // keeps its own `#`, and it keeps its own parens too. Only a trailing `)` or
-      // backtick CLOSING the surrounding command is not part of the name, and unquoted
-      // it can be nothing else -- `gh gist create x)` is a shell syntax error.
-      const raw = (splitLabel ? unq.split('#')[0] : unq).replace(/[)`]+$/, '');
+      // keeps its own `#`.
+      //
+      // CORRECTED 2027-01-01, same day, by review: the strip ran UNCONDITIONALLY and
+      // after `unquote`, so `gh gist create "notes (1)"` -- a filename whose own name
+      // ends in `)` -- was truncated to `notes (1`, resolved to nothing, and the
+      // positional branch skipped it. Exit 0 on a planted key, in a shape with no
+      // evasion in it; a backtick-terminated name went the same way. The test written
+      // for this very strip used `report (final).md`, which ends in `d`, so the strip
+      // never ran in it: A TEST OF A TRANSFORMATION MUST USE AN INPUT THE
+      // TRANSFORMATION ACTUALLY TOUCHES, or it measures the untouched path.
+      //
+      // The literal name is now tried FIRST and the strip is a fallback, which needs no
+      // rule about quoting and cannot lose either case: a real file named `notes (1)`
+      // resolves literally, and `/tmp/x.md)` from a subshell does not, so it falls
+      // through to the stripped form. Preferring the name gh was actually handed is
+      // also the right default -- this hook should scan the file that publishes.
+      const base = splitLabel ? unq.split('#')[0] : unq;
+      const stripped = base.replace(/[)`]+$/, '');
+      // resolveCandidate returns a DESCRIPTOR, never a bare truthy path, so testing it
+      // as a boolean was always true and the fallback never fired -- caught by the
+      // subshell control going red in the same run as the fix. Compare the kind.
+      const raw = resolveCandidate(base).kind === 'absent' ? stripped : base;
       const found = resolveCandidate(raw);
       // 'absent' is KNOWN LIMIT 4: a bare token may be a flag's value or prose, and
       // refusing every unrecognised word is the cry-wolf failure. 'special' is NOT that

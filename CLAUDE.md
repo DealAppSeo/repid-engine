@@ -202,6 +202,18 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   silencing. And it is absent from the 26-case matrix this work scored itself on, for the
 >   third time in one day: **a matrix cannot find what its author did not already suspect**, so
 >   a score of 26/26 is a statement about the matrix, never about the guard.
+>   **A TEST OF A TRANSFORMATION MUST USE AN INPUT THE TRANSFORMATION TOUCHES** [MEASURED
+>   2027-01-01, filed by review]. The same work added a strip of a trailing `)` or backtick
+>   from a positional path, for a subshell-wrapped gist. It ran unconditionally and after
+>   unquoting, so `gh gist create "notes (1)"` — a file whose own name ends in `)` — was
+>   truncated, resolved to nothing, and was skipped: **exit 0 on a planted key**. The test
+>   written for that very strip used `report (final).md`, which ends in `d`, so the strip
+>   never ran in it; it measured the untouched path and could not have caught this however
+>   many times it passed. The literal name is now tried first and the strip is a fallback,
+>   which needs no rule about quoting and loses neither case. **The reviewer that found it
+>   was a bot, and it was right** — which is the counterweight to the entry above: bot
+>   findings are checked, not believed, and on this file four were refuted by measurement
+>   and two confirmed the same way. The verdict comes from the probe, not from who filed it.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

@@ -1198,3 +1198,35 @@ describe('a flag QUOTED AS ITS OWN ARGUMENT is a flag, not prose — 2027-01-01'
     expect(r.stderr).not.toMatch(/could not be read/i);
   });
 });
+
+describe('the paren strip must not eat a name that OWNS its parens — 2027-01-01', () => {
+  // Filed by review against the merge that added the strip, and correct. The strip ran
+  // unconditionally and after unquote(), so a filename whose own name ends in `)` was
+  // truncated, resolved to nothing, and the positional branch skipped it: exit 0 on a
+  // planted key, with no evasion in the command at all.
+  //
+  // The review also made the sharper point. The test written for this strip used
+  // `report (final).md`, which ends in `d` -- the strip never ran in it, so it measured
+  // the untouched path and could not have caught this. A TEST OF A TRANSFORMATION MUST
+  // USE AN INPUT THE TRANSFORMATION TOUCHES. These names end in the stripped characters.
+  const PLANTED4 = `sb_secret_${'Rw9Fk4Yt7Bn2Xc5Qd8Mj1Hs6Lp3Gv0Ze7Ua4Ni9B'}`;
+  const own = (name: string) => {
+    const q = join(dir, name);
+    writeFileSync(q, `${PLANTED4}\n`);
+    return q;
+  };
+
+  it('reads a quoted filename that ends in a close paren', () => {
+    expect(run(`gh gist create "${own('notes (1)')}"`).code).toBe(2);
+  });
+
+  it('reads a quoted filename that ends in a backtick', () => {
+    expect(run(`gh gist create "${own('draft`')}"`).code).toBe(2);
+  });
+
+  it('still resolves a subshell-wrapped path, where the paren is NOT the name', () => {
+    // The other direction: trying the literal name first must not cost the case the
+    // strip was added for. `/tmp/x.md)` does not resolve, so it falls through.
+    expect(run(`(gh gist create ${own('sub-still-works.md')})`).code).toBe(2);
+  });
+});
