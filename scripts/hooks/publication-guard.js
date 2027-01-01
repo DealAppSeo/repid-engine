@@ -134,8 +134,8 @@
  * flag always does. The whole command text is still scanned for secrets — only flag
  * PARSING skips heredoc bodies, and a test pins that distinction.
  *
- * ── "EVERY CONTENT SOURCE" IS STILL FALSE. 14 SHAPES, MEASURED 2027-01-01 ────────
- * Five review rounds on the PR that wrote the above found 1, 1, 2, 2 and 1 NEW
+ * ── "EVERY CONTENT SOURCE" IS STILL FALSE. 22 SHAPES, MEASURED 2027-01-01 ────────
+ * Six review rounds on the PR that wrote the above found 1, 1, 2, 2, 1 and 8 NEW
  * fail-open shapes, and each fix here spawned the neighbouring spelling of the same
  * flag: closing `-F<path>` surfaced `-F=key=@file`; closing the bare `gh` token
  * surfaced `true&&gh`. The count did not converge. Measured against this hook, three
@@ -150,6 +150,25 @@
  *     gh api -X POST ... -F=body=@file                                 0  allowed
  *     true&&gh gist create f   /  echo x;gh gist create f              0  allowed
  *     gh api -X POST ... -iF body=@file   (clustered short flags)      0  allowed
+ *     $'--body-file' <file>   (ANSI-C quoting)                         0  allowed
+ *     --body-\<newline>file <file>   (continuation inside the flag)     0  allowed
+ *     FLAG=--body-file; ... $FLAG <file>   /  ${FLAG}                  0  allowed
+ *     --body "$(cat <file>)"  /  backtick  /  --notes  /  -F body=     0  allowed
+ *
+ * THE LAST TWO ROWS ARE A DIFFERENT CLASS, AND A LEXER DOES NOT FIX THEM. Every other
+ * row is a SPELLING this parser fails to recognise, and a shell-aware lexer would read
+ * it. `$FLAG` and `$(cat file)` are EXPANSIONS: their value does not exist until bash
+ * runs, so NO scanner that declines to execute the command can see the content. The
+ * reviewer's prescription — replace the parser with a shell-aware lexer — closes the
+ * spellings and leaves these open; treating it as the whole answer would buy a
+ * coverage claim that is false again. The available fix for expansion is the opposite
+ * of parsing harder: FAIL CLOSED when a content-bearing argument still contains `$(`,
+ * a backtick or `$NAME`, exactly as an unterminated quote already does. That changes
+ * what this hook BLOCKS (it would refuse `--body "$(date)"`), so it is the operator's
+ * call, not a cleanup. Three spellings the same review named DO block and were checked
+ * rather than assumed: "--body-file", '--body-file' and \-\-body-file; so does a
+ * variable holding the PATH (`--body-file $F`), which fails closed because `$F` names
+ * no file — the net, not a read.
  *
  * bash ground truth was checked for the two that look like judgement calls, not taken
  * from the reviewer: bash DOES treat `)#` as a comment (so no heredoc opens there, and
@@ -159,7 +178,8 @@
  * `-pF` — and all four block because they SCAN THE FILE, the correct reason.
  *
  * So the honest statement of coverage, which replaces the one above:
- *   - The nine routes in the table above are read, in both spellings. That is real, and
+ *   - The nine routes named further down are read, in both spellings. That is real,
+ *     and
  *     it is strictly more than `--body-file` alone.
  *   - The guard does NOT model bash. Where its lexer and bash disagree, content can go
  *     unread and the guard still exits 0, and the list of such spellings is open.
@@ -170,8 +190,9 @@
  *     cleanup. (Measured first-person: the `gh api ... --field body=@file` calls that
  *     opened the pull request for this very change were never scanned by this guard.)
  *
- * Do not write "every source" here again without a matrix beside it. The durable fix is
- * a shell-aware lexer, which is a rewrite and Sean's decision; until then this header
+ * Do not write "every source" here again without a matrix beside it. The durable fix
+ * for the SPELLINGS is a shell-aware lexer, and for the EXPANSIONS a fail-closed check;
+ * both are rewrites and Sean's decision. Until then this header
  * states a DOCUMENTED GAP rather than a coverage claim, because a known gap leaves you
  * looking and a false claim does not.
  *

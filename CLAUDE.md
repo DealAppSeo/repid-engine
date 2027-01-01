@@ -126,8 +126,8 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   anything), the `gh gist new` alias, which the command matcher does not recognise, and
 >   a command nested inside another shell (`bash -c "gh gist create f.md"`), which would
 >   need a shell parsed inside a shell.
->   **FIVE ROUNDS, AND THE COUNT DID NOT CONVERGE: 14 SHAPES STILL FAIL OPEN
->   [MEASURED 2027-01-01, three controls at 2].** Each round found 1, 1, 2, 2, 1 NEW
+>   **SIX ROUNDS, AND THE COUNT DID NOT CONVERGE: 22 SHAPES STILL FAIL OPEN
+>   [MEASURED 2027-01-01, three controls at 2].** Each round found 1, 1, 2, 2, 1, 8 NEW
 >   shapes, and each fix spawned the neighbouring spelling of the same flag — closing
 >   `-F<path>` surfaced `-F=key=@file`, closing the bare `gh` token surfaced `true&&gh`.
 >   Open: a `< file` stdin redirect (3 spellings), `)#` before a heredoc opener (bash
@@ -142,6 +142,20 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   rewrite, and Sean's call; widening the `gh api` matcher changes what the hook BLOCKS,
 >   so that is a decision too. Until then the header states the gap instead of a coverage
 >   claim, because a known gap leaves you looking and a false claim does not.
+>   **AND A LEXER WOULD NOT CLOSE ALL OF THEM, WHICH CORRECTS THE RECOMMENDATION.** Six
+>   review rounds all prescribed a shell-aware lexer, and the sixth added eight shapes that
+>   split into two classes. Most are SPELLINGS a lexer reads: `$'--body-file'`, a
+>   backslash-newline inside the flag. But `$FLAG` and `--body "$(cat f)"` are EXPANSIONS —
+>   their value does not exist until bash runs, so NO scanner that declines to execute the
+>   command can ever see that content, however well it parses. The fix there is the opposite
+>   of parsing harder: fail CLOSED when a content-bearing argument still holds `$(`, a
+>   backtick or `$NAME`, exactly as an unterminated quote already does. That would refuse
+>   `--body "$(date)"`, so it is Sean's call, not a cleanup. **Adopting a prescription
+>   because a reviewer repeated it six times is the same error as trusting a label** — the
+>   measurement shows it closes part of the gap, so "fixed by the lexer" would be false in
+>   the familiar safe-looking direction. Three spellings that review named DO block, checked
+>   rather than assumed, and so does a variable holding the PATH — by the fail-closed net,
+>   not by a read.
 >   **"Every content source" was itself too strong for two more rounds** — the same
 >   sentence, wrong twice in the safe-looking direction, which is why it is dated. It read
 >   only the SPACED spelling of a flag, so `-Fnotes.md` and `-Fbody=@notes.md` (which gh's
