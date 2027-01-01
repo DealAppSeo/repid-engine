@@ -361,8 +361,25 @@ function gatherText(cmd) {
   // Excluded on `gh api`, where `-F/--field` is a DIFFERENT flag taking `key=value`.
   // Reading an api field's value as a filename would fail closed on every inline field
   // and get the guard switched off — the cry-wolf direction.
+  //
+  // WIDENED 2027-01-01, hours after `-F` was added: gh is cobra/pflag, which accepts
+  // shorthands BUNDLED into one token with the last taking the value, so `-dF notes.md`
+  // is `--draft --body-file notes.md`. The first matcher anchored `-F` to a whitespace
+  // boundary, so `-dF file` and `-daF file` matched nothing and published unread while
+  // `-F file` and `-Ffile` both blocked. Measured against gh itself rather than assumed
+  // about pflag: `gh pr list -tL 1` fails at PARSE time on the unknown `t`, while
+  // `-dL 1` parses and reaches the API exactly as `-d -L 1` does.
+  //
+  // `-F` was taken from gh's help as a NAME while the help's own grammar — these are
+  // shorthands, and shorthands cluster — went unread. Third correction of that one
+  // shape in a day. A flag matcher has to follow the PARSER's rules, not the spelling
+  // of whichever example the docs happen to show.
+  //
+  // `F` must end the bundle because pflag gives the value to the FINAL shorthand only.
+  // A bundle with it elsewhere (`-Fd`) hands pflag `d` as the value; this reads `d` as
+  // a path, fails to resolve it and refuses — the same answer gh's own parse implies.
   if (!isApi) {
-    for (const m of cmd.matchAll(/(?:^|\s)-F[=\s]?\s*("[^"]+"|'[^']+'|[^\s]+)/g)) {
+    for (const m of cmd.matchAll(/(?:^|\s)-[A-Za-z]*F[=\s]*("[^"]+"|'[^']+'|[^\s]+)/g)) {
       readInto('-F', unquote(m[1]));
     }
   }

@@ -619,3 +619,60 @@ describe('the heredoc escape hatch cannot be opened by a stray <<', () => {
     expect(run(`gh pr create --title 'a << b' --body-file - <<'EOF'\nordinary body\nEOF`).code).toBe(0);
   });
 });
+
+/**
+ * CLUSTERED SHORT FLAGS — measured 2027-01-01, the third correction of one kind.
+ *
+ * gh is cobra/pflag, which accepts shorthands bundled into one token with the LAST one
+ * taking the value: `-dF notes.md` is `--draft --body-file notes.md`. Measured rather
+ * than assumed — `gh pr list -tL 1` fails at parse time on the unknown `t`, while
+ * `-dL 1` parses and reaches the API exactly as `-d -L 1` does, so the bundling is real
+ * and not a guess about pflag.
+ *
+ * The `-F` matcher added hours earlier anchored the flag to a whitespace boundary, so
+ * `-dF file` and `-daF file` matched nothing and published unread, while both `-F file`
+ * and `-Ffile` blocked. Strix raised clustered flags; the probe took one command.
+ *
+ * That is three in a row of the same shape: a reading of the code said the spelling was
+ * covered, and the first adversarial probe said otherwise. `-F` was taken from gh's help
+ * but only as a NAME — the help's own grammar, that these are shorthands and shorthands
+ * cluster, was not read. A flag matcher has to follow the PARSER's rules, not the
+ * spelling of the example in the docs.
+ *
+ * `F` must be last in the bundle because pflag only lets the final shorthand take a
+ * value. A bundle with `F` elsewhere (`-Fd`) gives pflag `d` as the value, which this
+ * then tries to resolve and refuses — the same answer gh's own parse implies.
+ */
+describe('clustered short flags carrying the body file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  let secret: string;
+  beforeAll(() => {
+    secret = join(dir, 'cluster-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  it.each([
+    ['-F with a space (control)', '-F'],
+    ['-F attached (control)', '-F='],
+    ['-dF, draft bundled ahead of it', '-dF'],
+    ['-daF, two booleans bundled ahead', '-daF'],
+  ])('reads the body file through %s', (_l, flag) => {
+    const sep = flag.endsWith('=') ? '' : ' ';
+    expect(run(`gh pr create --title x ${flag}${sep}${secret}`).code).toBe(2);
+  });
+
+  it('reads a clustered notes file on gh release create', () => {
+    expect(run(`gh release create v1.2.3 -dF ${secret}`).code).toBe(2);
+  });
+
+  it('does not refuse a clustered bundle whose file is clean', () => {
+    const clean = join(dir, 'cluster-clean.md');
+    writeFileSync(clean, 'ordinary release notes\n');
+    expect(run(`gh release create v1.2.3 -dF ${clean}`).code).toBe(0);
+  });
+
+  it('leaves a clustered bundle that carries no file alone', () => {
+    // `-dp` is two booleans and names nothing to read; refusing it would be cry-wolf.
+    expect(run(`gh pr create --title x --body 'ordinary' -d`).code).toBe(0);
+  });
+});
