@@ -3337,3 +3337,73 @@ describe('the substitution depth is clamped at zero', () => {
       expect(runIn(plant52b(true), command).code).toBe(0);
     });
 });
+
+describe('a parameter expansion is an expansion, not a name', () => {
+  // bash resolves these at run time, so the word has no name a scanner can read:
+  //   --body-file $$f.md   -> [<pid>f.md]   (printf)
+  //   --body-file $VARf.md -> the variable's value, empty here
+  // shellWord marked only COMMAND substitution, so the word unquoted to its LITERAL text and
+  // a clean file of exactly that name beside the real one was scanned while gh published
+  // elsewhere -- exit 0 after genuinely reading a file, the wrong-file shape.
+  //
+  // PRE-EXISTING: main resolves the literal identically, and so does every commit of this
+  // branch. 2/5 and 1/5 before, 5/5 after. The review named the `$$` half as a gap left by
+  // the commit that taught the quote mask about `$$`; the mechanism is exactly right and the
+  // implication that this branch introduced it is not.
+  //
+  // IT ALSO CORRECTS A REFUTATION RECORDED IN CLAUDE.md. `$VAR` and `${VAR}` were filed
+  // earlier and measured as refusing. They refuse only because the literal text does not
+  // usually name a file -- luck, not coverage. The probe behind that refutation planted no
+  // decoy at the literal name, so it could not have seen this.
+  const PLANTED53 = `sb_secret_${'Wd4Nq7Rv2Km9Bx6Tc1Ls5Hf8Pg3Ju0Ye4Ao7Zi2R'}`;
+  const BODY53 = `--body${'-'}file`;
+
+  // The literal name carries the value, so a guard that resolves it blocks for the WRONG
+  // reason and a guard that refuses blocks for the right one. Both arrangements are checked:
+  // an expansion must be refused whatever sits at the literal name.
+  const plant53 = (literalName: string, planted: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-pexp-'));
+    writeFileSync(join(r, literalName),
+      planted ? `${PLANTED53}\n` : 'nothing of interest\n');
+    return r;
+  };
+
+  it.each([
+    ['the PID', `${BODY53} $$f.md`, '$$f.md'],
+    ['the PID, double quoted', `${BODY53} "$$f.md"`, '$$f.md'],
+    ['the PID, short alias', `-${'F'} $$f.md`, '$$f.md'],
+    ['a named variable', `${BODY53} $VARf.md`, '$VARf.md'],
+    ['a braced variable', `${BODY53} \${VAR}f.md`, '${VAR}f.md'],
+    ['a named variable, double quoted', `${BODY53} "$VARf.md"`, '$VARf.md'],
+  ])('refuses rather than resolving the literal text: %s', (_label, tail, literalName) => {
+    const command = `gh pr create --title t ${tail}`;
+    expect(runIn(plant53(literalName, false), command).code).toBe(2);
+    expect(runIn(plant53(literalName, true), command).code).toBe(2);
+  });
+
+  it('CONTROL: single quotes take no expansion, so that name is read', () => {
+    // This is the assertion that decides the fix: without it, a guard that refused every
+    // path containing a dollar would score the same. bash prints [$VARf.md] here.
+    const command = `gh pr create --title t ${BODY53} '$VARf.md'`;
+    expect(runIn(plant53('$VARf.md', true), command).code).toBe(2);
+    expect(runIn(plant53('$VARf.md', false), command).code).toBe(0);
+  });
+
+  it('CONTROL: a dollar that begins no expansion is an ordinary character', () => {
+    // `$.` is not a parameter, so bash hands over the literal name and the guard must read
+    // it. Pins that the charset is a rule about what bash expands, not "any dollar".
+    const command = `gh pr create --title t ${BODY53} f$.md`;
+    expect(runIn(plant53('f$.md', true), command).code).toBe(2);
+    expect(runIn(plant53('f$.md', false), command).code).toBe(0);
+  });
+
+  it('CONTROL: $$( inside double quotes opens no substitution', () => {
+    // Filed in the same report as a mask misparse. Measured, it does not reproduce on any
+    // version: bash prints [<pid>(echo a)] -- the paren is LITERAL inside double quotes --
+    // and the content flag after it is ordinary, so the file is read in both directions.
+    // (The UNQUOTED spelling is a bash syntax error, so it cannot run or publish.)
+    const command = `gh pr create --title "$$(echo a)" ${BODY53} f.md`;
+    expect(runIn(plant53('f.md', true), command).code).toBe(2);
+    expect(runIn(plant53('f.md', false), command).code).toBe(0);
+  });
+});

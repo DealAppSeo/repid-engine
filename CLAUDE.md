@@ -1273,6 +1273,38 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   red assertions; do not assume a test measures what it was written for.*
 >   Red-first 5 of 7 new assertions (3 by the depth carry, 2 by the clamp); the other 2 are
 >   controls. 452 guard tests.
+>   **ONLY COMMAND SUBSTITUTION COUNTED AS AN EXPANSION, AND A PARAMETER EXPANSION IS ONE
+>   TOO** [MEASURED 2027-01-01, filed by review]. bash resolves the PID, a named variable, a
+>   braced one and the special parameters at run time, so the word has no name a scanner can
+>   read -- `printf` prints `[<pid>f.md]` for the PID spelling. `shellWord` flagged a backtick
+>   and a command substitution alone, so such a word unquoted to its LITERAL text, and a clean
+>   file of exactly that name beside the real one was scanned while gh published elsewhere:
+>   **exit 0 after genuinely reading a file**, the wrong-file shape again. **PRE-EXISTING on
+>   main and on every commit of this branch** -- 2/5 and 1/5 before, 5/5 after. The review
+>   named the PID half as a gap left by the commit that taught the quote MASK about it, which
+>   is the right mechanism and the wrong direction about whose commit it was; only running main
+>   settles that.
+>   **AND IT CORRECTS A REFUTATION I FILED MYSELF, IN THIS HEADER.** The named and braced
+>   variable spellings in a content path are recorded above as measured and REFUSING, pinned in
+>   both directions. They refuse only because the literal text does not usually name a file.
+>   That is **luck, not coverage** -- the exact sentence this header already writes about the
+>   command-substitution spelling -- and my probe planted no decoy at the literal name, so it
+>   could not have seen it. With one there, all four spellings resolved the decoy and allowed
+>   the publish. **A refutation decays exactly like a measurement, and this one decayed the
+>   moment someone created a file with a dollar in its name.** Re-read a refutation you filed
+>   when the same area comes back; the earlier entry is left standing with this correction
+>   beside it rather than quietly edited, because the reasoning is the part worth keeping.
+>   The control that decides the fix is the SINGLE-quoted spelling, which takes no expansion
+>   and must still be read; a second pins that a dollar before a character bash does not expand
+>   is an ordinary character, so the rule is about what bash expands and not about any dollar.
+>   **The same report's other new finding does not reproduce on any version.** A PID followed
+>   by a paren inside double quotes was filed as a mask misparse hiding a content flag;
+>   measured, the paren is LITERAL there (`printf` prints the PID then the paren text), the
+>   flag after it is ordinary, and the file is read in both directions on main and on every
+>   commit here. The UNQUOTED spelling is a **bash syntax error**, so it cannot run or publish
+>   -- checking the shell is what separates a gap from invalid usage, for the fourth time on
+>   this file. Pinned as a control.
+>   Red-first 6 of 9 new assertions; the other 3 are controls. 461 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

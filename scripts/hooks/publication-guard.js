@@ -1380,6 +1380,22 @@ function shellWord(token) {
     // name -- measured separately four rounds earlier and unchanged.
     if (q !== "'" && ((ch === '`' && i !== token.length - 1)
         || (ch === '$' && token[i + 1] === '('))) hasSubst = true;
+    // A PARAMETER EXPANSION IS AN EXPANSION TOO, AND ONLY COMMAND SUBSTITUTION WAS MARKED
+    // [MEASURED 2027-01-01]. bash resolves these at run time, so the word has no name a
+    // scanner can read: the PID, a named variable, a braced one, a positional and the
+    // special parameters. Unmarked, the word unquoted to its LITERAL text, and a clean file
+    // of exactly that name beside the real one was scanned while gh published elsewhere --
+    // exit 0 after genuinely reading a file.
+    //
+    // This also CORRECTS a refutation recorded in CLAUDE.md. `$VAR` and `${VAR}` were filed
+    // earlier and measured as refusing; they refuse only because the literal text does not
+    // usually name a file, which is luck rather than coverage. With a decoy present at that
+    // name all four spellings resolved it. PRE-EXISTING: main does the same.
+    //
+    // Inside SINGLE quotes bash expands nothing, and that includes an ANSI-C run, so those
+    // names stay literal and are still read -- the control that decides this fix.
+    if ((q === null || q === '"') && ch === '$' && i + 1 < token.length
+        && /[A-Za-z0-9_{$!?*@#-]/.test(token[i + 1] ?? '')) hasSubst = true;
     if (q === null && ch === '$' && token[i + 1] === '(') substDelta += 1;
     else if (q === null && ch === ')') substDelta -= 1;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
