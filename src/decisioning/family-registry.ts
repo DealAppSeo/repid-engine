@@ -134,6 +134,10 @@ export const FAMILY_REGISTRY_SEED: readonly FamilyRegistryEntry[] = Object.freez
   { provider: 'cerebras',          model: 'qwen-3.8-27b',                        family: 'qwen',      source: 'hal-config-default', evidence_n: 0 },
   { provider: 'cerebras',          model: 'gpt-oss-120b',                        family: 'openai',    source: 'hal-config-default', evidence_n: 0 },
   { provider: 'deepseek',          model: 'deepseek-v4-pro',                     family: 'deepseek',  source: 'hal-config-default', evidence_n: 0 },
+  // HAL_FREE_FIRST seats (src/hal/free-first.ts). The two hal/ names are the LiteLLM gateway's, each fixed to one Groq model.
+  { provider: 'groq-120b',         model: 'hal/gpt-oss-120b',                    family: 'openai',    source: 'hal-config-default', evidence_n: 0 },
+  { provider: 'groq-qwen',         model: 'hal/qwen3.8-27b',                     family: 'qwen',      source: 'hal-config-default', evidence_n: 0 },
+  { provider: 'or-gemma',          model: 'google/gemma-4-31b-it:free',          family: 'gemini',    source: 'hal-config-default', evidence_n: 0 },
 ]);
 
 /**

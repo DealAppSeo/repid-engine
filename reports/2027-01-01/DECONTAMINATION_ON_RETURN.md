@@ -168,6 +168,109 @@ through an excursion. If a decontamination verdict is to affect standing, `LESSO
 classify on the hardest-to-forge artifact present, never on the agent's own report of its trip.
 That is principle 3 of the fence quarantine, restated at the reputation layer.
 
+## Byte-identity on return: what it proves, and where it is a category error
+
+Added 2027-01-01, answering a question put after this note first merged: hash the agent before it
+leaves and after it returns — does a difference prove contamination?
+
+**Three versions of this already exist in this repo.** Found by searching before answering, which
+changed the answer:
+
+- `scripts/immune/run-slice.ts` — "the Agent Immune System slice". It reads returning bundles as
+  **DATA ONLY**, "parse JSON, hash bytes", and "NEVER executes, evals, sources or imports anything
+  from them". Reduced-trust ingestion, implemented, with byte-hashing. It also
+  already does what this note elsewhere calls unbuilt: every receipt is marked `authoritative:
+  false` unless an authenticated ORIGIN under EXTERNAL roots AND a protected engine environment are
+  both present (`:190`, `:215`), and `src/immune/receipt-anchor.ts:73` consumes that through
+  `verifyCombinedReceipt(receipt, trustRoots)` — with forged receipts driven through it in
+  `src/immune/__tests__/slice-e2e.test.ts`, so the instrument can return the other answer.
+- `scripts/repid-sim/daily-shadow.ts` — `CODE_SHA256` hashes its own source so that any change to
+  the rules is a new ruler (LESSONS rule 7).
+- `src/kernel/__tests__/receipt.test.ts` — `it('the schema file is byte-for-byte what trustshell
+  pins')`, a byte-identity check that turns the build red. The kernel receipt schema also already
+  ships `verdict.enum = ['ALLOW', 'DENY', 'NOT_CHECKED']`.
+
+### Three kinds of evidence, none implying the others
+
+Evidence of a PROPERTY, evidence of an ACTION and evidence of an IDENTITY are three different
+things. An agent can hold an impeccable transaction history, a valid identity, a genuine proof of
+execution and a currently compromised decision procedure — all four true at once. Byte-identity is
+evidence about a property of stored bytes, and says nothing about the other two.
+
+That subsumes the narrower split this section used to make, which is kept because it is still the
+operational rule:
+
+**Code, prompts, schemas and controls.** Byte-identity works, cheaply, with no false positives,
+because nothing legitimate writes there.
+
+**Context.** Category error. The context MUST differ after an excursion — that IS the excursion.
+"Something different on return" is the expected state, not the alarm.
+
+### Why diff and size cannot catch injection
+
+The antivirus model assumes the malicious thing is SEPARABLE from the payload: its own file, its
+own section, anomalous entropy. Prompt injection has no separation. The attack IS the content —
+same bytes, same place, same format, often the same sentence. A 200-byte instruction inside 40 KB
+of legitimate HTML has no signature to scan for, and a diff of that HTML reads identically whether
+the page was poisoned or not.
+
+**The precise claim is narrower than "detection is impossible", and this note argued the wrong one
+until 2027-01-01.** What is impossible is detection at FULL COVERAGE: a mandatory verdict on every
+artifact, from the artifact alone. Allow abstention and coverage becomes a quantity separate from
+the error rate among decided cases — classification with a reject option, Chow 1970. So the
+three-state verdict above is not an alternative to detection; it IS the reject option, and a partial
+detector is exactly what it makes possible. A file that argues detection is impossible and then
+specifies a three-state classifier is arguing against its own mechanism. What remains true is that a
+scanner promising a verdict on everything is the wrong thing to want.
+
+### Tamper-evidence is not authenticity, and WHO hashes decides which you get
+
+`run-slice.ts` already states the distinction, about its own receipts:
+
+> "that harness key is EPHEMERAL per mission … so verifying the signature against the embedded key
+> proves TAMPER-EVIDENCE + internal consistency, NOT authenticity against a pinned authority — a
+> hostile Job A could self-sign a fabricated receipt."
+
+A hash proves *unaltered since I hashed it*. It proves nothing about whether the thing was honest
+when hashed. The consequence for this question is decisive: **if the agent computes its own hash, a
+compromised agent hashes its compromised state and verifies perfectly.** The baseline must be taken,
+stored and compared by something outside the agent's reach — CI, or a structural read-only mount,
+which makes the change impossible rather than detectable.
+
+**The same holds for proving, and more sharply.** `CLAUDE.md` records that anyone holding the public
+prover can mint a valid proof for any agent and any score — so a proof produced by the subject is
+evidence about a computation, never about the subject's honesty. WHO hashes and WHO proves are one
+question: a verifier learns nothing from evidence the subject could have manufactured.
+
+### The better question
+
+Not "did the agent change?" but **"what did it write that outlives it?"** Persistence is the only
+channel contamination has to reach tomorrow. An agent whose context is destroyed on return is
+quarantined by CONSTRUCTION, not by detection — so the answer to "is it already by design?" is yes
+wherever context does not persist, and no wherever it does. That surface is small and enumerable:
+`repid_score_events`, `service_contracts`, `trinity_agent_logs`, `llm_call_log`,
+`social_content_queue`, any memory store, any file.
+
+**Persistence has three forms, and the sentence above covers one.** MATERIAL (bytes written: the
+rows and files listed), DERIVED INFORMATION (a conclusion the agent keeps after discarding the
+artifact), and CONSEQUENCE (an obligation settled, a score moved, a message sent). An agent can
+destroy the page it read and carry forward the belief it formed — the artifact is gone and its
+influence is not. The enumerated tables catch material, and most consequence lands in them too.
+**Derived influence is covered by nothing here**; noninterference (Goguen & Meseguer 1982) is the
+literature that names it. Do not read "context destroyed on return" as covering it.
+
+### What is worth hashing, in priority order
+
+1. **The steering files** — `CLAUDE.md`, `LESSONS.md`, any `SKILL.md`. An excursion that can edit
+   one of these achieves PERSISTENT injection: it survives every restart and is injected verbatim
+   into every future dispatch by `run-agent.mjs`. Highest-value target in the system.
+2. **The controls themselves** — `scripts/hooks/publication-guard.js`, `.gitleaks.toml`,
+   `src/egress/provider-hosts.ts`. A compromised agent's best move is to blind whatever would catch
+   it, so the guard is a target before the payload is.
+3. **The agent's own code and scripts.**
+
+All three compared by CI, which is outside the agent. None of them is the context.
+
 ## NOT CHECKED
 
 - **Whether any agent in this system currently performs an excursion of the shape this note
@@ -180,8 +283,16 @@ That is principle 3 of the fence quarantine, restated at the reputation layer.
 - **Whether `AGENT_KEY_MASTER` is absent from the services that should not hold it.** `CLAUDE.md`
   records it as present on the API service, which is where it belongs, and names one service where
   its presence is still unverified.
-- **Every principle above is a design argument. None is implemented, and none has a red-then-green
-  proof.** Treat this file as a proposal.
+- **Most principles above are design arguments with no red-then-green proof.** Treat this file as a
+  proposal, with one correction: pinned-authority origin checking is NOT unbuilt — `run-slice.ts`
+  and `src/immune/receipt-anchor.ts` implement it, with a forgery control. An earlier version of
+  this note undersold the repository it describes, which is rule 10's failure mode pointing the
+  other way: the describing file was wrong in the pessimistic direction.
+- **Whether anything currently hashes the steering files or the controls.** A search of `src/`,
+  `scripts/` and `tests/` for integrity checks found the three uses named above and none covering
+  `CLAUDE.md`, `LESSONS.md`, a `SKILL.md`, or the guard files. That is a negative finding about one
+  search, not proof that no such check exists anywhere — and a negative finding decays silently,
+  because someone can add the check without touching this file. Re-run before repeating it.
 
 ## Sources
 
