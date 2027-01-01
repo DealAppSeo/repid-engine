@@ -309,6 +309,14 @@
  * VALUE, without the gate needing the quote mask at all. Arming costs almost nothing,
  * because arming only means the readers run and on a real read they find no file.
  *
+ * THE SAME ANCHORING MISTAKE AT THE OTHER END OF THE TOKEN. The gh matcher allowed a
+ * wrapper character only BEFORE the match, so a substitution that RESOLVES to the binary
+ * split on whitespace and its second token, with the closing delimiter glued on, matched
+ * nothing: four spellings published a planted key at exit 0. PRE-EXISTING, main fails all
+ * four. What separates them from the expansion limit below is not how hard they are to
+ * parse but whether the token `gh` is VISIBLE in the command text: it is, so a scanner
+ * that runs nothing can read it. A shell variable holding it is not, and never will be.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -569,9 +577,31 @@ const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
  */
 const GH_TOKEN = /(?:^|[(`;&|])(?:[^\s]*\/)?gh$/;
 
+/**
+ * THE SAME ANCHORING MISTAKE AT THE OTHER END OF THE TOKEN [MEASURED 2027-01-01].
+ * GH_TOKEN allows a wrapper character only BEFORE the match, so a substitution that
+ * RESOLVES to the binary split on whitespace into two tokens and the second, `gh)`,
+ * matched nothing: the gate never armed and a planted key published at exit 0 in four
+ * spellings -- `$(which gh)`, `$(command -v gh)`, the backticked form and the quoted
+ * one. PRE-EXISTING; main fails all four identically.
+ *
+ * The distinction that makes this fixable, and keeps it apart from the expansion limit
+ * the header documents: here the token `gh` is VISIBLE in the command text, so a scanner
+ * that declines to run anything can still read it. A shell variable holding the binary,
+ * and a name assembled by another command, are NOT visible and stay out of reach of any
+ * such scanner -- they are the limit, not an oversight, and the tests pin both directions.
+ *
+ * Trailing delimiters are cut rather than matched one spelling at a time. Over-cutting is
+ * free at the gate: arming only means the readers run, and the noun-and-verb lookup below
+ * still has to find a publishing subcommand, so an ordinary `echo $(which gh)` arms
+ * nothing. `high)` does not become a gh invocation, because the character before `gh`
+ * must still be a wrapper or a path separator.
+ */
+const isGhToken = (t) => GH_TOKEN.test(t) || GH_TOKEN.test(t.replace(/[)`'"]+$/, ''));
+
 function ghSubcommands(toks) {
   const out = [];
-  const ghAt = toks.findIndex((t) => GH_TOKEN.test(t));
+  const ghAt = toks.findIndex((t) => isGhToken(t));
   if (ghAt === -1) return out;
   for (let i = ghAt + 1; i < toks.length; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, toks[i])) continue;

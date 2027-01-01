@@ -450,6 +450,26 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   deleting the regex.** `isApi` wanted `api` to follow `gh` immediately, which is not
 >   where gh's help puts `-R owner/repo`, so the gate called a command publishing while the
 >   reader called it not-an-api and never opened its `--input` file.
+>   **AND THE ANCHORING MISTAKE CAME BACK AT THE OTHER END OF THE TOKEN** [MEASURED
+>   2027-01-01]. The `gh` matcher allows a wrapper character only BEFORE the match, so a
+>   substitution that RESOLVES to the binary split on whitespace and its second token, with
+>   the closing delimiter glued on, matched nothing: `$(which gh)`, `$(command -v gh)`, the
+>   backticked form and the quoted one all published a planted key at **exit 0**.
+>   PRE-EXISTING — main fails all four. **Fourth anchoring mistake on this file, and the
+>   first at the token's end**; three of the earlier ones were about what bash glues to the
+>   RIGHT of a path, and the rule generalised in the wrong direction.
+>   **The line between a gap and a limit is whether the token is VISIBLE, not how hard it
+>   is to parse.** `$(which gh)` has `gh` in the text, so a scanner that runs nothing reads
+>   it; a shell variable holding the binary, and a name another command assembles, do not
+>   and never will. That is the
+>   same distinction the lexer correction above draws, applied one level up — and both
+>   directions are now pinned, the four shapes as BLOCKED and the two expansions as
+>   ALLOWED, so a guard that started executing what it was handed would turn the suite red.
+>   **The sweep reported a regression that was not one, for the second time, by the same
+>   mechanism:** reading the last line of a multi-guard probe reports the BASELINE's score.
+>   A probe written two commits earlier read 6/7 where HEAD was 7/7. The entry above
+>   records this as `head -1` versus `tail -1` and it recurred anyway — **an instrument's
+>   output format is part of the instrument, and knowing that does not fix the habit.**
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

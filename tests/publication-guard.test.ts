@@ -1509,6 +1509,51 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('a substitution that RESOLVES to the binary — 2027-01-01', () => {
+  // GH_TOKEN allowed a wrapper character only BEFORE the match, so an unquoted
+  // substitution split into two tokens and the second one, with the closing paren glued
+  // to it, matched nothing. PRE-EXISTING; main fails all four identically.
+  const PLANTED12 = `sb_secret_${'Mk9Pl3Qa7Zs1Xd5Cf8Vg2Bh6Nj0Tr4Yu8Iw2Oe6L'}`;
+  const plant = () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-sub-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED12}\n`);
+    return r;
+  };
+
+  // VISIBLE: the token `gh` is in the command text, so a scanner that runs nothing reads it.
+  it.each([
+    ['which in a substitution',      `$(which gh) gist create f.md`],
+    ['command -v in a substitution', `$(command -v gh) gist create f.md`],
+    ['the backticked form',          '`which gh` gist create f.md'],
+    ['a quoted substitution',        `"$(which gh)" gist create f.md`],
+    ['CONTROL the bare spelling',    `gh gist create f.md`],
+  ])('blocks a planted positional behind %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(2);
+  });
+
+  // INVISIBLE: these are the documented limit, not an oversight. No scanner that declines
+  // to execute the command can see a value bash has not produced yet, so they are pinned
+  // as ALLOWED -- if one ever blocks, the guard started running what it was handed.
+  it.each([
+    ['a variable holding the binary',      `$GH_BIN gist create f.md`],
+    ['a name assembled by another command', `$(echo hg | rev) gist create f.md`],
+  ])('is a KNOWN LIMIT, not a gap: %s', (_label, cmd) => {
+    expect(runIn(plant(), cmd).code).toBe(0);
+  });
+
+  it('CONTROL: a word that merely ENDS in gh is not a gh invocation', () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-sub2-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED12}\n`);
+    expect(runIn(r, `$(which high) gist create f.md`).code).toBe(0);
+  });
+
+  it('CONTROL: a substitution naming gh with no publishing subcommand arms nothing', () => {
+    // Over-cutting trailing delimiters is only free because the noun-and-verb lookup
+    // still has to find a publishing subcommand after it.
+    expect(run(`echo $(which gh)`).code).toBe(0);
+  });
+});
+
 describe('the safe-method exception is an EXCEPTION — 2027-01-01', () => {
   // Filed by review against the commit that added the gh api content gate. That check
   // scanned every token and ran FIRST, so any GET-like token anywhere vetoed a real
