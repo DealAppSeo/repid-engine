@@ -2519,3 +2519,65 @@ describe('a separator is bash\'s, and a value is a whole bash WORD', () => {
     expect(runIn(r, `gh pr create --title t --body-file"hot.md"`).code).toBe(0);
   });
 });
+
+describe('bash builds the word, and the binary has another name on Windows', () => {
+  // Four shapes from review 34, each measured with a clean control [2027-01-01]:
+  //   printf "[%s]" \\--body-file f.md   -> [--body-file][f.md]   the backslash is dropped
+  //   printf "[%s]" f`true`.md        -> [f.md]             the word is one path
+  //   printf "[%s]" the CLI pr create      -> the Windows binary's real name
+  // A and B are REGRESSIONS of this branch (main blocks both, by failing CLOSED on a path
+  // it cannot resolve); D and E are PRE-EXISTING, main included. 5/10 before, 8/10 after,
+  // the two remaining being clean controls main refuses identically.
+  const PLANTED37 = `sb_secret_${'Zx9Cv2Bn5Mq8We1Rt4Yu7Io0Pa3Sd6Fg9Hj2Kl5Z'}`;
+
+  const plant37 = (files: Record<string, boolean>): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-win-'));
+    for (const [name, clean] of Object.entries(files)) {
+      writeFileSync(join(r, name), clean ? 'nothing of interest\n' : `${PLANTED37}\n`);
+    }
+    return r;
+  };
+
+  it('an ESCAPED leading hyphen is still a flag, not prose', () => {
+    const r = plant37({ 'f.md': false });
+    expect(runIn(r, `gh pr create --title t \\--body-file f.md`).code).toBe(2);
+  });
+
+  it('CONTROL: the same command with a clean file is allowed', () => {
+    const r = plant37({ 'f.md': true });
+    expect(runIn(r, `gh pr create --title t \\--body-file f.md`).code).toBe(0);
+  });
+
+  it('a path holding a BACKTICK substitution is not cut to its prefix', () => {
+    // The cut was exactly `f`, so a clean decoy of that name beside the planted file was
+    // scanned and the publish allowed -- a real read of the wrong file. The value does not
+    // exist until bash runs, so it now fails CLOSED, which is what main does here too.
+    const r = plant37({ 'f.md': false, f: true });
+    expect(runIn(r, 'gh pr create --title t --body-file f`true`.md').code).toBe(2);
+  });
+
+  it('CONTROL: an unpaired TRAILING backtick is a delimiter, and still resolves', () => {
+    // This is the narrowing that matters: treating every backtick as a substitution opener
+    // withheld the cut from a wrapper's closer, lost the path and turned three older
+    // probes into fail-opens. A partner must follow in the same word.
+    const r = plant37({ 'h.md': false });
+    expect(runIn(r, '`gh gist create h.md`').code).toBe(2);
+  });
+
+  it('the Windows binary name arms the gate', () => {
+    const r = plant37({ 'f.md': false });
+    expect(runIn(r, `gh.exe pr create --title t --body-file f.md`).code).toBe(2);
+  });
+
+  it('and so does a quoted install path containing spaces', () => {
+    const r = plant37({ 'f.md': false });
+    expect(runIn(r, `"/c/Program Files/GitHub CLI/gh.exe" pr create --title t --body-file f.md`).code).toBe(2);
+  });
+
+  it('CONTROL: a word that merely ENDS in the binary name does not arm it', () => {
+    // Over-detecting is free at the gate, but not free of cry-wolf: this pins that the
+    // widened path part did not turn every `...gh` word into an invocation.
+    const r = plant37({ 'f.md': false });
+    expect(runIn(r, `weigh --title t --body-file f.md`).code).toBe(0);
+  });
+});

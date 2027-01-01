@@ -679,7 +679,7 @@ const unquote = (s) => shellWord(s).literal;
  * Anchored at the END, with the only legal predecessors being a wrapper character or a
  * path separator, so `though` is not a gh invocation.
  */
-const GH_TOKEN = /(?:^|[(`;&|])(?:[^\s]*\/)?gh$/;
+const GH_TOKEN = /(?:^|[(`;&|])(?:.*[/\\])?gh(?:\.exe)?$/i;
 
 /**
  * THE SAME ANCHORING MISTAKE AT THE OTHER END OF THE TOKEN [MEASURED 2027-01-01].
@@ -701,6 +701,21 @@ const GH_TOKEN = /(?:^|[(`;&|])(?:[^\s]*\/)?gh$/;
  * nothing. `high)` does not become a gh invocation, because the character before `gh`
  * must still be a wrapper or a path separator.
  */
+// THE OPERATOR RUNS WINDOWS, AND THIS MATCHER DID NOT KNOW THE BINARY'S NAME THERE
+// [MEASURED 2027-01-01, filed by review, PRE-EXISTING -- main fails both]. It wanted a
+// token ending in a literal `gh`, with a path prefix only as `[^\s]*\/`. So `gh.exe` and
+// a quoted install path containing spaces matched nothing, the gate called an ordinary
+// publish not-publishing, and NO reader ran at all -- the widest failure available here,
+// on the one platform `resolveCandidate` exists for. The path part now takes either
+// separator and any character, and `.exe` is optional and case-insensitive; the match is
+// still anchored at the token's END behind a separator or wrapper, so a word that merely
+// ends in `gh` does not arm it. The token is UNQUOTED first, because a quoted path is one
+// word to bash and the old `replace` stripped only TRAILING quotes -- sharing a matcher is
+// not sharing a view of which spelling reaches it.
+// Only the pattern changed. Unquoting the token here was tried and REMOVED: reverting it
+// turned ZERO tests red, because the existing trailing-quote strip plus the widened path
+// part already read a quoted install path. Count the red assertions -- an addition that
+// measures nothing is surface area, not coverage.
 const isGhToken = (t) => GH_TOKEN.test(t) || GH_TOKEN.test(t.replace(/[)`'"]+$/, ''));
 
 function ghSubcommands(toks, raw = toks) {
@@ -1042,6 +1057,7 @@ const DQ_ESCAPES = '$`"\\\n';
 function shellWord(token) {
   let literal = '';
   let cutAt = -1;
+  let hasSubst = false;
   let q = null;
   // Whether the word's FIRST character was bare -- neither quoted nor escaped. A `;` is
   // syntax; `\;` and `';'` are the argument `;`, and bash hands both to the command.
@@ -1061,13 +1077,34 @@ function shellWord(token) {
       continue;
     }
     if (q !== null && ch === q) { q = null; continue; }
+    // A WORD HOLDING AN UNQUOTED SUBSTITUTION HAS NO PATH A SCANNER CAN READ, AND
+    // CUTTING AT ONE RESOLVED A DECOY [MEASURED 2027-01-01, filed by review]. bash turns
+    // `f`true`.md` into `f.md`; the backtick is in SHELL_DELIM, so the cut was exactly
+    // `f`, and a CLEAN file of that name beside the planted one was scanned while gh
+    // published the secret -- exit 0 after genuinely reading a file, the wrong-file shape
+    // again. The `$(` spelling already failed CLOSED, because its cut resolves to
+    // nothing; that difference is luck, not coverage. A substitution's value does not
+    // exist until bash runs, so no non-executing scanner can ever read it: the cut is
+    // withheld and the word fails closed, which is the documented direction here. A bare
+    // `)` does NOT set this, so a subshell-wrapped positional still resolves.
+    // A BACKTICK IS PAIRED, AND TREATING EVERY ONE AS AN OPENER BROKE THREE OLD PROBES
+    // [MEASURED 2027-01-01]. An unpaired TRAILING backtick is the CLOSER of a
+    // substitution wrapping the whole command -- a gist-create invocation wrapped in backticks
+    // hands the path token as the name plus a delimiter -- so withholding the cut there
+    // lost the path entirely and a planted key published at exit 0, in three shapes that
+    // had been green for commits. It opens a substitution INSIDE this word only when a
+    // partner follows it in the same word; `$(` needs no such test, since it only ever
+    // opens one. Caught by probes written for other shapes: the sweep rule earning its
+    // keep for the second time on this file.
+    if (q === null && ((ch === '`' && token.indexOf('`', i + 1) !== -1)
+        || (ch === '$' && token[i + 1] === '('))) hasSubst = true;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
     if (bareStart === null) bareStart = true;
     literal += ch;
   }
   return {
     literal,
-    cut: cutAt === -1 ? literal : literal.slice(0, cutAt),
+    cut: hasSubst || cutAt === -1 ? literal : literal.slice(0, cutAt),
     bareStart: bareStart === true,
   };
 }
@@ -1230,8 +1267,19 @@ function gatherText(cmd) {
     for (let i = 0; i < cmd.length; i++) {
       const ch = cmd[i];
       if (q !== "'" && ch === '\\') {
+        // AN ESCAPED CHARACTER IS PART OF THE WORD, AND MASKING IT AS PROSE HID A REAL
+        // FLAG [MEASURED 2027-01-01, filed by review]. bash drops a backslash before an
+        // ordinary character, so `\\--body-file f.md` is the flag `--body-file` -- printf
+        // prints `[--body-file][f.md]`. This marked BOTH characters as prose, so the
+        // reader's match began on a masked index, was filtered out as text, and a planted
+        // key published at exit 0. main blocks it, by failing CLOSED on a path it cannot
+        // resolve rather than by reading the right file, so this is a REGRESSION of the
+        // commit that added the prose filter. The backslash itself is still masked: it is
+        // syntax, not a flag character, and leaving it masked keeps a match from starting
+        // there. Fifth time a matcher here was anchored to the author's spelling instead
+        // of to what the shell produces.
         mask[i] = 1;
-        if (i + 1 < cmd.length) { mask[++i] = 1; afterEsc = i + 1; }
+        if (i + 1 < cmd.length) { i += 1; afterEsc = i + 1; }
         continue;
       }
       // A SUBSTITUTION INSIDE DOUBLE QUOTES IS A COMMAND, NOT PROSE, and this mask called

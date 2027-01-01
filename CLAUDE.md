@@ -765,6 +765,47 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   A label is not a reading -- and that rule cuts toward the alarming conclusion as readily
 >   as the comfortable one, so an over-correction needs the same check as the claim it
 >   replaces: read what the instrument opens, not what it calls itself.
+>   **THE MASK CALLED AN ESCAPED CHARACTER PROSE, AND THE OPERATOR'S OWN BINARY WAS NOT
+>   RECOGNISED** [MEASURED 2027-01-01, filed by review, over 10 cases with a clean control
+>   each]. bash drops a backslash before an ordinary character, so `\\--body-file f.md` is
+>   the ordinary flag -- `printf` prints `[--body-file][f.md]`. The comment/quote mask
+>   marked BOTH the backslash and the character after it, so the reader's match began on a
+>   masked index, was filtered out as text, and a planted key published at **exit 0**. And a
+>   path holding a BACKTICK substitution was cut at the backtick to exactly its prefix, so a
+>   clean decoy of that name beside the planted file was scanned and the publish allowed --
+>   the wrong-file shape, a real read that looks like a clean one. The `$(` spelling failed
+>   CLOSED only because its cut resolves to nothing: **that difference was luck, not
+>   coverage.** Both are REGRESSIONS of this branch -- main blocks each, by failing closed on
+>   a path it cannot resolve rather than by reading the right file.
+>   **And the gate did not know the binary's name on Windows, which is the platform this
+>   file documents the operator as running.** The matcher wanted a token ending in a literal
+>   `gh` with a path prefix of `[^\\s]*\\/`, so the `.exe` spelling and a quoted install path
+>   containing spaces matched nothing: the gate called an ordinary publish not-publishing and
+>   **no reader ran at all**, the widest failure available here. PRE-EXISTING -- main fails
+>   both -- and it is the one gap on this file that lands squarely on the one machine
+>   `resolveCandidate` exists for. 5/10 before, 8/10 after; the two remaining are clean
+>   controls that main refuses identically, so the fix removed four leaks and added no
+>   refusal that was not already there.
+>   **MY OWN FIX FOR THE SUBSTITUTION BROKE THREE OLD PROBES, AND ONLY THE SWEEP SAID SO.**
+>   A backtick is PAIRED: an unpaired trailing one is the CLOSER of a substitution wrapping
+>   the whole command, which hands the path plus a delimiter. Treating every backtick as an
+>   opener withheld the cut there, lost the path entirely, and turned three shapes that had
+>   been green for commits back into fail-opens at exit 0. Nothing in the new reasoning would
+>   have caught it; the probes written for other shapes did. **Sixth time a matcher here was
+>   anchored to the author's idea of a character rather than to what the shell does with it**,
+>   and the second time the sweep rule has paid for itself on this file.
+>   **ONE HALF OF THAT FIX MEASURED NOTHING, AND THE RED-FIRST COUNT IS WHAT EXPOSED IT.**
+>   The gate fix shipped with the pattern widened AND the token unquoted; reverting the
+>   unquoting turned **zero** tests red, because the existing trailing-quote strip plus the
+>   widened path part already read a quoted install path. It was removed rather than left
+>   looking like coverage. **An addition that no assertion can distinguish is surface area**
+>   -- and a break that leaves the file syntactically invalid measures nothing either: the
+>   first attempt at this one reported `0 total`, which reads like a pass and is not one.
+>   **The guard refused one of this work's own commands for the third time**, on a comment
+>   that named a gist-create invocation: the gate armed on the prose and the positional
+>   reader resolved a repo file that legitimately names the project ref. Fixed by rewording
+>   the input (LESSONS rule 9), and recorded because it is the cry-wolf cost this header
+>   warns about, measured on its own author again.
 >   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
 >   comment is still read, so a publish that the shell would never perform is refused. It is
 >   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —
