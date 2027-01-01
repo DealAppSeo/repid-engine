@@ -589,6 +589,36 @@ function gatherText(cmd) {
     return q ? { mask: new Uint8Array(cmd.length), starts } : { mask, starts };
   })();
 
+  // ONE reader for "a flag whose value is a path", shared by every content flag below.
+  //
+  // IT WAS WRITTEN TWICE, AND THE SECOND COPY DID NOT GET THE QUOTED-FLAG FIX [MEASURED
+  // 2027-01-01, filed by review]. That fix landed on `--body-file` / `--notes-file` while `--input`, three
+  // lines from the end of this same function, kept the older regex -- so a quoted `--input`
+  // followed by a path, ordinary quoting with no evasion in it, published a planted key
+  // at exit 0 in BOTH quote styles, while the bare spelling blocked as the control.
+  // ADDING THE INSTANCE INSTEAD OF THE RULE IS THIS FILE'S HOUSE DEFECT, named twice in
+  // this header already, and it recurred one commit after the fix it describes. There is
+  // now one reader: a new content flag is a CALL, not a copy.
+  //
+  // The report that named `-F ... =@path` alongside it was HALF RIGHT, and measurement is
+  // what separated the halves: that reader matches the `=@` MARKER rather than the flag,
+  // so quoting the flag cannot hide it. Both spellings blocked, before and after. A fix
+  // there would have been a change with no defect under it.
+  const readFlagValue = (flag, label = flag) => {
+    // The `["']?` closes a flag quoted as its own argument: a quoted flag token followed by
+    // a path is ordinary quoting that bash hands to gh as one flag, and without it the
+    // regex wanted `=` or a space right after the flag, met the closing quote, and never
+    // matched at all.
+    const re = new RegExp(`${flag}["']?[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
+    for (const m of cmd.matchAll(re)) {
+      // A flag inside a quoted run is PROSE -- unless it begins that run, in which case the
+      // quotes delimit the flag itself and it is an argument. Keying on "begins the run"
+      // rather than "the run equals the flag" also keeps a quoted `flag=value` pair readable.
+      if (inQuotes[m.index] && !quoteStarts[m.index]) continue;
+      readInto(label, unquote(m[1]));
+    }
+  };
+
   for (const flag of BODY_FILE_FLAGS) {
     // The `["']?` closes a flag quoted as its own argument. MEASURED 2027-01-01: `"--body-file"
     // notes.md` is ORDINARY quoting that bash hands to gh as one flag, and without this the
@@ -599,14 +629,7 @@ function gatherText(cmd) {
     // the guard refused an unrelated edit and the question "what else does the quote break?"
     // was asked; it is not in the 26-case matrix this PR scored itself on, which is that
     // matrix's third lesson in a day about being written by the author of the fix.
-    const re = new RegExp(`${flag}["']?[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
-    for (const m of cmd.matchAll(re)) {
-      // A flag inside a quoted run is PROSE -- unless it begins that run, in which case the
-      // quotes delimit the flag itself and it is an argument. Keying on "begins the run"
-      // rather than "the run equals the flag" also keeps `"--body-file=notes.md"` readable.
-      if (inQuotes[m.index] && !quoteStarts[m.index]) continue;
-      readInto(flag, unquote(m[1]));
-    }
+    readFlagValue(flag);
   }
 
   // `-F` is gh's own short alias for both of those flags — `-F, --body-file file` on pr
@@ -772,9 +795,7 @@ function gatherText(cmd) {
     for (const m of cmd.matchAll(/=["']?@([^\s'"]+)/g)) {
       readInto('gh api field =@', m[1]);
     }
-    for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
-      readInto('--input', unquote(m[1]));
-    }
+    readFlagValue('--input');
   }
 
   return { text: parts.join('\n'), unreadable: notes };

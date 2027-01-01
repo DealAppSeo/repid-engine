@@ -214,6 +214,20 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   was a bot, and it was right** — which is the counterweight to the entry above: bot
 >   findings are checked, not believed, and on this file four were refuted by measurement
 >   and two confirmed the same way. The verdict comes from the probe, not from who filed it.
+>   **THE HOUSE DEFECT RECURRED ONE COMMIT AFTER THIS HEADER NAMED IT, IN THE FIX ITSELF**
+>   [MEASURED 2027-01-01]. The quoted-flag fix was applied to the long body and notes flags
+>   and not to `--input`, the sibling reader three lines from the end of the same function, which
+>   kept the older regex. So a quoted `--input` followed by a path — ordinary quoting with no
+>   evasion in it — published a planted key at **exit 0 in both quote styles**, while the bare
+>   spelling blocked as the control. Adding the instance instead of the rule is named twice
+>   above, and the second naming did not prevent the third instance: **a lesson in a header is
+>   not a mechanism.** There is now ONE reader that every content flag calls, so a fourth flag
+>   is a call rather than a copy, and `tests/publication-guard.test.ts` pins it with a clean
+>   file alongside the planted one — without that control, a guard that refused every quoted
+>   flag on sight would pass too. The same report named `-F ... =@path` beside it and was
+>   **half right**: that reader matches the `=@` marker rather than the flag, so quoting the
+>   flag cannot hide it, measured both ways. Fixing that half would have been a change with no
+>   defect under it — which is why each half of a finding is measured separately.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

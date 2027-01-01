@@ -1230,3 +1230,47 @@ describe('the paren strip must not eat a name that OWNS its parens — 2027-01-0
     expect(run(`(gh gist create ${own('sub-still-works.md')})`).code).toBe(2);
   });
 });
+
+describe('every content flag goes through ONE reader — 2027-01-01', () => {
+  // Filed by review and confirmed by measurement. The quoted-flag fix was applied to the
+  // long body/notes flags and NOT to the sibling reader three lines from the end of the
+  // same function, so a quoted `--input` followed by a path -- ordinary quoting, no evasion
+  // -- published a planted key at exit 0 in both quote styles while the bare spelling
+  // blocked. Adding the instance instead of the rule is this file's house defect, and it
+  // recurred one commit after the header describing it. There is now one reader, and
+  // these cases exist so a fourth content flag cannot quietly get its own copy.
+  const PLANTED5 = `sb_secret_${'Dx4Mv8Kp1Tr6Yn3Qj9Ws2Bc7Hl5Gf0Ze8Ua1Ji4N'}`;
+  const planted = () => {
+    const q = join(dir, 'api-body.md');
+    writeFileSync(q, `${PLANTED5}\n`);
+    return q;
+  };
+  const cleanFile = () => {
+    const q = join(dir, 'api-clean.md');
+    writeFileSync(q, 'nothing secret here\n');
+    return q;
+  };
+
+  it('reads a double-quoted flag token', () => {
+    expect(run(`gh api -X POST repos/o/r/issues "--input" ${planted()}`).code).toBe(2);
+  });
+
+  it('reads a single-quoted flag token', () => {
+    expect(run(`gh api -X POST repos/o/r/issues '--input' ${planted()}`).code).toBe(2);
+  });
+
+  it('reads a quoted flag token with a quoted path', () => {
+    expect(run(`gh api -X POST repos/o/r/issues "--input" "${planted()}"`).code).toBe(2);
+  });
+
+  it('still allows the same shape when the file is clean', () => {
+    // The discriminator: the reader must be able to return the other answer, or the three
+    // blocks above would also pass on a guard that refuses every quoted flag on sight.
+    const r = run(`gh api -X POST repos/o/r/issues "--input" ${cleanFile()}`);
+    expect(r.code).toBe(0);
+  });
+
+  it('keeps the bare spelling working (control)', () => {
+    expect(run(`gh api -X POST repos/o/r/issues --input ${planted()}`).code).toBe(2);
+  });
+});
