@@ -143,12 +143,14 @@ END $$;
 -- In the metadata it can set only the fields listed here, which say how it got its result. Everything else there
 -- stays as it was: the engine trusts it to decide who may review a claim, which answer is right and what was already
 -- scored. Anything else an agent sends is dropped, so a new result field has to be added here first.
+-- substance_gate_event_id makes the engine skip scoring and peer review, so it stays only on a rejected task, and only
+-- when it names the engine's own record of this agent failing the gate on this task.
 CREATE FUNCTION public.fleet_update_task(p_id bigint, p_patch jsonb, p_if_status text DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 DECLARE
-  me text; v_running boolean;
+  me text; v_running boolean; v_gate text;
   v_own constant text[] := ARRAY['provider', 'provider_used', 'model_used', 'lessons_arm', 'lessons_sha256_prefix', 'quote_gate',
-    'substance_gate_event_id', 'substance_gate_failure', 'substance_gate_reasoning', 'substance_gate_outcome', 'declared_not_checked',
+    'substance_gate_failure', 'substance_gate_reasoning', 'substance_gate_outcome', 'declared_not_checked',
     'peer_verify', 'peer_verify_verdict', 'peer_verify_timeout_reason', 'low_certainty', 'delivery'];
 BEGIN
   IF p_patch->>'status' = 'pending' AND p_patch ? 'claimed_by' AND p_patch - ARRAY['status', 'claimed_by', 'claimed_at', 'result'] = '{}' THEN
@@ -168,15 +170,20 @@ BEGIN
     RAISE EXCEPTION 'status not allowed' USING ERRCODE = '42501';
   END IF;
   IF jsonb_typeof(p_patch->'metadata') NOT IN ('object', 'null') THEN RAISE EXCEPTION 'metadata must be an object' USING ERRCODE = '22023'; END IF;
+  SELECT g.id::text INTO v_gate FROM trinity_tasks t JOIN substance_gate_events g ON g.task_id = t.id AND g.agent_name = me AND g.passed IS FALSE
+    AND g.id::text = coalesce(p_patch->'metadata'->>'substance_gate_event_id', t.metadata->>'substance_gate_event_id')
+    WHERE t.id = p_id AND CASE WHEN p_patch ? 'status' THEN p_patch->>'status' ELSE t.status END = 'shadow_reject';
   UPDATE trinity_tasks t SET
     status              = CASE WHEN p_patch ? 'status' THEN p_patch->>'status' ELSE t.status END,
     result              = CASE WHEN p_patch ? 'result' THEN p_patch->>'result' ELSE t.result END,
     completed_at        = CASE WHEN p_patch ? 'completed_at' THEN (p_patch->>'completed_at')::timestamptz ELSE t.completed_at END,
     claimed_by          = CASE WHEN p_patch ? 'claimed_by' THEN NULL ELSE t.claimed_by END,
     claimed_at          = CASE WHEN p_patch ? 'claimed_by' THEN NULL ELSE t.claimed_at END,
-    metadata            = CASE WHEN jsonb_typeof(p_patch->'metadata') = 'object' THEN
-                            CASE WHEN jsonb_typeof(t.metadata) = 'object' THEN t.metadata ELSE '{}' END || coalesce(
-                            (SELECT jsonb_object_agg(k.key, k.value) FROM jsonb_each(p_patch->'metadata') k WHERE k.key = ANY (v_own)), '{}')
+    metadata            = CASE WHEN 'object' IN (jsonb_typeof(p_patch->'metadata'), jsonb_typeof(t.metadata)) THEN
+                            CASE WHEN jsonb_typeof(t.metadata) = 'object' THEN t.metadata - 'substance_gate_event_id' ELSE '{}' END
+                            || coalesce((SELECT jsonb_object_agg(k.key, k.value) FROM jsonb_each(CASE WHEN jsonb_typeof(p_patch->'metadata') = 'object'
+                                 THEN p_patch->'metadata' ELSE '{}' END) k WHERE k.key = ANY (v_own)), '{}')
+                            || CASE WHEN v_gate IS NULL THEN '{}' ELSE jsonb_build_object('substance_gate_event_id', v_gate) END
                           ELSE t.metadata END,
     artifact_url        = CASE WHEN p_patch ? 'artifact_url' THEN p_patch->>'artifact_url' ELSE t.artifact_url END,
     belief              = CASE WHEN p_patch ? 'belief' THEN (p_patch->>'belief')::numeric ELSE t.belief END,
@@ -200,7 +207,7 @@ BEGIN
   END IF;
   IF p->>'assigned_to' = me THEN RAISE EXCEPTION 'an agent cannot do a task it created' USING ERRCODE = '42501'; END IF;
   IF jsonb_typeof(v_meta) <> 'object' THEN RAISE EXCEPTION 'metadata must be an object' USING ERRCODE = '22023'; END IF;
-  v_meta := v_meta - ARRAY['peer_verification_queue_id', 'panel', 'repid_bridged', 'repid_bridged_at', 'independently_verified', 'graded_by', 'cosign', 'co_sign',
+  v_meta := v_meta - ARRAY['substance_gate_event_id', 'peer_verification_queue_id', 'panel', 'repid_bridged', 'repid_bridged_at', 'independently_verified', 'graded_by', 'cosign', 'co_sign',
     'reap_count', 'last_reaped_at', 'last_reaped_by'] || jsonb_build_object('created_by_agent', me);
   IF v_meta ? 'spawner_agent' THEN v_meta := v_meta || jsonb_build_object('spawner_agent', me); END IF;
   INSERT INTO trinity_tasks (title, description, task_type, assigned_to, priority, status, is_evergreen, parent_task_id, success_criteria, max_duration_minutes, metadata)

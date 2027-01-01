@@ -103,6 +103,7 @@ const SCHEMA = `
   CREATE TABLE agent_health_probes (id bigserial, agent_name text, ok boolean);
   CREATE TABLE agent_controls (agent_name text, enabled boolean, reason text);
   CREATE TABLE repid_score_events (id bigserial, agent_id uuid, delta int, created_at timestamptz, prompt_text text);
+  CREATE TABLE substance_gate_events (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), task_id bigint, agent_name text, passed boolean);
   CREATE TABLE trinity_kv_store (key text, value jsonb, updated_at timestamptz);
   INSERT INTO trinity_kv_store VALUES ('receipt_indexer_cursor:x', '1'), ('something_private', '2');
   CREATE TABLE trinity_hitl_requests (id uuid DEFAULT gen_random_uuid(), task_id bigint, agent_id text, reason text, context jsonb, status text, requested_at timestamptz);
@@ -284,6 +285,30 @@ describePg('an agent with its own database identity', () => {
     await update('mel', id, { metadata: {} });
     expect((await row(id)).metadata).toEqual({ ...given, provider: 'groq', peer_verify: { verdict: 'pass' } });
     expect((await update('mel', id, { metadata: [1] })).status).toBe(400);
+  });
+
+  it('can say its task failed the substance gate only with the record the engine made of that', async () => {
+    const gate = async (task_id: number, agent_name: string, passed: boolean) =>
+      (await one('INSERT INTO substance_gate_events (task_id, agent_name, passed) VALUES ($1, $2, $3) RETURNING id', [task_id, agent_name, passed])).id;
+    const noted = async (id: number) => (await row(id)).metadata?.substance_gate_event_id;
+    const id = await held('mel');
+    const real = await gate(id, 'trinity-mel', false);
+    const reject = (event: unknown) => update('mel', id, { status: 'shadow_reject', result: 'r', metadata: { substance_gate_event_id: event } });
+    for (const forged of [await gate(await held('mel'), 'trinity-mel', false), await gate(id, 'trinity-orch', false), await gate(id, 'trinity-mel', true),
+      `trinity_task_bridge_${id}`, '00000000-0000-0000-0000-000000000000', 7, null, { id: real }]) {
+      expect((await reject(forged)).status).toBe(200);
+      expect([forged, await noted(id)]).toEqual([forged, undefined]);
+    }
+    await reject(real);
+    expect(await noted(id)).toBe(real);
+    // A finished task is scored and reviewed as usual, whatever the gate said of an earlier try.
+    await update('mel', id, { status: 'done', metadata: { substance_gate_event_id: real } });
+    expect(await noted(id)).toBeUndefined();
+    await reject(real);
+    await update('mel', id, { status: 'done' });
+    expect(await noted(id)).toBeUndefined();
+    const made = (await rpc('mel', 'fleet_create_task', { p: { description: 'd', metadata: { substance_gate_event_id: real } } })).body;
+    expect(await noted(made)).toBeUndefined();
   });
 
   it('cannot create work that is already marked scored, checked or assigned for review', async () => {
