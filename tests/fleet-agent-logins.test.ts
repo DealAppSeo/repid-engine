@@ -310,8 +310,34 @@ describePg('an agent with its own database identity', () => {
     }
   });
 
+  it('cannot reopen, rewrite or let go of a task once it is finished', async () => {
+    for (const status of ['done', 'shadow_reject', 'verified']) {
+      const id = await held('mel', { status, result: 'r', belief: 0.5 });
+      for (const patch of [{ status: 'pending', claimed_by: null, claimed_at: null }, { status: 'failed' }, { status: 'doing' }, { result: 'better' }, { belief: 1 }, { metadata: { provider: 'x' } }]) {
+        expect([status, patch, (await update('mel', id, patch)).body === true]).toEqual([status, patch, false]);
+      }
+      expect(await row(id)).toMatchObject({ claimed_by: 'trinity-mel', status, result: 'r', metadata: null });
+    }
+  });
+
+  it('makes a known-answer task, which is never scored, only as the one due copy of a repeating one', async () => {
+    const last = new Date(Date.now() - 2 * 3600_000).toISOString();
+    const parent = await task({ is_evergreen: true, recurring_minutes: 60, last_spawned_at: last, metadata: { case_pool: 'p' } });
+    const plain = await task({ metadata: { case_pool: 'p' } });
+    const make = (p: object, metadata: object = { case_pool: 'p', case_id: 'c' }) => rpc('mel', 'fleet_create_task', { p: { description: 'd', parent_task_id: parent, metadata, ...p } });
+    expect((await make({})).status).toBe(403); // nobody took the slot, so the last copy still counts
+    expect((await rpc('mel', 'fleet_take_repeat_slot', { p_id: parent, p_last: last })).body).toBe(true);
+    for (const bad of [{ assigned_to: 'trinity-orch' }, { parent_task_id: plain }, { parent_task_id: null }]) expect([bad, (await make(bad)).status]).toEqual([bad, 403]);
+    expect((await make({}, { case_id: 'c' })).status).toBe(403);
+    expect((await make({}, { case_pool: 'other', case_id: 'c' })).status).toBe(403);
+    const both = await Promise.all([make({}), make({})]);
+    expect(both.map((r) => r.status).sort()).toEqual([200, 403]);
+    expect((await make({})).status).toBe(403);
+    expect((await row(both.find((r) => r.status === 200)!.body)).metadata).toEqual({ case_pool: 'p', case_id: 'c', created_by_agent: 'trinity-mel' });
+  });
+
   it('puts on new work only the notes agents use, and nothing the engine acts on', async () => {
-    const kept = { case_pool: 'p', case_id: 'c', spawned_from_evergreen: 1, parent_task_id: 2, handoff: { a: 1 }, test_tier: 'T2a', disputed_agent: 'trinity-orch' };
+    const kept = { spawned_from_evergreen: 1, parent_task_id: 2, handoff: { a: 1 }, test_tier: 'T2a', disputed_agent: 'trinity-orch' };
     const acted = { repid_bridged: true, repid_bridged_at: 'x', independently_verified: true, graded_by: 'engine', cosign: {}, peer_verification_queue_id: 1, panel: 'blind_2of3', panel_close_token: 't',
       contract_id: 1, last_reaped_by: 'trinity-orch', substance_gate_event_id: 'x', processedBy: 'trinity-orch', certainty: 1, hitl_resolved: true, delivery_contract: {}, made_up: 1 };
     const id = (await rpc('mel', 'fleet_create_task', { p: { description: 'd', metadata: { ...kept, ...acted } } })).body;

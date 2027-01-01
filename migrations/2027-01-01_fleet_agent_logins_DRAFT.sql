@@ -145,7 +145,8 @@ END $$;
 -- scored. Anything else an agent sends is dropped, so a new result field has to be added here first.
 -- substance_gate_event_id is left out on purpose: it makes the engine skip scoring and peer review, and agents report
 -- those records themselves. The record still names its task.
--- A task can be let go only to be redone or given up, never once finished: the score goes to whoever holds it.
+-- A task can be let go only to be redone or given up. Once finished it is closed to the agent: the engine scores what is
+-- there, for whoever holds it.
 CREATE FUNCTION public.fleet_update_task(p_id bigint, p_patch jsonb, p_if_status text DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 DECLARE
@@ -189,12 +190,13 @@ BEGIN
     disbelief           = CASE WHEN p_patch ? 'disbelief' THEN (p_patch->>'disbelief')::numeric ELSE t.disbelief END,
     uncertainty         = CASE WHEN p_patch ? 'uncertainty' THEN (p_patch->>'uncertainty')::numeric ELSE t.uncertainty END,
     verification_result = CASE WHEN p_patch ? 'verification_result' THEN p_patch->>'verification_result' ELSE t.verification_result END
-  WHERE t.id = p_id AND t.claimed_by = me AND t.status <> 'verified' AND (p_if_status IS NULL OR t.status = p_if_status);
+  WHERE t.id = p_id AND t.claimed_by = me AND t.status NOT IN ('done', 'shadow_reject', 'verified') AND (p_if_status IS NULL OR t.status = p_if_status);
   RETURN FOUND;
 END $$;
 
 -- New work for the queue. The creator recorded on it is always the caller. Of the metadata it keeps the notes agents
 -- use, listed here, and drops the rest: the engine acts on other fields, such as who gets the score.
+-- A task with a case_id is never scored, so that is allowed once per due slot of a repeating task, for whoever that is for.
 CREATE FUNCTION public.fleet_create_task(p jsonb) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
 DECLARE me text := fleet_acting_caller(); v_id bigint; v_meta jsonb := coalesce(nullif(p->'metadata', 'null'), '{}');
@@ -210,6 +212,14 @@ BEGIN
     WHERE k.key IN ('case_pool', 'case_id', 'case_category', 'ab', 'ab_arm', 'ab_experiment', 'spawned_from_evergreen', 'spawned_at', 'spawner_agent', 'spawner_phase',
       'parent_task_id', 'handoff', 'disputed_task_id', 'disputed_agent', 'test_tier', 'test_source', 'external_party_id', 'external_party_aware', 'adversarial_planted',
       'brain_provenance', 'patent_eligible', 'patent_classes', 'provenance_notes', 'provenance_tagged_at');
+  IF v_meta ? 'case_id' THEN
+    PERFORM 1 FROM trinity_tasks t WHERE t.id = (p->>'parent_task_id')::bigint AND t.is_evergreen AND t.metadata->'case_pool' = v_meta->'case_pool'
+      AND t.assigned_to IS NOT DISTINCT FROM p->>'assigned_to' AND t.last_spawned_at > now() - interval '5 minutes' FOR UPDATE;
+    IF NOT FOUND OR EXISTS (SELECT 1 FROM trinity_tasks c JOIN trinity_tasks t ON t.id = c.parent_task_id
+                            WHERE t.id = (p->>'parent_task_id')::bigint AND c.created_at >= t.last_spawned_at) THEN
+      RAISE EXCEPTION 'a known-answer task comes only from a repeating one that is due' USING ERRCODE = '42501';
+    END IF;
+  END IF;
   IF v_meta ? 'spawner_agent' THEN v_meta := v_meta || jsonb_build_object('spawner_agent', me); END IF;
   INSERT INTO trinity_tasks (title, description, task_type, assigned_to, priority, status, is_evergreen, parent_task_id, success_criteria, max_duration_minutes, metadata)
   VALUES (p->>'title', p->>'description', p->>'task_type', p->>'assigned_to', coalesce((p->>'priority')::int, 5), 'pending', false,
