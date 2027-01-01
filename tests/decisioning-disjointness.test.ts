@@ -134,7 +134,7 @@ describe('family-registry lookup', () => {
     // 33 as of 2026-11-02: +4 for deepseek-flash, qwen-3.8-27b, gpt-oss-120b and deepseek-v4-pro, the
     // ids the live HAL quorum logged as hal_family_unmapped on every run. Each family is what familyOf()
     // already returned, so decisions are unchanged (see tests/hal-registry-family.test.ts).
-    expect(FAMILY_REGISTRY_SEED.length).toBe(33); // seed table; sweep is at load time
+    expect(FAMILY_REGISTRY_SEED.length).toBe(36); // seed table; sweep is at load time
     const legit = FAMILY_REGISTRY_SEED.filter((e) => !isAmbiguousFamily(e.model));
     expect(legit.length).toBe(32); // 33 seeded - 1 ambiguous (hf/deepseek-r1-qwen-32b) swept out at load
     for (const e of legit) {

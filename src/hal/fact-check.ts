@@ -39,6 +39,7 @@ import { assertPromptEgressAllowed } from '../selfhost/egress-guard';
 // imports the HOISTED familyOf() declaration at load time; fact-check calls resolveFamily() only at
 // runtime (inside functions), never at module init. See familyOfResolved() for the fallback contract.
 import { resolveFamily } from '../decisioning/family-registry';
+import { applyFreeFirst, freeFirstOn, isResting, noteResult } from './free-first';
 // GROUND-TRUTH GATE — Trinity's own recorded facts, consulted after the quorum.
 // The external quorum demonstrably vetoes TRUE claims about our private systems
 // (measured 2026-08-13); see src/hal/ground-truth-gate.ts for the numbers.
@@ -117,6 +118,13 @@ export interface FactCheckProviderCfg {
    * one, so a family still gets one vote and a healthy voter costs no extra call.
    */
   standIn?: FactCheckProviderCfg;
+  /**
+   * The host that really answers, when `endpoint` is a gateway in front of it. Two seats on one upstream are one
+   * outage, so `independent_hosts` and the early return count this, not the gateway's address.
+   */
+  upstream?: string;
+  /** Extra request fields for this host (OpenRouter's data policy, a reasoning effort). Absent: the body is unchanged. */
+  extraBody?: Record<string, unknown>;
   /**
    * Which wire format this endpoint speaks. Absent ⇒ 'openai', so every existing entry and every
    * caller-supplied literal array is unchanged.
@@ -743,6 +751,7 @@ export function providerBody(cfg: FactCheckProviderCfg, deliverable: string, max
     // answers inside the budget. By family, so any host serving gpt-oss gets it; the classify voters
     // already send the same setting (free-votes.ts).
     ...(modelFamily(cfg.model) === 'gpt-oss' ? { reasoning_effort: 'low' } : {}),
+    ...(cfg.extraBody ?? {}),
   });
 }
 
@@ -1140,7 +1149,8 @@ export async function factCheck(
   // buildFactCheckProvidersWith:796), so flagUnmapped never ran and the field was theater. Now the
   // single resolution point ALWAYS runs the collector on `p.model`; the pre-tagged `.family` is still
   // honored for classification, but the unmapped set is authoritative regardless of entry path.
-  const voters = activeProviders.flatMap((p) => (p.standIn ? [p, p.standIn] : [p]));
+  const withStandIns = (p: FactCheckProviderCfg): FactCheckProviderCfg[] => [p, ...(p.standIn ? withStandIns(p.standIn) : [])];
+  const voters = activeProviders.flatMap(withStandIns);
   const familyByName = new Map(
     voters.map((p) => {
       const resolved = familyOfResolved(p.model, flagUnmapped); // always runs the collector
@@ -1165,27 +1175,41 @@ export async function factCheck(
    * off". See provider_health.stand_in for the measurement that made this necessary.
    */
   const standInStats = { attempted: 0, answered: 0, errored: 0, late: 0, skipped_aborted: 0, no_stand_in: 0 };
-  const callOne = async (p: FactCheckProviderCfg, signal?: AbortSignal, late?: ProviderVerdict): Promise<ProviderVerdict> => {
+  const freeFirst = freeFirstOn();
+  /** One host, unless it is resting: then it is not called, and its seat moves on with the reason on record. */
+  const askOne = async (p: FactCheckProviderCfg, signal?: AbortSignal, late?: ProviderVerdict): Promise<ProviderVerdict> => {
+    if (freeFirst && isResting(p)) {
+      return { provider: p.name, model: p.model, verdict: 'ERROR', confidence: 0, error: 'not asked: it refused recently and is left alone for now', latency_ms: 0 };
+    }
     const v = await queryProvider(p, deliverable, maxTokens, quorumId, opts.agentId, signal, late);
-    // Same three early returns as before, split only so each records WHY it returned. The
-    // conditions, their order and every return value are unchanged; nothing here can alter a verdict.
+    if (freeFirst) noteResult(p, v.verdict === 'ERROR' ? v.error : undefined);
+    return v;
+  };
+  const callOne = async (p: FactCheckProviderCfg, signal?: AbortSignal, late?: ProviderVerdict): Promise<ProviderVerdict> => {
+    let v = await askOne(p, signal, late);
+    // Same three early returns as before, split only so each records WHY it returned. A stand-in may have one of its
+    // own (HAL_FREE_FIRST); with a single stand-in this loop runs once, exactly as the straight line it replaces.
     if (v.verdict !== 'ERROR') return v;
     if (!p.standIn) { standInStats.no_stand_in += 1; return v; }
-    if (signal?.aborted) { standInStats.skipped_aborted += 1; return v; }
-    standInStats.attempted += 1;
-    const s = await queryProvider(p.standIn, deliverable, maxTokens, quorumId, opts.agentId, signal, late);
-    if (s.late) standInStats.late += 1;
-    else if (s.verdict === 'ERROR') standInStats.errored += 1;
-    else standInStats.answered += 1;
-    if (!s.late) stoodInFor.push(v);
-    return s;
+    for (let next: FactCheckProviderCfg | undefined = p.standIn; next && v.verdict === 'ERROR'; next = next.standIn) {
+      if (signal?.aborted) { standInStats.skipped_aborted += 1; return v; }
+      standInStats.attempted += 1;
+      const s = await askOne(next, signal, late);
+      if (s.late) standInStats.late += 1;
+      else if (s.verdict === 'ERROR') standInStats.errored += 1;
+      else standInStats.answered += 1;
+      if (s.late) return s;
+      stoodInFor.push(v);
+      v = s;
+    }
+    return v;
   };
   const settle = async (ps: FactCheckProviderCfg[]): Promise<ProviderVerdict[]> => {
     const s = await Promise.allSettled(ps.map((p) => callOne(p)));
     return s.map((r, i) => r.status === 'fulfilled' ? r.value
       : { provider: ps[i]!.name, model: ps[i]!.model, verdict: 'ERROR' as Verdict, confidence: 0, error: String((r as PromiseRejectedResult).reason), latency_ms: 0 });
   };
-  const endpointByName = new Map(voters.map((p) => [p.name, p.endpoint]));
+  const endpointByName = new Map(voters.map((p) => [p.name, p.upstream ? `https://${p.upstream}` : p.endpoint]));
   const hostOf = (name: string): string => {
     const ep = endpointByName.get(name);
     if (!ep) return name; // unknown endpoint counts as its own host — never collapse an unknown
@@ -2700,8 +2724,11 @@ export function buildFactCheckProvidersWith(enabled: FactCheckProviderEnable): F
   // fallback + hal_family_unmapped log for unknowns (never throws). Providers that already declared a
   // .family above keep it.
   for (const p of out) if (!p.family) p.family = familyOfResolved(p.model);
+  // HAL_FREE_FIRST (default off): free hosts first for every seat, the billed one last. Not under a local base, which
+  // exists to keep every prompt on one box.
+  const panel = freeFirstOn() && !localBase ? applyFreeFirst(out) : out;
   // LLM_DISABLED_PROVIDERS wins over every enable flag and over key-presence backfill.
-  return out.filter((p) => !isProviderDisabled(p.name));
+  return panel.filter((p) => !isProviderDisabled(p.name));
 }
 
 /**
