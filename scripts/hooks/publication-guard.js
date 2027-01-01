@@ -395,27 +395,42 @@ const GIST_VALUE_FLAGS = new Set(['-d', '--desc', '-f', '--filename']);
  * like does not have to be made: the flags' fail-CLOSED direction holds here too, and
  * `gh gist create -d "my description" f.md` still passes. A test pins both halves.
  *
- * Stops at a shell operator, so `gh gist create f.md | tee log` does not treat `tee`
- * and `log` as files nobody can read.
+ * Each run stops at a shell operator, so `gh gist create f.md | tee log` does not treat
+ * `tee` and `log` as files nobody can read.
+ *
+ * ── AND "THE FIRST ONE" WAS A FAIL-OPEN [2027-01-01] ─────────────────────────────
+ * This took the FIRST `gh gist create` and stopped at the next operator, so the second
+ * gist of `gh gist create a.md && gh gist create b.md` was never scanned; and it required
+ * a bare `gh` token, which `(gh ...` is not. Both published a file unread. Strix raised
+ * both while ruling them out as non-security; they were still fail-opens, so they are
+ * fixed here. EVERY occurrence is scanned now, and shell punctuation around a token is
+ * stripped before matching — a rule over a position, not one case.
+ *
+ * Still not covered, deliberately and out loud: a gist nested inside another shell
+ * (`bash -c "gh gist create f.md"`) arrives as ONE quoted token, and finding it would
+ * mean parsing a shell inside a shell. The command matcher does not see it either.
  */
 function gistPositionals(toks) {
-  let i = toks.findIndex(
-    (t, k) =>
-      t.v === 'gh' && toks[k + 1]?.v === 'gist' && toks[k + 2]?.v === 'create' && !t.q,
-  );
-  if (i === -1) return [];
+  // `(gh`, `{gh`, `;gh` are all the command; a filename keeps its own punctuation, but a
+  // trailing `)` closing a subshell does not belong to it. Mis-stripping only makes a
+  // path unreadable, which fails CLOSED, so the safe end is unchanged either way.
+  const bare = (t) => (t.q ? t.v : t.v.replace(/^[(){};&|]+/, '').replace(/\)+$/, ''));
   const out = [];
-  for (i += 3; i < toks.length; i++) {
-    const t = toks[i];
-    if (isOperator(t)) break;
-    if (t.v === '-') continue; // stdin
-    if (t.v.startsWith('--') && t.v.includes('=')) continue; // --desc=x carries its value
-    if (GIST_VALUE_FLAGS.has(t.v)) {
-      i += 1; // its value is prose, not a path
-      continue;
+  for (let k = 0; k + 2 < toks.length; k++) {
+    if (bare(toks[k]) !== 'gh') continue;
+    if (toks[k + 1].v !== 'gist' || toks[k + 2].v !== 'create') continue;
+    for (let i = k + 3; i < toks.length; i++) {
+      const t = toks[i];
+      if (isOperator(t)) break;
+      if (t.v === '-') continue; // stdin
+      if (t.v.startsWith('--') && t.v.includes('=')) continue; // --desc=x carries its value
+      if (GIST_VALUE_FLAGS.has(t.v)) {
+        i += 1; // its value is prose, not a path
+        continue;
+      }
+      if (t.v.startsWith('-')) continue; // boolean flag
+      out.push(bare(t));
     }
-    if (t.v.startsWith('-')) continue; // boolean flag
-    out.push(t.v);
   }
   return out;
 }
@@ -446,6 +461,13 @@ function gistPositionals(toks) {
  *                                reading a field assignment as a path would fail closed
  *                                on every ordinary `gh api -F body=text`.
  *   5. `gh gist create` positionals — see `gistPositionals`.
+ *
+ * Each of 3 and 4 is read in BOTH spellings gh accepts: spaced (`-F path`) and attached
+ * (`-Fpath`, `-Fkey=@path`). Reading only the spaced one published a file unread while
+ * this list already claimed `-F` — measured 2027-01-01, exit 0 against a planted key with
+ * the spaced controls at 2. A spelling the tool accepts and the guard does not is rule
+ * 2's half-wired mechanism, and it is the SECOND time this list was too generous, which
+ * is the argument for probing a claim rather than writing it more carefully.
  *
  * ── WHAT IS STILL NOT SCANNED, STATED RATHER THAN IMPLIED ─────────────────────────
  * `-` means stdin, and stdin is captured only when it is a HEREDOC in the same command
@@ -495,6 +517,19 @@ function gatherText(cmd) {
         take(v, name);
         consume();
       }
+      continue;
+    }
+
+    // 3b: the same short flags with their value ATTACHED. gh's flag parser accepts
+    // `-Fnotes.md` exactly as `-F notes.md`, and `-Fbody=@notes.md` exactly as the spaced
+    // form — so reading only the spaced spelling published a file unread while the header
+    // claimed `-F` was covered. Found by probing Strix's ruled-out list, 2027-01-01.
+    const attached = /^-([Ff])(.+)$/.exec(toks[i].v);
+    if (attached) {
+      const rest = attached[2];
+      const at = rest.match(/^[^=]+=@(.+)$/);
+      if (at) take(at[1], `-${attached[1]} @file`);          // gh api: -Fkey=@path
+      else if (attached[1] === 'F' && !rest.includes('=')) take(rest, '-F'); // -Fpath
       continue;
     }
 

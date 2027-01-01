@@ -112,7 +112,21 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   and these were reported clean instead. **A control that answers about something it
 >   never opened is worse than no control, because it stops you looking.** Still not
 >   scanned, deliberately: content piped into `-` (the producing command could be
->   anything) and the `gh gist new` alias, which the command matcher does not recognise.
+>   anything), the `gh gist new` alias, which the command matcher does not recognise, and
+>   a command nested inside another shell (`bash -c "gh gist create f.md"`), which would
+>   need a shell parsed inside a shell.
+>   **"Every content source" was itself too strong for two more rounds** — the same
+>   sentence, wrong twice in the safe-looking direction, which is why it is dated. It read
+>   only the SPACED spelling of a flag, so `-Fnotes.md` and `-Fbody=@notes.md` (which gh's
+>   parser accepts exactly as the spaced form) published a file unread; and it took the
+>   FIRST `gh gist create` only, so the second gist of `a && b`, and `(gh ...` in a
+>   subshell, went unscanned. All four measured as exit 0 against a planted key with the
+>   controls at 2. A spelling of a flag that the tool accepts and the guard does not is
+>   the half-wired mechanism of LESSONS rule 2: coverage claimed, not delivered. Fixed by
+>   matching a RULE — every occurrence, punctuation stripped, attached values read — not
+>   a position. Found by probing the items a security review had listed as ruled out:
+>   "not a security boundary" is a verdict about exploitability, not about whether the
+>   thing works.
 >   **Writing a PR body ABOUT these flags is safe again.** The first fix matched flags by
 >   regex over the raw command, so a body that merely MENTIONED one (`--body "we now read
 >   -F nope.md too"`) was parsed as carrying it and refused — and the old `--body-file`

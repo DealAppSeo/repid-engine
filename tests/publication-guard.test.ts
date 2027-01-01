@@ -500,3 +500,81 @@ describe('a << inside QUOTES is not a heredoc opener — fail-open found 2027-01
     expect(r.code).toBe(2);
   });
 });
+
+describe('every gist command in the line, not just the first — fail-open 2027-01-01', () => {
+  // gistPositionals found the FIRST `gh gist create` and stopped at the next shell
+  // operator, so a second gist on the same line was never scanned; and the command match
+  // required a bare `gh` token, which `(gh ...` is not. Both published a file unread.
+  // Raised by Strix as a ruled-out (non-security) finding; it is still a fail-open.
+  const planted = () => {
+    const p = join(dir, `gist-${Math.random().toString(36).slice(2)}.md`);
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    return p;
+  };
+
+  it('scans a single gist positional (control)', () => {
+    expect(run(`gh gist create ${planted()}`).code).toBe(2);
+  });
+
+  it('scans the SECOND gist of two joined by &&', () => {
+    const clean = join(dir, 'gist-clean.md');
+    writeFileSync(clean, 'nothing here\n');
+    expect(run(`gh gist create ${clean} && gh gist create ${planted()}`).code).toBe(2);
+  });
+
+  it('scans a gist inside subshell parens', () => {
+    expect(run(`(gh gist create ${planted()})`).code).toBe(2);
+  });
+
+  it('scans a gist after cd and after a semicolon', () => {
+    expect(run(`cd /tmp && gh gist create ${planted()}`).code).toBe(2);
+    expect(run(`echo hi ; gh gist create ${planted()}`).code).toBe(2);
+  });
+});
+
+describe('short flags with the value ATTACHED — fail-open 2027-01-01', () => {
+  // gh's flag parser accepts `-Fnotes.md` exactly as `-F notes.md`, and
+  // `-Fbody=@notes.md` exactly as `-F body=@notes.md`. The parser read only the spaced
+  // forms, so the attached ones published a file unread — while the header claimed `-F`
+  // was covered. A claim that holds for one spelling of a flag is rule 2's half-wired
+  // mechanism: it stops you looking.
+  const planted = (name: string) => {
+    const p = join(dir, name);
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    return p;
+  };
+
+  it('reads -F with the path attached', () => {
+    expect(run(`gh pr create --title t -F${planted('attached-f.md')}`).code).toBe(2);
+  });
+
+  it('reads gh api -F with key=@path attached', () => {
+    const p = planted('attached-field.md');
+    expect(run(`gh api -X POST repos/o/r/x -Fbody=@${p}`).code).toBe(2);
+  });
+
+  it('still reads both spaced forms (control)', () => {
+    expect(run(`gh pr create --title t -F ${planted('spaced-f.md')}`).code).toBe(2);
+    const p = planted('spaced-field.md');
+    expect(run(`gh api -X POST repos/o/r/x -F body=@${p}`).code).toBe(2);
+  });
+
+  it('does not treat -f NAME as a path (gist --filename takes a name)', () => {
+    // Over-reading here would block a clean publish, so the asymmetry is deliberate.
+    expect(run(`gh gist create - -fmyname.txt <<'BODY'\nordinary notes\nBODY`).code).toBe(0);
+  });
+});
+
+describe('behaviour Strix raised that is CORRECT, pinned so nobody "fixes" it', () => {
+  it('treats a quoted token that IS a flag as a flag — gh sees the same argv', () => {
+    // Quoting affects shell word-splitting, not gh's own flag parsing: argv carries
+    // `--body-file`, so gh reads the flag and the file publishes. Reading it is right.
+    const p = join(dir, 'quoted-flag.md');
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    expect(run(`gh pr create --title t "--body-file" ${p}`).code).toBe(2);
+  });
+
+  it('blocks a relative path it cannot resolve after cd — fail-CLOSED is the safe end', () => {
+    expect(run('gh pr create --title t --body-file some-relative-name.md').code).toBe(2);
+  });
+});
