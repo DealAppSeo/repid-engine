@@ -694,6 +694,32 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   The list is left as a list, said out loud rather than dressed up: `--body-file` and
 >   `--notes-file` are the only long content flags the CLI documents, so a rule would have no
 >   defect under it today, and a third flag arriving is the event that changes that.
+>   **A FOURTH, AND THE HARDER SUB-CLASS: TRUE WHEN WRITTEN, FALSIFIED BY MY OWN LATER
+>   COMMITS** [MEASURED 2027-01-01, filed by the same reviewer against `30fff02`]. The body
+>   said flags were *read from tokens and matched as whole tokens*, which the exact-token
+>   matcher did do — until the merge with main and the quoted-flag fixes replaced it with
+>   regex matching over the command text plus the quote-mask filter. The sentence stayed, and
+>   it is **backwards about the rule that replaced it**: a quoted flag beginning its own run is
+>   deliberately read as REAL, because treating it as prose was the measured fail-open
+>   `"--body-file" notes.md`. **Nothing was invented to flatter the branch — the code moved and
+>   the prose did not**, which is rule 10 and is why a stale description of a control is worse
+>   than none: it sends a reader to a mechanism that no longer covers what they think it does.
+>   **`gh gist edit` HAS TWO CONTENT SOURCES THIS GUARD NEVER LEARNED, AND THE HALF IT BLOCKS
+>   IT BLOCKS BY ACCIDENT** [MEASURED 2027-01-01; NOT pinned by any test, so read this as a
+>   recorded gap and not as coverage]. `--add <file>` publishes a local file, and the SECOND
+>   positional replaces a gist file from one (`gist edit <id> -f hello.py hello.py`, from gh's
+>   own help). `POSITIONAL` gives `gist` a skipFirst of 0, right for `create` whose first
+>   positional IS the file and wrong for `edit` whose first positional is the gist ID. Measured
+>   over 7 spellings with a clean control each: HEAD 5/7, main 5/7, `7586315` 1/7 — so
+>   **PRE-EXISTING, and the coverage arrived with the gate rewrite rather than by design**. The
+>   two that publish a planted key at exit 0 are the ATTACHED spellings, `--add=<file>` and
+>   `-a<file>`, ordinary pflag usage with no evasion in it. The space-separated forms block only
+>   because the positional reader does not know the flag takes a value, over-reads the next
+>   token as a positional and resolves it; attached spellings leave no token to over-read.
+>   **Coverage that depends on a reader's mistake is not coverage** — it is a green reading
+>   that measures something other than what you think, and it disappears the moment that
+>   reader is made correct about flag values. Found in a review's STATUS LINE, not in a filed
+>   finding: the thing it was probing was worth probing myself.
 >   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
 >   comment is still read, so a publish that the shell would never perform is refused. It is
 >   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —
