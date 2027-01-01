@@ -261,3 +261,156 @@ describe('CURRENT-FORMAT SUPABASE KEYS — the gap measured 2027-01-01', () => {
     expect(r.code).toBe(0);
   });
 });
+
+/**
+ * THE CONTENT SOURCES THE GUARD NEVER READ — measured 2027-01-01.
+ *
+ * `gatherText` read exactly one file flag, the body one. But `PUBLISHING` also matches
+ * `gh release create` and `gh gist create`, whose content arrives by a different route:
+ * `--notes-file <path>` and a positional path. For those two the guard matched the
+ * command, scanned only the command TEXT, found nothing, and exited 0.
+ *
+ * That is worse than an uncovered command. The header promises this guard fails CLOSED
+ * on a body file it cannot read — "we cannot scan what we cannot read, and the cost of
+ * guessing wrong is a published key". For `--notes-file` it did not look at all, so
+ * instead of refusing it returned a confident ALLOWED: silent, and in the safe-looking
+ * direction. Found while fixing the Supabase key formats (#1662); Strix raised the same
+ * question on that PR and correctly scoped it out, since that change altered which
+ * PATTERNS are recognised, not which SOURCES are read.
+ *
+ * The body-file cases earlier in this file are the positive controls: they prove the
+ * instrument blocks when it reads the content, so a 0 here is a finding, not a broken
+ * probe.
+ */
+describe('content sources other than the body file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  it('reads a release notes file, as it already read the PR body file', () => {
+    const f = join(dir, 'notes.md');
+    writeFileSync(f, `## What changed\n\nthe value is ${planted}\n`);
+    const { code, stderr } = run(`gh release create v1.2.3 --notes-file ${f}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/BLOCKED/);
+    expect(stderr).toMatch(/sb_secret_/);
+  });
+
+  it('reads a notes file written with an = separator', () => {
+    const f = join(dir, 'notes-eq.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh release create v1 --notes-file=${f}`).code).toBe(2);
+  });
+
+  it('FAILS CLOSED on a notes file it cannot read, as it does for the body one', () => {
+    const { code, stderr } = run(`gh release create v1 --notes-file ${join(dir, 'nope.md')}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/cannot scan what this would publish/);
+  });
+
+  it('still allows a release whose notes file is clean', () => {
+    const f = join(dir, 'clean-notes.md');
+    writeFileSync(f, '## What changed\n\nOrdinary release notes, no credentials.\n');
+    expect(run(`gh release create v1 --notes-file ${f}`).code).toBe(0);
+  });
+
+  it('reads the file a gist would publish, named positionally', () => {
+    const f = join(dir, 'leak.txt');
+    writeFileSync(f, `the value is ${planted}\n`);
+    const { code, stderr } = run(`gh gist create ${f}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/sb_secret_/);
+  });
+
+  it('still allows a gist of a clean file', () => {
+    const f = join(dir, 'clean-gist.txt');
+    writeFileSync(f, 'console.log("hello");\n');
+    expect(run(`gh gist create ${f}`).code).toBe(0);
+  });
+
+  it('does not treat a gist FLAG as a file to read', () => {
+    // `--public` is not a path. A guard that globbed every argument would fail closed
+    // on it forever, and a guard that cries wolf gets switched off.
+    const f = join(dir, 'clean-gist.txt');
+    writeFileSync(f, 'console.log("hello");\n');
+    expect(run(`gh gist create --public ${f}`).code).toBe(0);
+  });
+
+  it('does not fail closed on a gist naming no file at all', () => {
+    // `gh gist create` with only stdin or a flag has no path to resolve; the command
+    // text is still scanned, so this is a pass-through, not a blind spot.
+    expect(run('gh gist create --help').code).toBe(0);
+  });
+});
+
+/**
+ * `gh api` takes its body from a file too — measured 2027-01-01, in the same pass.
+ *
+ * `PUBLISHING` has always matched `gh api … -X POST`, and the guard blocks a value
+ * written inline there. But the REST way to post a long body is `-F body=@file` or
+ * `--input file`, and neither was read: the positive control (inline value, same
+ * command) exited 2 while both file forms exited 0.
+ *
+ * Fixed in the same change as `--notes-file` rather than recorded as a known limit,
+ * because it is one function, one defect class, and a measured hole in a guard whose
+ * whole subject is unread content sources.
+ *
+ * `@` is gh's own "read this field from a file" marker, so the rule keys on that rather
+ * than on the field being named `body` — a comment posted as `-F note=@file` publishes
+ * exactly as far.
+ */
+describe('gh api bodies that come from a file', () => {
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const ENDPOINT = 'repos/o/r/issues/1/comments';
+
+  it('blocks the value written inline (the positive control)', () => {
+    expect(run(`gh api ${ENDPOINT} -X POST -f body='the value is ${planted}'`).code).toBe(2);
+  });
+
+  it('reads a field whose value is @file', () => {
+    const f = join(dir, 'api-body.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    const { code, stderr } = run(`gh api ${ENDPOINT} -X POST -F body=@${f}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/sb_secret_/);
+  });
+
+  it('reads @file on a field not called body', () => {
+    const f = join(dir, 'api-note.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh api ${ENDPOINT} -X POST -F note=@${f}`).code).toBe(2);
+  });
+
+  it('reads the long --field and --raw-field spellings', () => {
+    const f = join(dir, 'api-long.md');
+    writeFileSync(f, `the value is ${planted}\n`);
+    expect(run(`gh api ${ENDPOINT} -X POST --field body=@${f}`).code).toBe(2);
+    expect(run(`gh api ${ENDPOINT} -X POST --raw-field body=@${f}`).code).toBe(2);
+  });
+
+  it('reads --input', () => {
+    const f = join(dir, 'api-input.json');
+    writeFileSync(f, JSON.stringify({ body: `the value is ${planted}` }));
+    expect(run(`gh api ${ENDPOINT} -X POST --input ${f}`).code).toBe(2);
+  });
+
+  it('FAILS CLOSED on an --input file it cannot read', () => {
+    const { code, stderr } = run(`gh api ${ENDPOINT} -X POST --input ${join(dir, 'gone.json')}`);
+    expect(code).toBe(2);
+    expect(stderr).toMatch(/cannot scan what this would publish/);
+  });
+
+  it('does not choke on --input - (stdin), which the heredoc already captured', () => {
+    expect(run(`gh api ${ENDPOINT} -X POST --input - `).code).toBe(0);
+  });
+
+  it('still allows a clean api body from a file', () => {
+    const f = join(dir, 'api-clean.md');
+    writeFileSync(f, 'Thanks — merged.\n');
+    expect(run(`gh api ${ENDPOINT} -X POST -F body=@${f}`).code).toBe(0);
+  });
+
+  it('does not read a field whose value is an ordinary string', () => {
+    // `-f body=text` has no `@`, so there is no file; a guard that treated every field
+    // value as a path would fail closed on every inline comment.
+    expect(run(`gh api ${ENDPOINT} -X POST -f body=thanks`).code).toBe(0);
+  });
+});

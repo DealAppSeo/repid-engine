@@ -102,6 +102,20 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   not blocked: it is public by design and ships in browser bundles.
 >   **Three controls recognising the old format is not three controls.** They were not
 >   independent — one prefix list and one scanner — and nothing said so out loud.
+>   **It also reads MORE THAN ONE content source as of 2027-01-01, and did not before.**
+>   Two questions live in that hook — which commands publish, and where their text comes
+>   from — and only the first was kept current. It matched `gh release create`,
+>   `gh gist create` and `gh api -X POST` from the start, while reading exactly one flag,
+>   `--body-file`. So a release's notes file, a gist's file and a `-F body=@file` were
+>   matched as publishes, scanned as command text, and allowed: **not a gap in coverage
+>   but a false one**, since the hook promises in its own header to fail CLOSED on a body
+>   it cannot read, and for those it did not look at all. Measured, with `--body-file` as
+>   the positive control. It now reads `--notes-file`, gist positionals, `name=@path`
+>   fields and `--input`. What it cannot see is content named nowhere in the command — a
+>   wrapper, an env var, another process's pipe — which is the shape of the hook, not a
+>   to-do. **Ask of any scanner: which SOURCES does it open, not only which SHAPES does
+>   it know.** Both halves go stale, and the source half goes stale silently against the
+>   command list in the same file.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

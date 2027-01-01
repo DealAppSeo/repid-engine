@@ -60,6 +60,54 @@
  * now carries an explicit rule, which covers the range scan and the resident-secrets
  * tree scan together.
  *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * ADDED 2027-01-01 — THE CONTENT SOURCES IT READS, WHICH WERE NOT THE ONES IT MATCHED
+ * ════════════════════════════════════════════════════════════════════════════════
+ * Two separate questions live in this file, and until now only one was kept current:
+ * WHICH COMMANDS publish (`PUBLISHING`) and WHERE THEIR TEXT COMES FROM (`gatherText`).
+ * `PUBLISHING` matched `gh release create` and `gh gist create` from the first commit.
+ * `gatherText` read one flag, `--body-file`. So for those two the guard matched the
+ * command, scanned the command TEXT, found nothing and exited 0 — while the notes file
+ * or the gist file went out unread.
+ *
+ * That is worse than an uncovered command, and the reason is the promise made below:
+ * this guard FAILS CLOSED on a body file it cannot read. For `--notes-file` it did not
+ * look at all, so it did not refuse — it returned a confident ALLOWED. Silent, and in
+ * the safe-looking direction: a reader of the fail-closed section would reasonably
+ * believe release notes were covered.
+ *
+ * Measured by driving this hook with one planted synthetic value per run:
+ *   `gh pr create --body-file`        → 2   (the positive control: reading works)
+ *   `gh issue create --body-file`     → 2
+ *   `gh release create --notes-file`  → 0   ← the gap
+ *   `gh gist create <path>`           → 0   ← the gap
+ * Now 2 for all four. Found while adding the Supabase key formats above; Strix raised
+ * the same question on that PR (#1662) and was right to scope it out, since that change
+ * altered which PATTERNS are recognised, not which SOURCES are read. Two gaps of the
+ * same silent shape, one level apart: the pattern list had gone stale against the
+ * vendor, the source list against this file's own `PUBLISHING`.
+ *
+ * The flags and the gist path are handled DIFFERENTLY on purpose; the asymmetry is
+ * argued at `gatherText`, not here, because it is a cry-wolf judgement rather than a
+ * pattern. Nine ordinary clean publishing commands were measured for false blocks,
+ * including flag values that look like paths (`--filename hi.js`, `--desc 'prose'`):
+ * zero.
+ *
+ * `gh api` was the third source, found by measuring the limit this section first
+ * claimed rather than asserting it. `PUBLISHING` matches `gh api … -X POST`, and the
+ * REST way to post a long body is `-F body=@file` or `--input file`; with the inline
+ * value on the same command as the control, inline exited 2 and both file forms exited
+ * 0. Now read as well. Three sources, one defect: the guard knew which commands
+ * publish and did not know where their text came from.
+ *
+ * THE SOURCES READ, as of this date: `--body-file`, `--notes-file`, a `gh gist create`
+ * positional path, any `gh api` field written `name=@path`, and `gh api --input`. A
+ * heredoc is captured already, because the command text is itself scanned. What is
+ * NOT read is any route that hands over content without naming it in the command —
+ * a wrapper script, an env var, a file piped in by another process. Those are out of
+ * reach of a hook that sees one command string, which is a boundary of the design and
+ * not a gap to be closed here.
+ *
  * CANNOT reliably block: "internal metrics" as prose. A row count in a sentence is
  * indistinguishable from any other number, and a regex broad enough to catch it would
  * fire on every honest engineering claim and be switched off within a week — the same
@@ -202,25 +250,103 @@ function resolveCandidate(raw) {
   return candidates.find((c) => existsSync(c)) ?? null;
 }
 
+/**
+ * Flags whose value is a PATH holding the text that would be published.
+ *
+ * ADDED 2027-01-01: `--notes-file`. `PUBLISHING` has matched `gh release create` since
+ * this file was written, but `gatherText` read only `--body-file`, so a release's notes
+ * were matched as a publish and then scanned only as command text. Measured: a planted
+ * `sb_secret_` value in a notes file exited 0 while the same value in a `--body-file`
+ * exited 2.
+ *
+ * A LIST, not one alternation, so adding the next flag is a one-word change — and
+ * deliberately a list of flags rather than "any argument ending in .md", which would
+ * read files the command never publishes.
+ */
+const BODY_FILE_FLAGS = ['--body-file', '--notes-file'];
+
+/** Split a command into shell-ish tokens, keeping a quoted run together. */
+function tokenize(cmd) {
+  return cmd.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+}
+
+const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
+
 function gatherText(cmd) {
   const parts = [cmd];
   const notes = [];
-  for (const m of cmd.matchAll(/--body-file[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
-    const raw = m[1].replace(/^['"]|['"]$/g, '');
-    if (raw === '-') continue; // stdin: already in the heredoc, captured above
+
+  /** Add one named file's contents to the scanned text, or record why we could not. */
+  const readInto = (label, raw) => {
+    if (raw === '-') return; // stdin: already in the heredoc, captured above
     const found = resolveCandidate(raw);
     if (!found) {
       // FAIL CLOSED. We cannot scan what we cannot read, and the cost of guessing
-      // wrong is a published key.
-      notes.push(`--body-file ${raw} could not be read`);
-      continue;
+      // wrong is a published key. Note that OUR failure to resolve a path does not
+      // mean `gh` will fail too — it resolves MSYS forms differently — so an
+      // unreadable file flag is a refusal, never a shrug.
+      notes.push(`${label} ${raw} could not be read`);
+      return;
     }
     try {
       parts.push(readFileSync(found, 'utf8'));
     } catch (e) {
-      notes.push(`--body-file ${raw} unreadable: ${e.message}`);
+      notes.push(`${label} ${raw} unreadable: ${e.message}`);
+    }
+  };
+
+  for (const flag of BODY_FILE_FLAGS) {
+    const re = new RegExp(`${flag}[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
+    for (const m of cmd.matchAll(re)) readInto(flag, unquote(m[1]));
+  }
+
+  // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to
+  // key on; before 2027-01-01 the file was never opened.
+  //
+  // This branch is deliberately NOT fail-closed when a token does not resolve, and the
+  // asymmetry with the flags above is the whole design. A bare token may be a flag's
+  // value (`--desc "ship it"`) rather than a path, and refusing every publish over an
+  // unrecognised word is the cry-wolf failure this file's header warns about: the guard
+  // gets switched off, and after that the real key gets through. The residual risk is
+  // bounded — a path neither we nor `gh` can read publishes nothing, because `gh`
+  // refuses the gist itself. A token that DOES resolve and then fails to read is a
+  // different thing: a real file we cannot scan, so that one refuses.
+  const toks = tokenize(cmd);
+  const gistAt = toks.findIndex((t, i) => t === 'gist' && toks[i + 1] === 'create');
+  if (gistAt !== -1) {
+    for (const t of toks.slice(gistAt + 2)) {
+      if (t.startsWith('-')) continue;
+      const raw = unquote(t);
+      const found = resolveCandidate(raw);
+      if (!found) continue;
+      try {
+        parts.push(readFileSync(found, 'utf8'));
+      } catch (e) {
+        notes.push(`gist file ${raw} unreadable: ${e.message}`);
+      }
     }
   }
+
+  // `gh api` is matched by PUBLISHING via its `-X POST` arm, and the REST way to post a
+  // long body is to hand it a FILE: `-F body=@notes.md`, or `--input payload.json`.
+  // Neither was read before 2027-01-01 — measured, with the inline value on the same
+  // command as the positive control: inline exited 2, both file forms exited 0.
+  //
+  // Keyed on gh's own `@` marker rather than on the field being named `body`, because
+  // `-F note=@file` publishes exactly as far, and an exact list of field names is the
+  // kind that fails OPEN for the next name (LESSONS rule 4). A field whose value has no
+  // `@` is not a file and is left alone, so an ordinary inline comment is never refused.
+  // Matching the `name=@path` token rather than the flag covers the attached shorthand
+  // (`-Fbody=@f`) that pflag accepts as readily as the spaced form.
+  if (/\bgh\s+api\b/.test(cmd)) {
+    for (const m of cmd.matchAll(/(?:^|[\s'"])([A-Za-z_][\w.\[\]-]*)=@([^\s'"]+)/g)) {
+      readInto(`gh api field ${m[1]}=@`, m[2]);
+    }
+    for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
+      readInto('--input', unquote(m[1]));
+    }
+  }
+
   return { text: parts.join('\n'), unreadable: notes };
 }
 
