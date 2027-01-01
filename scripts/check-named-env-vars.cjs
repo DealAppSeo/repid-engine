@@ -91,6 +91,8 @@ const ALLOWLIST = {
     'Shadow ruler-persistence flag (default OFF), read as envTrue("HAL_PERSIST_RULER") -> process.env[name] in src/services/hal-validation-runner.ts; generator only captures literal process.env.NAME so it misses the indirection.',
   ONLY_ATTESTATIONS_LEAVE:
     'Read as env.ONLY_ATTESTATIONS_LEAVE inside the one shared reader (src/selfhost/egress-guard.ts, #1177), which takes env as a parameter; generator only captures literal process.env.NAME.',
+  GH_DEBUG:
+    "The gh CLI's own variable, named in a tests/publication-guard.test.ts comment only to record HOW a measurement was taken: GH_DEBUG=api prints the request line before it is sent, which is how gh's implicit POST was confirmed without attempting a write. Nothing here reads it.",
   PROVER_AUTH_TOKEN:
     'The prover\'s own variable (DealAppSeo/HyperDAG-core services/zkp-postcard). Named in src/config/prover.ts only to say it must hold the same value as ZKP_SERVICE_TOKEN.',
   CLASSIFY_FREE_VOTES:

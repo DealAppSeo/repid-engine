@@ -1195,14 +1195,120 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
     });
 
     it('the table is a table, so a new subcommand is a row and not a regex', () => {
+      // Pinned as an EXACT set on purpose, the same argument as this repo's other
+      // ratchets: adding a noun should be a deliberate act with a measurement behind it,
+      // not something that drifts in. When this goes red, the question to answer is
+      // "was that row verified against gh's help?", and then update the list.
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
         'api',
         'gist',
         'issue',
         'pr',
+        'project',
         'release',
+        'repo',
+        'workflow',
       ]);
       expect(guard.PUBLISHING_SUBCOMMANDS['api']).toEqual([]);
+    });
+  });
+});
+
+describe('the gate asks what the command DOES, not how it is spelt', () => {
+  // Added 2027-01-01 after a reviewer probed this very surface and the probe found gaps
+  // in the FIX above, not only in the code it replaced. Each case was ALLOWED by the
+  // first version of the subcommand table.
+  let body: string;
+  beforeAll(() => {
+    body = join(dir, 'gate2-body.md');
+    writeFileSync(body, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+  describe('gh api writes when parameters are added, with no method flag at all', () => {
+    // gh's own help: "The default HTTP request method is GET normally and POST if any
+    // parameters were added", and its worked example is `--input file.json` with no
+    // method. Measured with GH_DEBUG=api, which prints the request line before sending:
+    // no parameters prints `> GET`, `-f note=x` and `--input file` each print `> POST`.
+    it('--input with no method is a publish', () => {
+      expect(run(`gh api repos/o/r/issues --input ${body}`).code).toBe(2);
+    });
+
+    it('a field file with no method is a publish', () => {
+      expect(run(`gh api repos/o/r/issues -F body=@${body}`).code).toBe(2);
+      expect(run(`gh api repos/o/r/issues --field body=@${body}`).code).toBe(2);
+    });
+
+    it('an EXPLICIT read method beats the inference', () => {
+      // `-X GET -f a=b` sends the parameters as a query string. Naming GET is a
+      // statement about the request; inference only applies when nothing was named.
+      expect(guard.apiPublishes('gh api r -X GET -f a=b'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api r --method GET --input f'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api r --method HEAD -f a=b'.split(' '))).toBe(false);
+    });
+
+    it('no parameters and no method is a read', () => {
+      expect(guard.apiPublishes('gh api repos/o/r/pulls'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api repos/o/r/pulls -q .title'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api repos/o/r/pulls -H accept:x'.split(' '))).toBe(false);
+    });
+  });
+
+  describe('gh named by path rather than bare', () => {
+    // Ordinary on a machine where gh is not on PATH; both were ALLOWED before.
+    it.each([
+      ['absolute', `/usr/bin/gh pr create --title x --body-file `],
+      ['relative', `./gh pr create --title x --body-file `],
+    ])('%s path still reaches the gate', (_l, prefix) => {
+      expect(run(`${prefix}${body}`).code).toBe(2);
+    });
+
+    it('a word merely ENDING in gh is not the cli', () => {
+      expect(guard.ghSubcommands('ugh pr create'.split(' '))).toEqual([]);
+      expect(guard.ghSubcommands('highlight pr create'.split(' '))).toEqual([]);
+    });
+  });
+
+  describe('subcommands verified against gh\u2019s own help', () => {
+    it('gh pr merge carries a body into permanent history, and takes a FILE', () => {
+      expect(run(`gh pr merge 1 --squash --body-file ${body}`).code).toBe(2);
+    });
+
+    it.each([
+      ['gh pr close --comment', 'gh pr close 1 --comment'],
+      ['gh issue close --comment', 'gh issue close 1 --comment'],
+      ['gh repo edit --description', 'gh repo edit o/r --description'],
+      ['gh project item-create --body', 'gh project item-create 1 --body'],
+      ['gh pr merge --body', 'gh pr merge 1 --squash --body'],
+    ])('%s publishes its inline text', (_label, prefix) => {
+      const planted = `key sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+      expect(run(`${prefix} "${planted}"`).code).toBe(2);
+    });
+
+    it('gh workflow run -F reads a file, and inputs show on a public repo', () => {
+      expect(run(`gh workflow run ci.yml -F notes=@${body}`).code).toBe(2);
+    });
+
+    it('the same subcommands stay allowed with nothing secret in them', () => {
+      expect(run('gh pr merge 1 --squash').code).toBe(0);
+      expect(run("gh issue close 1 --comment 'fixed in main'").code).toBe(0);
+      expect(run("gh repo edit o/r --description 'a scoring engine'").code).toBe(0);
+      expect(run('gh workflow run ci.yml -f env=staging').code).toBe(0);
+    });
+
+    it('a subcommand verified to take NO body is deliberately absent', () => {
+      // `gh gist rename` and `gh release delete` were checked the same way and carry no
+      // body, notes, comment or description. The table grows on evidence, not on family
+      // resemblance — so these assert the ABSENCE is intentional, not an oversight.
+      expect(guard.PUBLISHING_SUBCOMMANDS['gist']).not.toContain('rename');
+      expect(guard.PUBLISHING_SUBCOMMANDS['release']).not.toContain('delete');
+    });
+
+    it('gh secret set is not a publish, and must not become one', () => {
+      // It sends a value to GitHub ENCRYPTED, which is the opposite of publishing it.
+      // Blocking it would train the operator to bypass the hook, which costs more than
+      // it saves.
+      expect(guard.PUBLISHING_SUBCOMMANDS['secret']).toBeUndefined();
+      expect(guard.isPublishing('gh secret set MY_KEY')).toBe(false);
     });
   });
 });

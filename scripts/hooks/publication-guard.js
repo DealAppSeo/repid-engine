@@ -163,8 +163,12 @@
  * them, and it was the widest of the three: when it says no, the hook exits 0 having
  * scanned nothing — no pattern, no source, no note, no trace that a publish went by.
  *
- * SIXTEEN ordinary spellings were allowed through [MEASURED 2027-01-01, each against
- * four positive controls that stayed blocked on both sides of the change]:
+ * TWENTY-EIGHT ordinary spellings were allowed through [MEASURED 2027-01-01, each
+ * against four positive controls that stayed blocked on both sides of the change] —
+ * sixteen found first, twelve more found by probing the fix, recorded further down. The
+ * number is what was measured, not a ceiling; this file has a recorded habit of reporting
+ * a smaller surface than the one that is there, three corrections running, which is why
+ * the counts here are pinned by tests rather than left in prose:
  *
  *   4  method spellings   `--method POST`, `--method=POST`, `-X=POST`, `-iX POST`
  *   6  a flag before the subcommand, across pr / issue / release / gist
@@ -198,8 +202,53 @@
  *    actually passes through the mechanism you are testing.
  *
  * What this does NOT do is widen what counts as publishing beyond gh: the gate is still
- * anchored to a `gh` token, so `npm run release create` is not a publish. Nine clean
- * publishing commands were re-measured for false blocks: zero, unchanged.
+ * anchored to a token whose BASENAME is gh, so `npm run release create` is not a publish.
+ * Nine clean publishing commands were re-measured for false blocks: zero, unchanged.
+ *
+ * ── SECOND ROUND, same day: TWELVE MORE, and they were in the FIX ───────────────
+ *
+ * The paragraphs above were written, measured and pushed. Then a reviewer's progress
+ * line said it was "probing publication-guard.js for publishing commands that bypass the
+ * entry gate" — so the same probe was run here rather than waiting for the verdict, and
+ * it found twelve more [MEASURED 2027-01-01]. Three classes:
+ *
+ *   3  `gh api` with PARAMETERS and NO method flag — gh then defaults to POST, which
+ *      its own help states and its own worked example uses. The new api arm keyed on the
+ *      method FLAG, so it missed the commonest write shape there is. This one is not a
+ *      leftover from the regexes: it is the same mistake, committed again, inside the
+ *      fix for it. See API_PARAM_FLAGS.
+ *   2  gh named by path — `/usr/bin/gh`, `./gh`. `indexOf('gh')` wanted a bare token.
+ *   7  subcommands carrying a body, comment or description: `pr merge` (which takes a
+ *      FILE and writes into permanent history), `pr close`, `issue close`, `repo edit`,
+ *      `project item-create`, `workflow run` (its `-F` respects `@file`, and inputs show
+ *      on the run).
+ *
+ * THREE THINGS THIS SECOND ROUND TAUGHT, none of them about gh.
+ *
+ * a. A STRUCTURAL fix is not a FINISHED fix. Replacing five regexes with a table was
+ *    right and is what made these twelve one-line additions rather than twelve more
+ *    regexes — but "I fixed the structure" is not "I fixed the instances", and writing
+ *    the better structure is the moment you are least inclined to go looking again.
+ *
+ * b. The table grows on EVIDENCE, not on family resemblance. Every row above was checked
+ *    against gh's own help for a body/notes/comment/description flag. `gh gist rename`
+ *    and `gh release delete` were checked the same way, carry no body, and are therefore
+ *    deliberately absent; `tests/publication-guard.test.ts` asserts those absences so
+ *    they read as decisions rather than oversights. `gh secret set` is absent on purpose
+ *    too: it sends a value to GitHub ENCRYPTED, the opposite of publishing it, and
+ *    blocking it would teach the operator to bypass the hook.
+ *
+ * c. THE FIRST PROBE OF THIS MIS-LABELLED ITS OWN ROWS. Four commands came back
+ *    "ALLOWED — reaches publish unscanned" because the probe fed them CLEAN text: with
+ *    nothing secret in the command there is nothing to block, so exit 0 was correct and
+ *    the rows were the probe's fault. Re-run with the value actually present, all four
+ *    blocked. A crude label on a probe is how a green run starts meaning nothing — and
+ *    it cuts the other way too, inventing findings that are not there.
+ *
+ * The api arm now reads: an explicit writing method publishes; an explicit GET or HEAD
+ * does not, whatever parameters follow; and with NO method named, any parameter does,
+ * because that is what gh sends. Confirmed with `GH_DEBUG=api`, which prints the request
+ * line before it is sent, so nothing had to be written to find out.
  *
  * ════════════════════════════════════════════════════════════════════════════════
  * FAIL-CLOSED ON A SOURCE IT RECOGNISES — WHICH IS NOT THE SAME AS FAIL-CLOSED
@@ -332,8 +381,23 @@ const { tmpdir } = require('node:os');
  * `api` carries no verbs: its mutation lives in the method flag, see MUTATING_METHOD.
  */
 const PUBLISHING_SUBCOMMANDS = {
-  pr: ['create', 'edit', 'comment', 'review'],
-  issue: ['create', 'edit', 'comment'],
+  // `merge` carries the MERGE COMMIT's body into the repository's permanent history, and
+  // it is the only one of these with a FILE flag (`-F, --body-file`); `close` posts a
+  // comment. Both verified against gh's own help on 2027-01-01, which is the test for a
+  // row here: does this subcommand take a body, notes, comment or description?
+  pr: ['create', 'edit', 'comment', 'review', 'merge', 'close'],
+  issue: ['create', 'edit', 'comment', 'close'],
+  // A repository DESCRIPTION is public text, and a project item's body is published to
+  // GitHub whatever the project's visibility. `gh gist rename` and `gh release delete`
+  // were checked the same way and take no body at all, so they are deliberately absent:
+  // the table grows on evidence, not on family resemblance.
+  repo: ['edit'],
+  project: ['item-create', 'item-edit'],
+  // Workflow INPUTS are shown on the run, so on a public repository they are published.
+  // gh's help for `-F, --field` says it respects @ syntax "(see gh help api)", so
+  // `-F notes=@file` reads that file — measured ALLOWED before this row [2027-01-01].
+  // `-f, --raw-field` does not expand @, but the row covers the subcommand either way.
+  workflow: ['run'],
   // `edit` rewrites the notes of a PUBLISHED release; `upload` adds asset FILES to one.
   // Both were absent while `create` was present — the same sibling-shaped hole this
   // file's header already records twice (release assets unopened beside release notes
@@ -346,6 +410,25 @@ const PUBLISHING_SUBCOMMANDS = {
 
 /** The HTTP methods that write. GET and HEAD publish nothing. */
 const MUTATING_METHOD = /^(POST|PATCH|PUT)$/i;
+
+/**
+ * `gh api` flags that add a PARAMETER, which is what makes the request a POST.
+ *
+ * ADDED 2027-01-01, and this one was a hole in the fix above rather than in the code it
+ * replaced — found while a reviewer probed this very surface. gh's own help says it
+ * plainly: "The default HTTP request method is GET normally and POST if any parameters
+ * were added", and its own worked example is
+ * `gh api repos/{owner}/{repo}/rulesets --input file.json` — a POST carrying a file, with
+ * no method flag anywhere. Keying the api arm on the METHOD FLAG was therefore the same
+ * mistake one level in: a spelling, where the question is what the command DOES.
+ *
+ * Measured with `GH_DEBUG=api`, which prints the request line before it is sent, so no
+ * write was attempted to find out [2027-01-01]: no parameters prints `> GET`; `-f note=x`
+ * and `--input file` each print `> POST`, matching the `-X POST` control. An earlier probe
+ * of this used the response status instead and returned 404 for all three INCLUDING the
+ * control — an instrument that cannot return the other answer, which measured nothing.
+ */
+const API_PARAM_FLAGS = ['--field', '--raw-field', '--input'];
 
 /**
  * High-signal only. Every pattern here has a real instance behind it; none is
@@ -446,7 +529,11 @@ const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
  */
 function ghSubcommands(toks) {
   const out = [];
-  const ghAt = toks.indexOf('gh');
+  // A token whose BASENAME is gh, not only a bare `gh`: `/usr/bin/gh` and `./gh` are
+  // ordinary ways to name it on a machine where it is not on PATH, and both were ALLOWED
+  // through until 2027-01-01 [MEASURED]. `$(echo gh)` is NOT covered and is not meant to
+  // be — the shell produces that token, which is documented KNOWN LIMIT 1.
+  const ghAt = toks.findIndex((t) => t === 'gh' || /(^|\/)gh$/.test(t));
   if (ghAt === -1) return out;
   for (let i = ghAt + 1; i < toks.length; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, toks[i])) continue;
@@ -478,11 +565,37 @@ function hasMutatingMethod(toks) {
   return false;
 }
 
+/** Whether a method was named at all, whatever it was. An explicit GET beats inference. */
+function hasExplicitMethod(toks) {
+  return toks.some(
+    (t, i) =>
+      /^(?:--method|-[A-Za-z]*X)=/.test(t) ||
+      /^-[A-Za-z]*X.+$/.test(t) ||
+      ((t === '--method' || /^-[A-Za-z]*X$/.test(t)) && i + 1 < toks.length),
+  );
+}
+
+/** Whether any parameter is added, which is what turns a `gh api` call into a POST. */
+function hasApiParam(toks) {
+  return toks.some(
+    (t) => API_PARAM_FLAGS.includes(t.split('=')[0]) || /^-[A-Za-z]*[fF]$/.test(t) || /^-[A-Za-z]*[fF]=/.test(t),
+  );
+}
+
+/**
+ * Whether a `gh api` call writes: an explicit writing method, or — with no method named
+ * at all — any parameter, because gh then defaults to POST.
+ */
+function apiPublishes(toks) {
+  if (hasExplicitMethod(toks)) return hasMutatingMethod(toks);
+  return hasApiParam(toks);
+}
+
 function isPublishing(cmd) {
   const toks = tokenize(cmd).map(unquote);
   for (const { noun, verb } of ghSubcommands(toks)) {
     if (noun === 'api') {
-      if (hasMutatingMethod(toks)) return true;
+      if (apiPublishes(toks)) return true;
       continue;
     }
     if (verb && PUBLISHING_SUBCOMMANDS[noun].includes(verb)) return true;
@@ -935,6 +1048,7 @@ module.exports = {
   PUBLISHING_SUBCOMMANDS,
   ghSubcommands,
   hasMutatingMethod,
+  apiPublishes,
 };
 
 /**
