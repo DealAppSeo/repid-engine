@@ -14,6 +14,7 @@ import {
   PANEL_PROVIDER_HINTS,
 } from '../services/peer-verify-consensus';
 import crypto from 'crypto';
+import { agentVoteKeys, voteText } from '../config/agent-vote-keys';
 import { restrictedAgents, restrictedVoteText, verifyRestrictedVote } from '../config/restricted-agents';
 import rateLimit from 'express-rate-limit';
 
@@ -68,8 +69,9 @@ const respondLimiter = rateLimit({
 //
 // dataToSign (UNCHANGED for Gemini back-compat):
 //   `${queue_id}:${verifier_response_id}:${verdict}`
-//   The verifier_agent_id is NOT bound in the signature today; flagged as a
-//   follow-on hardening (would require Gemini-side caller coordination).
+//   This text does not name the verifier, so any holder of the secret can vote as any
+//   agent. An agent listed in AGENT_VOTE_KEYS signs text that does, with its own key,
+//   and is refused here.
 
 const router = Router();
 
@@ -183,22 +185,30 @@ router.post('/respond', respondLimiter, async (req: Request, res: Response) => {
     const verifierName = (agent as any).agent_name as string;
     const verifierUuid = (agent as any).id as string;
 
-    // ----- HMAC verify (no DB hit) -------------------------------------------
-    // A restricted agent signs with its own key and the text names it, so the secret all agents share
-    // cannot vote for it. A malformed list refuses every vote: we could not tell who is on it.
+    // ----- Signature (no DB hit) ---------------------------------------------
+    // An API key that belongs to one agent can vote only as that agent. There is no voting for someone else, even
+    // with a grant: a panel counts independent judgments, so one agent must never supply two of them.
+    const voterId = verifierUuid.toLowerCase();
+    const callers = [(req as any).restrictedAgent?.id, (req as any).agent_id].filter(Boolean);
+    if (callers.some((c) => String(c).toLowerCase() !== voterId)) {
+      return res.status(403).json({ error: 'This API key belongs to a different agent; an agent can vote only as itself' });
+    }
+    // An agent with its own key signs text that names it, so the secret the others share cannot vote for it.
+    // A malformed list refuses every vote: we could not tell who is on it.
     let restricted;
+    let ownKey: crypto.KeyObject | undefined;
     try {
-      restricted = restrictedAgents().get(verifierUuid.toLowerCase());
+      restricted = restrictedAgents().get(voterId);
+      ownKey = agentVoteKeys().get(voterId);
     } catch (e: any) {
       console.error(`[peer-verify/respond] ${e.message}`);
-      return res.status(503).json({ error: 'restricted agent list is unreadable; peer verdicts are refused' });
+      return res.status(503).json({ error: 'The list of agent keys is unreadable; peer verdicts are refused (fail closed)' });
     }
-    const caller = (req as any).restrictedAgent?.id;
-    if (caller && caller !== verifierUuid.toLowerCase()) {
-      return res.status(403).json({ error: 'A restricted agent can vote only as itself' });
-    }
+    const vote = { queueId: queue_id, verifierId: voterId, responseId: verifier_response_id, verdict };
     const check = restricted
-      ? { configured: true, valid: verifyRestrictedVote(restricted, restrictedVoteText({ queueId: queue_id, verifierId: verifierUuid.toLowerCase(), responseId: verifier_response_id, verdict }), signature), matched_via: 'agent-key' as const }
+      ? { configured: true, valid: verifyRestrictedVote(restricted, restrictedVoteText(vote), signature), matched_via: 'agent-key' as const }
+      : ownKey
+      ? { configured: true, valid: crypto.verify(null, Buffer.from(voteText(vote)), ownKey, Buffer.from(signature, 'hex')), matched_via: 'agent-key' as const }
       : verifyPeerSignature(`${queue_id}:${verifier_response_id}:${verdict}`, signature);
     if (!check.configured) {
       return res.status(503).json({
@@ -207,7 +217,7 @@ router.post('/respond', respondLimiter, async (req: Request, res: Response) => {
     }
     if (!check.valid) {
       console.warn(
-        `[peer-verify/respond] HMAC reject queue_id=${queue_id} verifier=${verifierName}`
+        `[peer-verify/respond] signature reject queue_id=${queue_id} verifier=${verifierName}`
       );
       return res.status(401).json({ error: 'Invalid verifier signature' });
     }
