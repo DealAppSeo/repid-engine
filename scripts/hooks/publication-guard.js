@@ -604,29 +604,45 @@ function gatherText(cmd) {
   // what separated the halves: that reader matches the `=@` MARKER rather than the flag,
   // so quoting the flag cannot hide it. Both spellings blocked, before and after. A fix
   // there would have been a change with no defect under it.
-  const readFlagValue = (flag, label = flag, sep = '(?:["\'](?=[=\\s])|)[=\\s]+') => {
-    // The optional quote closes a flag quoted as its own argument: a quoted flag token
-    // followed by a path is ordinary quoting that bash hands to gh as one flag, and
-    // without it the regex wanted `=` or a space right after the flag, met the closing
-    // quote, and never matched at all.
-    //
-    // IT IS GATED ON A LOOKAHEAD, and the first version without one was a FALSE BLOCK
-    // [MEASURED 2027-01-01]. A quote belongs to the FLAG only when a space or `=` follows
-    // it; otherwise it is the VALUE's own opening quote. Consuming it unconditionally
-    // meant an attached quoted path CONTAINING A SPACE lost its opening quote, so the
-    // value matched only as far as the space, resolved to nothing, and the publish was
-    // REFUSED -- a clean file, ordinary quoting, allowed by the commit before. Found by
-    // asking what else the change breaks rather than only whether it blocks what it was
-    // written for, which is how the fail-open two commits earlier surfaced as well. A
-    // guard that refuses ordinary commands gets switched off, so a false block is a
-    // defect here and not merely an inconvenience.
-    const re = new RegExp(`${flag}${sep}("[^"]+"|'[^']+'|\\S+)`, 'g');
-    for (const m of cmd.matchAll(re)) {
-      // A flag inside a quoted run is PROSE -- unless it begins that run, in which case the
-      // quotes delimit the flag itself and it is an argument. Keying on "begins the run"
-      // rather than "the run equals the flag" also keeps a quoted `flag=value` pair readable.
-      if (inQuotes[m.index] && !quoteStarts[m.index]) continue;
-      readInto(label, unquote(m[1]));
+  const readFlagValue = (flag, label = flag, gap = '[=\\s]+') => {
+    // WHETHER A QUOTE AFTER THE FLAG BELONGS TO THE FLAG OR TO THE VALUE IS DECIDED BY
+    // WHERE THE QUOTED RUN BEGINS, not by what follows the quote. Three attempts, two of
+    // them measured fail-opens, all because that question was answered from the wrong
+    // evidence [2027-01-01]:
+    //   - consume it always -> `-F"my notes.md"` lost the value's own opening quote, the
+    //     value matched only to the space, and a CLEAN file was refused (false block);
+    //   - consume it when a space or `=` follows -> `-F" p.md"` read the quote as the
+    //     flag's closer and ate the leading space, so the guard resolved `p.md` while gh
+    //     published ` p.md`. With a clean decoy beside it that is exit 0 on a planted key,
+    //     scanning a DIFFERENT FILE than the one published -- the worst shape here,
+    //     because the guard reports a real scan of the wrong thing;
+    //   - and leaving it out entirely -> `"-F" path` never matched at all (main and the
+    //     pre-lookahead commit both fail open on that one, measured).
+    // Every version of a character-peeking separator fails open somewhere. The run
+    // boundary is already tracked for the prose filter, so use it: the quote closes the
+    // FLAG only when the flag itself BEGINS a quoted run; otherwise it opens the VALUE's
+    // run and must be left for the value group. No lookahead, and both spellings read.
+    const forms = [
+      // `"--body-file" path` AND `"-Fpath"` -- the flag begins a quoted run, so a quote
+      // right after it can only be that run's CLOSER, and the run may instead close after
+      // the value. Hence the quote is optional here, and mandatory nowhere. Requiring it
+      // broke `"-Fpath"` (whole token quoted) into a fail-open, caught by a probe written
+      // two commits earlier rather than by any new insight -- which is the argument for
+      // re-running every old probe after a change to shared parsing, not just the one for
+      // the shape in hand.
+      { re: new RegExp(`${flag}["']?[=\\s]*("[^"]+"|'[^']+'|\\S+)`, 'g'), quotedFlag: true },
+      // `-F"path"`, `--body-file path`, `--body-file=path` -- the flag is bare.
+      { re: new RegExp(`${flag}${gap}("[^"]+"|'[^']+'|\\S+)`, 'g'), quotedFlag: false },
+    ];
+    for (const { re, quotedFlag } of forms) {
+      for (const m of cmd.matchAll(re)) {
+        // A flag inside a quoted run is PROSE -- unless it begins that run, in which case
+        // the quotes delimit the flag itself and it is an argument.
+        if (inQuotes[m.index] && !quoteStarts[m.index]) continue;
+        // ...and that same bit says which of the two spellings this is.
+        if (Boolean(quoteStarts[m.index]) !== quotedFlag) continue;
+        readInto(label, unquote(m[1]));
+      }
     }
   };
 
@@ -684,7 +700,7 @@ function gatherText(cmd) {
     // quoted-run filter inside the reader can tell an argument from prose -- which also
     // removes a false block this reader had, since a flag written inside a title was
     // read as a real one before.
-    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '(?:["\'](?=[=\\s])|)[=\\s]*');
+    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '[=\\s]*');
   }
 
   // `gh gist create <path>…` names its content POSITIONALLY, so there is no flag to

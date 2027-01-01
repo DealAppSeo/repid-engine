@@ -51,6 +51,20 @@ function run(command: string): { code: number; stderr: string } {
   return { code: r.status ?? -1, stderr: r.stderr ?? '' };
 }
 
+// Same, with a working directory, so a test can use a RELATIVE path. That matters for one
+// shape only: a quote followed DIRECTLY by a space. An absolute path always puts a `/`
+// there, so the first probe written for that finding scored 7/7 against a guard that was
+// failing open -- the input has to reach the code under test.
+function runIn(cwd: string, command: string): { code: number; stderr: string } {
+  const r = spawnSync(process.execPath, [GUARD], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+    cwd,
+  });
+  return { code: r.status ?? -1, stderr: r.stderr ?? '' };
+}
+
 // A syntactically valid JWT shape that is NOT a real credential.
 const FAKE_JWT = `eyJ${'a'.repeat(20)}.eyJ${'b'.repeat(20)}`;
 const FAKE_HEX = `0x${'a1'.repeat(32)}`;
@@ -1405,6 +1419,44 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     // Weak on its own -- an unresolvable path also exits 0 -- so the discriminator for
     // the block is the planted cases above, which were 0 before the fix and 2 after.
     expect(run(`(gh gist create ${cold('op-clean.md')})|cat`).code).toBe(0);
+  });
+
+  // ---- the quote's owner is decided by where the RUN begins ----
+  // 2027-01-01, filed by review against the lookahead commit. Peeking at the character
+  // after the quote put the guard on the WRONG FILE: `-F" p.md"` read the quote as the
+  // flag's closer, ate the leading space, resolved a clean `p.md` sitting beside the
+  // planted ` p.md`, and exited 0 having genuinely scanned something -- the worst shape
+  // here. A REGRESSION of the lookahead commit: main and the commit before it both block
+  // these. The rule is now the run boundary already tracked for the prose filter.
+
+  it('reads an attached quoted value whose path begins with a space', () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-lead-'));
+    writeFileSync(join(r, 'p.md'), 'clean\n');            // the decoy
+    writeFileSync(join(r, ' p.md'), `${PLANTED6}\n`);       // what gh actually reads
+    expect(runIn(r, `gh pr create --title t -F" p.md"`).code).toBe(2);
+  });
+
+  it('reads it with single quotes too', () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-lead2-'));
+    writeFileSync(join(r, 'p.md'), 'clean\n');
+    writeFileSync(join(r, ' p.md'), `${PLANTED6}\n`);
+    expect(runIn(r, `gh pr create --title t -F' p.md'`).code).toBe(2);
+  });
+
+  it('allows the decoy spelling when the file gh reads is clean', () => {
+    // Without this the assertions above would also pass a guard that blocked every
+    // attached quoted value on sight.
+    const r = mkdtempSync(join(tmpdir(), 'pg-lead3-'));
+    writeFileSync(join(r, 'p.md'), `${PLANTED6}\n`);        // planted decoy, NOT read
+    writeFileSync(join(r, ' p.md'), 'clean\n');            // what gh reads
+    expect(runIn(r, `gh pr create --title t -F" p.md"`).code).toBe(0);
+  });
+
+  it('reads a whole token that is quoted around flag and value together', () => {
+    // `"-Fpath"`: the flag begins the run, so the run closes after the VALUE. Requiring
+    // the closing quote right after the flag turned this into a fail-open for one commit;
+    // it was caught by a probe from two commits earlier, not by new reasoning.
+    expect(run(`gh pr create --title t "-F${hot('whole.md')}"`).code).toBe(2);
   });
 
   it('still resolves a quoted name that itself ends in a delimiter', () => {

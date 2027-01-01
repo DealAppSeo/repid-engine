@@ -285,6 +285,28 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   precisely because a guard that refuses clean commands gets switched off. **Take the
 >   measurement from the probe and the severity from the threat model, and do not let a
 >   low severity decide whether a defect is real.**
+>   **AND THE NEXT ROUND FOUND THAT LOOKAHEAD PUTTING THE GUARD ON THE WRONG FILE**
+>   [MEASURED 2027-01-01]. `-F" p.md"` — a relative path beginning with a space — satisfied
+>   the lookahead, so the quote was read as the flag's closer, the leading space was eaten,
+>   and the guard resolved a clean `p.md` sitting beside the planted ` p.md`. **Exit 0 after
+>   genuinely scanning something: the worst shape on this file, because a scan of the wrong
+>   file looks exactly like a clean scan.** A REGRESSION of the lookahead commit — main and
+>   the commit before it both block it. The rule that actually decides a quote's owner was
+>   already in the file: the run boundary kept for the prose filter. A quote closes the FLAG
+>   only when the flag BEGINS a quoted run; otherwise it opens the VALUE's run. **Three
+>   separators, two fail-opens and one false block, all from answering that question by
+>   peeking at the next character — when a property keeps failing in both directions, the
+>   model is wrong, not the threshold.**
+>   **The first probe for it scored 7/7 ON A GUARD THAT WAS FAILING OPEN** — it used absolute
+>   paths, so the quote was followed by `/` and the shape never arose. One lesson, three
+>   forms now, on the same file: the test must use an input the transformation touches, count
+>   the red assertions, and **reproduce a reported shape as reported before believing a
+>   refutation of it.** The tests for this one needed a cwd-aware runner to hold a relative
+>   path at all.
+>   **Re-run every old probe after touching shared parsing, not just the one for the shape in
+>   hand.** Keying the reader on the run boundary broke `"-Fpath"`, where the run closes after
+>   the VALUE, into a fail-open; nothing in the new reasoning would have caught it, and the
+>   probe that did was written two commits earlier for something else.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
