@@ -102,6 +102,23 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   not blocked: it is public by design and ships in browser bundles.
 >   **Three controls recognising the old format is not three controls.** They were not
 >   independent — one prefix list and one scanner — and nothing said so out loud.
+>   **It reads every content source as of 2027-01-01, and read one before.** Recognising
+>   a shape only helps where the guard LOOKS, and it looked at the command text plus
+>   `--body-file` alone. `gh release create --notes-file`, a positional `gh gist create`
+>   path, `gh api --input`, `-F key=@file`, and `-F` — the documented short form of
+>   `--body-file` itself — were all matched as publishing commands and then scanned only
+>   for what the command line happened to contain, so each returned ALLOWED for a planted
+>   key. Not a quiet gap: this guard fails CLOSED, so a body it cannot read is refused,
+>   and these were reported clean instead. **A control that answers about something it
+>   never opened is worse than no control, because it stops you looking.** Still not
+>   scanned, deliberately: content piped into `-` (the producing command could be
+>   anything) and the `gh gist new` alias, which the command matcher does not recognise.
+>   **Writing a PR body ABOUT these flags is safe again.** The first fix matched flags by
+>   regex over the raw command, so a body that merely MENTIONED one (`--body "we now read
+>   -F nope.md too"`) was parsed as carrying it and refused — and the old `--body-file`
+>   matcher had the same defect. Flags are now read as whole TOKENS, so quoted prose
+>   cannot impersonate one. Secrets are still scanned in the full command text, heredoc
+>   bodies included; only flag parsing skips them.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

@@ -261,3 +261,201 @@ describe('CURRENT-FORMAT SUPABASE KEYS — the gap measured 2027-01-01', () => {
     expect(r.code).toBe(0);
   });
 });
+
+describe('WHICH SOURCES ARE READ — the gap measured 2027-01-01', () => {
+  // `gatherText()` read the command text plus `--body-file`, and nothing else. But
+  // `PUBLISHING` also matches `gh release create`, `gh gist create` and `gh api -X POST`,
+  // whose content arrives by a DIFFERENT ROUTE. For those the guard matched the command,
+  // scanned only the command text, found nothing, and exited 0.
+  //
+  // That is worse than a plain gap. The header promises fail-CLOSED: an unreadable
+  // `--body-file` blocks, because "we cannot scan what we cannot read". For the routes
+  // below the guard did not look at all, so instead of refusing it returned a confident
+  // ALLOWED — and a reader of that header would reasonably believe release notes were
+  // covered.
+  //
+  // Measured by driving this hook with one synthetic `sb_secret_` value planted in a
+  // file: `--body-file` (pr and issue) and an inline `--body` each exited 2, while
+  // `--notes-file`, a positional gist path, `-F`, `--input` and `-F key=@file` each
+  // exited 0. The positive controls are what make those zeros a finding rather than a
+  // broken probe.
+  const planted = `## Finding\n\nthe key was ${FAKE_JWT}\n`;
+
+  it('scans --notes-file, the route gh release create actually uses', () => {
+    const p = join(dir, 'notes.md');
+    writeFileSync(p, planted);
+    expect(run(`gh release create v1 --notes-file ${p}`).code).toBe(2);
+  });
+
+  it('scans -F, the documented short form of --body-file', () => {
+    // Not a new hole opened by --notes-file: `-F` is the short form of the flag this
+    // guard ALREADY claimed to cover, so the existing coverage claim was false too.
+    const p = join(dir, 'shortbody.md');
+    writeFileSync(p, planted);
+    expect(run(`gh pr create --title t -F ${p}`).code).toBe(2);
+  });
+
+  it('scans -F on a release, where the same letter means --notes-file', () => {
+    const p = join(dir, 'shortnotes.md');
+    writeFileSync(p, planted);
+    expect(run(`gh release create v1 -F ${p}`).code).toBe(2);
+  });
+
+  it('scans a positional gist path', () => {
+    const p = join(dir, 'gist.md');
+    writeFileSync(p, planted);
+    expect(run(`gh gist create ${p}`).code).toBe(2);
+  });
+
+  it('scans a positional gist path that follows value-taking flags', () => {
+    const p = join(dir, 'gist2.md');
+    writeFileSync(p, planted);
+    expect(run(`gh gist create -d "a description" -p ${p}`).code).toBe(2);
+  });
+
+  it('scans gh api --input, the request-body route', () => {
+    const p = join(dir, 'payload.json');
+    writeFileSync(p, JSON.stringify({ body: `the key was ${FAKE_JWT}` }));
+    expect(run(`gh api -X POST repos/o/r/issues --input ${p}`).code).toBe(2);
+  });
+
+  it('scans gh api -F key=@file, where @ reads from disk', () => {
+    const p = join(dir, 'field.md');
+    writeFileSync(p, planted);
+    expect(run(`gh api -X POST repos/o/r/issues -F body=@${p}`).code).toBe(2);
+  });
+});
+
+describe('the new sources fail CLOSED, exactly as --body-file does', () => {
+  it('blocks when --notes-file cannot be read', () => {
+    const r = run('gh release create v1 --notes-file /no/such/notes.md');
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/cannot scan/i);
+  });
+
+  it('blocks when a positional gist path cannot be read', () => {
+    const r = run('gh gist create /no/such/gist.md');
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/cannot scan/i);
+  });
+
+  it('blocks on a gist glob it cannot enumerate', () => {
+    // An unexpanded pattern reaches gh literally and gh publishes whatever it matches.
+    // We cannot enumerate it, so we cannot scan it — the same reasoning as an
+    // unreadable --body-file.
+    const r = run("gh gist create '*.md'");
+    expect(r.code).toBe(2);
+    expect(r.stderr).toMatch(/cannot scan/i);
+  });
+});
+
+describe('the new sources do not misfire — the reason a guard survives', () => {
+  // A guard that blocks an ordinary command gets switched off, and then it protects
+  // nothing. These pin the parse rather than the detection.
+  it('does not read a flag VALUE as a path', () => {
+    const p = join(dir, 'clean-gist.md');
+    writeFileSync(p, 'A production key was committed and must be rotated.\n');
+    expect(run(`gh gist create -d "my description" ${p}`).code).toBe(0);
+  });
+
+  it('does not treat a gh api field value as a path', () => {
+    // In `gh api`, -F is --field, not --body-file. `body=text` names no file.
+    expect(run('gh api -X POST repos/o/r/issues -f body=plain-text').code).toBe(0);
+  });
+
+  it('allows a clean --notes-file', () => {
+    const p = join(dir, 'clean-notes.md');
+    writeFileSync(p, 'Fixes the router order so free providers are tried first.\n');
+    expect(run(`gh release create v1 --notes-file ${p}`).code).toBe(0);
+  });
+
+  it('does not fail closed on "-", which is stdin', () => {
+    const r = run(`gh release create v1 --notes-file - <<'BODY'\nclean release notes\nBODY`);
+    expect(r.code).toBe(0);
+  });
+
+  it('still scans a heredoc piped to a gist, because it is in the command text', () => {
+    const r = run(`gh gist create - <<'BODY'\nfound ${FAKE_JWT} in a file\nBODY`);
+    expect(r.code).toBe(2);
+  });
+
+  it('does not tokenize a heredoc body as gist positionals', () => {
+    // Without bounding the argument region at a shell operator, every word of a
+    // heredoc becomes a "filename" that cannot be read, and the guard blocks every
+    // heredoc gist.
+    const r = run(`gh gist create - <<'BODY'\nthese words are not filenames\nBODY`);
+    expect(r.code).toBe(0);
+  });
+});
+
+describe('a MENTION of a flag is not a flag — measured misfire, 2027-01-01', () => {
+  // Found by probing the first version of the --notes-file fix, not in anticipation.
+  // Flags were matched with a regex over the raw command, so a body that merely
+  // DESCRIBED a flag was read as if it carried one: the named path did not resolve and
+  // the guard failed closed on clean prose. Five such commands all exited 2, including
+  // one where the mention sat in the --title.
+  //
+  // The pre-existing `--body-file` matcher had the same defect (`--body "mentions
+  // --body-file nope.md"` exited 2 before this change), so this is the class being
+  // fixed rather than a regression being avoided. `-F` made it urgent: two characters
+  // collide with ordinary prose far more often than eleven do, and on THIS repo the
+  // most likely thing to write a PR body about is this guard.
+  it.each([
+    'gh pr create --title t --body "teach it --notes-file nope.md as well"',
+    'gh pr create --title t --body "pass -F nope.md for the short form"',
+    'gh pr create --title "fix -F handling" --body "clean"',
+    'gh issue create --title t --body "we read --body-file and --notes-file now"',
+  ])('does not read a flag named in prose as a flag: %p', (cmd) => {
+    expect(run(cmd).code).toBe(0);
+  });
+
+  it.each([
+    'We now read -F nope.md too.',
+    'Also --notes-file nope.md.',
+    'And gh gist create nope.md.',
+  ])('does not read a flag named inside a heredoc body: %p', (line) => {
+    const r = run(`gh pr create --title t --body-file - <<'BODY'\n${line}\nBODY`);
+    expect(r.code).toBe(0);
+  });
+
+  it('still scans a heredoc body for secrets — only flag parsing skips it', () => {
+    // The whole command text stays in the scanned parts. If this ever goes green for
+    // the wrong reason, stripHeredocs has started removing content from the scan.
+    const r = run(`gh pr create --title t --body-file - <<'BODY'\nkey ${FAKE_JWT}\nBODY`);
+    expect(r.code).toBe(2);
+  });
+
+  it('reads a real content flag that follows a shell operator', () => {
+    // Bounding the parse at the FIRST operator would have lost this: `cd x && gh pr
+    // create --body-file real.md` is an ordinary shape, and dropping the flag fails
+    // OPEN — the one direction this guard must never fail in.
+    const p = join(dir, 'after-operator.md');
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    expect(run(`cd /tmp && gh pr create --title t --body-file ${p}`).code).toBe(2);
+  });
+
+  it('does not treat a piped-to command as gist filenames', () => {
+    const p = join(dir, 'piped.md');
+    writeFileSync(p, 'clean notes\n');
+    expect(run(`gh gist create ${p} | tee /no/such/log.txt`).code).toBe(0);
+  });
+});
+
+describe('flag matching is ANCHORED to the whole token, not a substring', () => {
+  // The tests above pass even with a substring matcher, because in those commands the
+  // prose token is LAST and there is no following token to mistake for its value.
+  // These put a real flag after the mention, which is what separates the two matchers:
+  // with a substring match the prose "carries" the next token as its path, that path is
+  // `--title`, nothing resolves, and a clean body is refused.
+  it('does not carry the next flag as a path when prose mentions a file flag', () => {
+    expect(run('gh pr create --body "see --notes-file nope.md" --title t').code).toBe(0);
+  });
+
+  it('does not split prose on = into a flag and a value', () => {
+    expect(run('gh pr create --body "use --notes-file=nope.md here" --title t').code).toBe(0);
+  });
+
+  it('does not carry the next token when prose mentions -F', () => {
+    expect(run('gh pr create --body "use -F nope.md" --title t').code).toBe(0);
+  });
+});
