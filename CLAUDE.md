@@ -682,6 +682,37 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   filtering that reader by the quote mask — was MEASURED a round earlier to cost a
 >   fail-open on `-F "body=@f.md"`, because comments and quotes share one mask array. Left
 >   recorded rather than half-fixed.
+>   **THE LAST TWO READERS PARSING RAW TEXT PUT THE GUARD ON THE WRONG FILE, IN BOTH
+>   DIRECTIONS** [MEASURED 2027-01-01, filed by review]. `shellWord` knows bash's quoting and
+>   escaping; two readers still matched the RAW command with regexes of their own and applied
+>   it afterwards to the slice they had already cut. The value group `"[^"]*"` ENDS at an
+>   escaped quote, so `--body-file "say\"x.md"` resolved `say"`, and a clean decoy of that name
+>   was scanned while gh published the planted file — **exit 0 after genuinely reading
+>   something**. A REGRESSION of the `shellWord` commit: main blocks it, though by failing
+>   CLOSED on a name it cannot resolve rather than by reading the right file. **The same one
+>   change closed a FALSE BLOCK in the other direction** — a CLEAN file of that name was
+>   refused, on main and on every commit of this branch. A property that moves both ways at
+>   once is a wrong model, not a threshold in need of tuning, which is the third time that
+>   signature has appeared on this file.
+>   **The field-marker reader had the same defect one quote along, and the asymmetry located
+>   it.** It matched after the marker, so a quote written BEFORE the marker handed `shellWord`
+>   a fragment with no opening quote; the double-quote backslash rule then did not apply and
+>   `dir\notes.md` became `dirnotes.md`, a clean decoy. The quote written AFTER the marker
+>   always worked, because it fell inside the capture — and main is the other way round, so
+>   **neither side was better: 6/7 each, failing different spellings**. Measured across
+>   main 6/7, pre-`shellWord` 5/7, the previous commit 6/7, this 7/7. Both readers now hand
+>   the WHOLE word to one rule, so a fourth reader is a call rather than a copy.
+>   **ONE OF THE FOUR FINDINGS DID NOT REPRODUCE, AND ONLY A CLEAN CONTROL SAID SO.** The
+>   review's headline was a backslash-newline inside a quoted argument truncating the
+>   invocation, named as the latest commit's own new regression. Measured: it BLOCKS on all
+>   four versions with a key planted and ALLOWS with the file clean, so the guard already
+>   handled it in both directions — not new, not a regression, not present. **A planted case
+>   alone cannot tell a correct block from a fail-closed refusal**, and that distinction is
+>   what separated this refutation from the two real findings beside it.
+>   **My own first probe scored the guard `ok` while it was failing open**, because its decoy
+>   carried the name I guessed (`say`) instead of the one the guard actually resolves (`say"`).
+>   Reproduce a reported shape AS REPORTED before believing a refutation of it — fourth time
+>   on this file, and the first where my paraphrase flattered my own branch.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

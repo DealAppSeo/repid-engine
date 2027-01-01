@@ -215,6 +215,13 @@
  * whose content source the hook fails to recognise in the first place, and the
  * difference is not a to-do — see KNOWN LIMITS below.
  *
+ * AND IT IS A PROMISE ABOUT THE RIGHT FILE, NOT MERELY ABOUT READING ONE. Twice measured
+ * [2027-01-01]: a reader resolved a name the shell never produced, a clean file of that
+ * name sat beside the planted one, and the hook exited 0 having genuinely scanned
+ * something — which reads exactly like a clean scan. Every path now comes from ONE
+ * word-level walk (`shellWord`/`shellPath`) applied to the whole bash word, never from a
+ * regex slice of the raw text with the quoting rules bolted on afterwards.
+ *
  * ════════════════════════════════════════════════════════════════════════════════
  * WHAT THIS CONTROL PROMISES: IT STOPS ACCIDENTS, NOT ADVERSARIES
  * ════════════════════════════════════════════════════════════════════════════════
@@ -1031,8 +1038,22 @@ function shellWord(token) {
   return { literal, cut: cutAt === -1 ? literal : literal.slice(0, cutAt) };
 }
 
-function shellPath(token, splitAt = null) {
+function shellPath(token, splitAt = null, after = null) {
   let { literal, cut } = shellWord(token);
+  // `after` lets a caller pass the WHOLE word and name the marker the path follows, so
+  // the quote and escape rules are applied to the word bash actually built rather than to
+  // a regex slice of the raw text. When the cut falls before the marker, gh received no
+  // field at all, so there is nothing to prefer and the literal stands alone.
+  if (after) {
+    const tail = (s) => {
+      const i = s.indexOf(after);
+      return i === -1 ? null : s.slice(i + after.length);
+    };
+    const l = tail(literal);
+    if (l === null) return '';
+    literal = l;
+    cut = tail(cut) ?? l;
+  }
   if (splitAt) {
     literal = literal.split(splitAt)[0] ?? '';
     cut = cut.split(splitAt)[0] ?? '';
@@ -1281,9 +1302,9 @@ function gatherText(cmd) {
       // two commits earlier rather than by any new insight -- which is the argument for
       // re-running every old probe after a change to shared parsing, not just the one for
       // the shape in hand.
-      { re: new RegExp(`${flag}["']?[=\\s]*("[^"]+"|'[^']+'|\\S+)`, 'g'), quotedFlag: true },
+      { re: new RegExp(`${flag}["']?[=\\s]*("(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\])+)`, 'g'), quotedFlag: true },
       // `-F"path"`, `--body-file path`, `--body-file=path` -- the flag is bare.
-      { re: new RegExp(`${flag}${gap}("[^"]+"|'[^']+'|\\S+)`, 'g'), quotedFlag: false },
+      { re: new RegExp(`${flag}${gap}("(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\])+)`, 'g'), quotedFlag: false },
     ];
     for (const { re, quotedFlag } of forms) {
       for (const m of cmd.matchAll(re)) {
@@ -1609,8 +1630,9 @@ function gatherText(cmd) {
     // is the value. It used to stop at the first quote character, so `=@pre"fix.md"` --
     // ordinary bash that publishes `prefix.md` -- was read as `pre`, and a clean decoy of
     // that name was scanned instead while the planted file published at exit 0.
-    for (const m of cmd.matchAll(/=["']?@(\S+)/g)) {
-      readInto('gh api field =@', shellPath(m[1]));
+    for (const t of tokenize(cmd)) {
+      if (!shellWord(t).literal.includes('=@')) continue;
+      readInto('gh api field =@', shellPath(t, null, '=@'));
     }
     readFlagValue('--input');
   }

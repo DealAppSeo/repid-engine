@@ -2343,3 +2343,59 @@ describe('a token is a WHOLE bash word, not one quoted run of it', () => {
     expect(runIn(plant(), `gh pr create --title x --body-file clean.md`).code).toBe(0);
   });
 });
+
+
+describe('one word, one set of quoting rules - every path reader', () => {
+  // Two readers still parsed the RAW command text with regexes of their own, while
+  // `shellWord` -- which knows bash's quoting and escaping -- was applied afterwards to
+  // whatever those regexes had already sliced off. Two representations of one command is
+  // the defect this file records repeatedly; the cure is the same each time.
+  //   - the value group `"[^"]+"` ENDS at an escaped quote, so a double-quoted path
+  //     containing one was truncated. Measured against bash: `printf "[%s]" "say\"x.md"`
+  //     prints `say"x.md`.
+  //   - the field reader matched after the marker, so a quote written BEFORE the marker
+  //     handed `shellWord` a fragment with no opening quote -- and a backslash before an
+  //     ordinary character was then dropped as an escape rather than kept as part of the
+  //     name, which is the rule that applies only INSIDE double quotes.
+  const PLANTED32 = `sb_secret_${'Tf3Yg6Uh9Ij2Ok5Pl8Qa1Zs4Xd7Cv0Bn3Mw6Er9T'}`;
+
+  const plant32 = (names: string[], decoys: string[]): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-oneword-'));
+    for (const n of names) writeFileSync(join(r, n), `${PLANTED32}\n`);
+    for (const n of decoys) writeFileSync(join(r, n), 'nothing of interest\n');
+    return r;
+  };
+
+  const FLAG32 = '--body-file';
+  const FIELD32 = '-F';
+
+  it('an escaped quote does not truncate a content-flag value onto a DECOY', () => {
+    // A REGRESSION of the shellWord commit, measured: main blocks this one -- by failing
+    // CLOSED on a name it cannot resolve, not by reading the right file -- while 910b29b
+    // and 7857316 scan the decoy at the truncated name and exit 0.
+    const r = plant32(['say"x.md'], ['say"']);
+    expect(runIn(r, `gh pr create --title x ${FLAG32} "say\\"x.md"`).code).toBe(2);
+  });
+
+  it('...and the SAME fix stops a clean file of that name being refused', () => {
+    // The other direction of one wrong model, and PRE-EXISTING: main refuses this too.
+    // A property that moves both ways at once is a model error, not a threshold.
+    const r = plant32([], ['say"x.md']);
+    expect(runIn(r, `gh pr create --title x ${FLAG32} "say\\"x.md"`).code).toBe(0);
+  });
+
+  it.each([
+    ['before the marker', '"body=@dir\\notes.md"'],
+    ['after the marker', 'body=@"dir\\notes.md"'],
+  ])('a quoted field path keeps its backslash with the quote %s', (_l, tail) => {
+    // The second spelling is the CONTROL: it already passed, because its quote fell
+    // inside the capture. Only the first was broken, which is what located the cause.
+    const r = plant32(['dir\\notes.md'], ['dirnotes.md']);
+    expect(runIn(r, `gh api repos/o/r/issues -X POST ${FIELD32} ${tail}`).code).toBe(2);
+  });
+
+  it('CONTROL: a clean file still ALLOWS', () => {
+    const r = plant32([], ['clean.md']);
+    expect(runIn(r, `gh pr create --title x ${FLAG32} clean.md`).code).toBe(0);
+  });
+});
