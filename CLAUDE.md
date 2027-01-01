@@ -190,6 +190,18 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   tripped the fallback instead — a safety net masking the mechanism under test, for the
 >   third time on this file. It now uses two apostrophes, which balance, so only the
 >   comment fix can keep it green (LESSONS rule 5).
+>   **The rule is "the flag BEGINS a quoted run", not "the flag is outside quotes"** — and the
+>   difference was a fail-open on a command with no evasion in it at all [MEASURED 2027-01-01].
+>   `"--body-file" notes.md` is ordinary quoting that bash hands to `gh` as one flag. The
+>   reader wanted `=` or a space immediately after the flag, met the closing quote, and never
+>   matched, so a planted key published at **exit 0 in both quote styles**. It is PRE-EXISTING,
+>   not a cost of the prose filter: the base this merged from fails open on the same two
+>   shapes. Two things about how it was found are the reusable part. It surfaced only because
+>   the guard **refused an unrelated edit** and that prompted asking what else the quote
+>   handling breaks — a false block is worth investigating for what it reveals, not just
+>   silencing. And it is absent from the 26-case matrix this work scored itself on, for the
+>   third time in one day: **a matrix cannot find what its author did not already suspect**, so
+>   a score of 26/26 is a statement about the matrix, never about the guard.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

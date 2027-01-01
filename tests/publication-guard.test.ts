@@ -1160,3 +1160,41 @@ describe('comment handling is load-bearing on its own — 2027-01-01', () => {
     expect(r.code).toBe(2);
   });
 });
+
+describe('a flag QUOTED AS ITS OWN ARGUMENT is a flag, not prose — 2027-01-01', () => {
+  // Found because this guard refused an unrelated edit, which prompted asking what ELSE the
+  // quote handling breaks. Both of these published a planted key at exit 0, in ordinary
+  // quoting with no evasion: the regex wanted `=` or a space straight after the flag and met
+  // the closing quote instead, so it never matched. PRE-EXISTING, not caused by the
+  // prose-position filter — the base this branch merged from fails open on both. It is also
+  // absent from the 26-case matrix this PR scored itself on, which is the third time in a day
+  // that a matrix written by the author of a fix has missed what the fix did not touch.
+  const PLANTED3 = `sb_secret_${'Cx7Jt2Wq5Nd8Vb1Zr4Mk9Hp0Ls6Gy3Fe8Ua5Ji2N'}`;
+  const arm = (name: string) => {
+    const q = join(dir, name);
+    writeFileSync(q, `${PLANTED3}\n`);
+    return q;
+  };
+
+  it('reads a double-quoted flag', () => {
+    expect(run(`gh pr create --title t "--body-file" ${arm('dq.md')}`).code).toBe(2);
+  });
+
+  it('reads a single-quoted flag', () => {
+    expect(run(`gh pr create --title t '--body-file' ${arm('sq.md')}`).code).toBe(2);
+  });
+
+  it('reads a quoted flag=value pair', () => {
+    // Keying on "begins the quoted run" rather than "the run equals the flag" is what keeps
+    // this one readable; equality would have skipped it and failed open.
+    expect(run(`gh pr create --title t "--body-file=${arm('qeq.md')}"`).code).toBe(2);
+  });
+
+  it('still treats a flag mentioned INSIDE a longer quoted run as prose', () => {
+    // The other direction, and the reason the rule is "begins the run": this must stay
+    // allowed, or the guard refuses every PR body that discusses its own flags.
+    const r = run(`gh pr create --title t --body "we read --body-file too"`);
+    expect(r.code).toBe(0);
+    expect(r.stderr).not.toMatch(/could not be read/i);
+  });
+});

@@ -568,14 +568,16 @@ function gatherText(cmd) {
   //     so far ends exactly that way, so rather than guess, the mask is discarded and
   //     every match is read -- i.e. the older, broader behaviour, which fails CLOSED.
   //     The next divergence does not need to be named in advance to be caught.
-  const inQuotes = (() => {
+  const { mask: inQuotes, starts: quoteStarts } = (() => {
     const mask = new Uint8Array(cmd.length);
+    const starts = new Uint8Array(cmd.length); // 1 = a quoted run's content begins here
     let q = null;
+    let runAt = -1;
     for (let i = 0; i < cmd.length; i++) {
       const ch = cmd[i];
       if (q !== "'" && ch === '\\') { mask[i] = 1; if (i + 1 < cmd.length) mask[++i] = 1; continue; }
-      if (q) { mask[i] = 1; if (ch === q) q = null; continue; }
-      if (ch === '"' || ch === "'") { q = ch; mask[i] = 1; continue; }
+      if (q) { mask[i] = 1; if (i === runAt) starts[i] = 1; if (ch === q) q = null; continue; }
+      if (ch === '"' || ch === "'") { q = ch; mask[i] = 1; runAt = i + 1; continue; }
       if (ch === '#' && (i === 0 || /[\s;&|(]/.test(cmd[i - 1]))) {
         const nl = cmd.indexOf('\n', i);
         const end = nl === -1 ? cmd.length : nl;
@@ -583,13 +585,26 @@ function gatherText(cmd) {
         continue;
       }
     }
-    return q ? new Uint8Array(cmd.length) : mask; // unterminated: trust nothing, read all
+    // Unterminated: out of sync with bash, so discard BOTH and read every match.
+    return q ? { mask: new Uint8Array(cmd.length), starts } : { mask, starts };
   })();
 
   for (const flag of BODY_FILE_FLAGS) {
-    const re = new RegExp(`${flag}[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
+    // The `["']?` closes a flag quoted as its own argument. MEASURED 2027-01-01: `"--body-file"
+    // notes.md` is ORDINARY quoting that bash hands to gh as one flag, and without this the
+    // regex needed `=` or a space immediately after the flag, met the closing quote instead,
+    // and never matched at all -- so a planted key published at exit 0, in BOTH quote styles,
+    // with no evasion whatever. Pre-existing, not introduced by the position filter below:
+    // the same two shapes fail open on the base this file was merged from. Found only because
+    // the guard refused an unrelated edit and the question "what else does the quote break?"
+    // was asked; it is not in the 26-case matrix this PR scored itself on, which is that
+    // matrix's third lesson in a day about being written by the author of the fix.
+    const re = new RegExp(`${flag}["']?[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
     for (const m of cmd.matchAll(re)) {
-      if (inQuotes[m.index]) continue; // the flag is being written ABOUT, not used
+      // A flag inside a quoted run is PROSE -- unless it begins that run, in which case the
+      // quotes delimit the flag itself and it is an argument. Keying on "begins the run"
+      // rather than "the run equals the flag" also keeps `"--body-file=notes.md"` readable.
+      if (inQuotes[m.index] && !quoteStarts[m.index]) continue;
       readInto(flag, unquote(m[1]));
     }
   }
