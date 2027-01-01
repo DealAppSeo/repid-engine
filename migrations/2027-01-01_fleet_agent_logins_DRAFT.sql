@@ -10,7 +10,8 @@
 --   * A task can be changed only by the agent that holds it.
 --   * Claiming, finishing, creating work and saving artifacts stop while the emergency halt is on, in the
 --     database itself. The halt row is locked while the write runs, so nothing commits after a halt has.
---   * Setting enabled = false, or changing credential_id, cuts an agent off at once.
+--   * Setting enabled = false, or changing credential_id, cuts an agent off at once. The agent's row is locked
+--     while a write runs, so nothing of its commits after that either, not even a call already under way.
 --
 -- No direct SQL login, on purpose: any SQL login can read and write the pg_net queue, which is open to
 -- everyone and holds the headers of outgoing web requests.
@@ -53,22 +54,29 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
      AND credential_id = nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'jti'
 $$;
 
+-- For a write. NOWAIT: when the row is being changed right now the call is refused, and since it never waits
+-- here, it cannot deadlock with whoever is cutting the agent off.
 CREATE FUNCTION public.fleet_caller() RETURNS text
-LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE me text := fleet_caller_or_null();
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE me text;
 BEGIN
+  SELECT agent_name INTO me FROM fleet_agents
+   WHERE role_name = current_setting('role', true) AND enabled
+     AND credential_id = nullif(current_setting('request.jwt.claims', true), '')::jsonb->>'jti'
+     FOR SHARE NOWAIT;
   IF me IS NULL THEN RAISE EXCEPTION 'agent credential refused' USING ERRCODE = '42501'; END IF;
   RETURN me;
 END $$;
 
--- The caller, if it may act now. A missing or unreadable halt row counts as halted.
+-- The caller, if it may act now. A missing or unreadable halt row counts as halted. The halt comes first: a call
+-- can wait there, and who is calling has to be checked after the wait.
 CREATE FUNCTION public.fleet_acting_caller() RETURNS text
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE me text := fleet_caller(); v_halt boolean;
+DECLARE v_halt boolean;
 BEGIN
   SELECT emergency_halt INTO v_halt FROM trinity_system_config WHERE id = 1 FOR SHARE;
   IF v_halt IS DISTINCT FROM false THEN RAISE EXCEPTION 'emergency halt' USING ERRCODE = '55000'; END IF;
-  RETURN me;
+  RETURN fleet_caller();
 END $$;
 
 -- Refuses a field the function does not handle, so a caller never believes something was saved when it was not.
@@ -111,8 +119,9 @@ END $$;
 CREATE FUNCTION public.fleet_idle_reasons(p_skip bigint[], p_types text[], p_max_claims integer)
 RETURNS TABLE (reason text, n integer)
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE me text := fleet_caller();
+DECLARE me text := fleet_caller_or_null();
 BEGIN
+  IF me IS NULL THEN RAISE EXCEPTION 'agent credential refused' USING ERRCODE = '42501'; END IF;
   RETURN QUERY
   SELECT r.why, count(*)::int FROM (
     SELECT CASE
@@ -131,11 +140,11 @@ END $$;
 -- Letting go is allowed during a halt; nothing else is.
 CREATE FUNCTION public.fleet_update_task(p_id bigint, p_patch jsonb, p_if_status text DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
-DECLARE me text := fleet_caller(); v_lets_go boolean := p_patch->>'status' = 'pending' AND p_patch ? 'claimed_by';
+DECLARE v_lets_go boolean := coalesce(p_patch->>'status' = 'pending' AND p_patch ? 'claimed_by', false);
+  me text := CASE WHEN v_lets_go THEN fleet_caller() ELSE fleet_acting_caller() END;
 BEGIN
   PERFORM fleet_only_keys(p_patch, 'status', 'result', 'completed_at', 'claimed_by', 'claimed_at', 'metadata', 'artifact_url',
     'belief', 'disbelief', 'uncertainty', 'verification_result');
-  IF v_lets_go IS NOT TRUE THEN PERFORM fleet_acting_caller(); END IF;
   IF p_patch->>'claimed_by' IS NOT NULL OR p_patch->>'claimed_at' IS NOT NULL OR (p_patch ? 'claimed_by') <> (p_patch ? 'claimed_at') THEN
     RAISE EXCEPTION 'a claim can only be let go' USING ERRCODE = '42501';
   END IF;

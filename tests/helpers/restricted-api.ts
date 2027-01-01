@@ -6,12 +6,14 @@
  * token names, run one call, commit. The stand-in is for local runs; the CI run is the one that counts.
  */
 import { spawn } from 'node:child_process';
+import { createPublicKey } from 'node:crypto';
 import { createServer } from 'node:http';
 import jwt from 'jsonwebtoken';
 import { Client } from 'pg';
 
 export interface Api { url: string; real: boolean; close(): Promise<void> }
 
+/** `secret` is a shared secret (HS256) or, as in production, a JSON key set with one public ES256 key. */
 export async function startApi(dbUrl: string, secret: string, port: number): Promise<Api> {
   const url = `http://127.0.0.1:${port}`;
   const image = process.env.POSTGREST_IMAGE;
@@ -32,6 +34,7 @@ export async function startApi(dbUrl: string, secret: string, port: number): Pro
     }) };
   }
 
+  const publicKey = secret.startsWith('{') ? createPublicKey({ key: JSON.parse(secret).keys[0], format: 'jwk' }) : null;
   const id = (s: string) => `"${s.replace(/"/g, '""')}"`;
   const server = createServer((req, res) => {
     let raw = '';
@@ -41,7 +44,7 @@ export async function startApi(dbUrl: string, secret: string, port: number): Pro
       let claims: Record<string, unknown> = { role: 'anon' };
       const token = req.headers.authorization?.replace(/^Bearer /, '');
       try {
-        if (token) claims = jwt.verify(token, secret, { algorithms: ['HS256'] }) as Record<string, unknown>;
+        if (token) claims = jwt.verify(token, publicKey ?? secret, { algorithms: [publicKey ? 'ES256' : 'HS256'] }) as Record<string, unknown>;
       } catch { return reply(401, { message: 'bad token' }); }
       const pg = new Client({ connectionString: dbUrl });
       try {

@@ -3,8 +3,10 @@
  * agent, or someone holding its token, could send. The migration is applied by an owner that is not a
  * superuser, as in production. All rows are made up.
  *
+ * Tokens are signed with an ES256 key made for the run, and the API holds only its public half, as in production.
  * Needs T12_LANES_PG_URL. With POSTGREST_IMAGE the API is the real PostgREST (see helpers/restricted-api).
  */
+import { generateKeyPairSync } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import jwt from 'jsonwebtoken';
@@ -16,6 +18,53 @@ const read = (p: string) => readFileSync(join(__dirname, '../migrations', p), 'u
 const FORWARD = read('2027-01-01_fleet_agent_logins_DRAFT.sql');
 const DOWN = read('rollback/DOWN_2027-01-01_fleet_agent_logins_DRAFT.sql');
 
+const REACH = readFileSync(join(__dirname, '../scripts/audit/fleet-agent-reach.sql'), 'utf8');
+const EXPECTED_REACH = [
+  'SELECT public.agent_controls.agent_name',
+  'SELECT public.agent_controls.enabled',
+  'SELECT public.agent_health_probes',
+  'SELECT public.hal_runner_results.created_at',
+  'SELECT public.hal_runner_results.false_positive',
+  'SELECT public.hal_runner_results.ground_truth_is_hallucination',
+  'SELECT public.hal_runner_results.hal_vetoed',
+  'SELECT public.hal_runner_results.was_caught',
+  'SELECT public.hal_test_cases.category',
+  'SELECT public.hal_test_cases.id',
+  'SELECT public.hal_test_cases.prompt_text',
+  'SELECT public.hal_test_cases.source',
+  'SELECT public.repid_score_events.agent_id',
+  'SELECT public.repid_score_events.created_at',
+  'SELECT public.repid_score_events.delta',
+  'SELECT public.trinity_agent_registry',
+  'SELECT public.trinity_artifacts',
+  'SELECT public.trinity_heartbeat',
+  'SELECT public.trinity_hitl_requests.id',
+  'SELECT public.trinity_hitl_requests.requested_at',
+  'SELECT public.trinity_hitl_requests.status',
+  'SELECT public.trinity_kv_store.key',
+  'SELECT public.trinity_kv_store.updated_at',
+  'SELECT public.trinity_kv_store.value',
+  'SELECT public.trinity_system_config.emergency_halt',
+  'SELECT public.trinity_system_config.id',
+  'SELECT public.trinity_tasks',
+  'act as fleet_agent',
+  'run public.fleet_caller_or_null',
+  'run public.fleet_claim_task',
+  'run public.fleet_create_task',
+  'run public.fleet_heartbeat',
+  'run public.fleet_idle_reasons',
+  'run public.fleet_log_tool_call',
+  'run public.fleet_open_review',
+  'run public.fleet_release_stale_task',
+  'run public.fleet_report',
+  'run public.fleet_save_artifact',
+  'run public.fleet_save_settings',
+  'run public.fleet_take_repeat_slot',
+  'run public.fleet_update_task',
+  'use schema extensions',
+  'use schema public',
+];
+
 const PG = throwawayUrl(process.env.T12_LANES_PG_URL);
 const describePg = PG ? describe : describe.skip;
 // eslint-disable-next-line no-console
@@ -23,7 +72,12 @@ if (!PG) console.warn('[fleet-agent-logins] NOT_CHECKED: needs T12_LANES_PG_URL 
 
 const DB = 'fleet_agent_logins_test';
 const OWNER = 'fleet_owner_probe';
-const SECRET = 'synthetic-secret-for-tests-only-0123456789';
+const newKey = () => generateKeyPairSync('ec', { namedCurve: 'P-256' });
+const KEY = newKey();
+const PUBLIC_JWK = { ...KEY.publicKey.export({ format: 'jwk' }), kid: 'synthetic', alg: 'ES256', use: 'sig' };
+const KEY_SET = JSON.stringify({ keys: [PUBLIC_JWK] });
+const sign = (claims: object, key = KEY.privateKey, options: jwt.SignOptions = {}) => jwt.sign(claims, key, { algorithm: 'ES256', keyid: 'synthetic', ...options });
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const NAMES = ['orch', 'w3c', 'shofet', 'torch', 'veritas', 'gcm', 'chesed', 'mel', 'apm', 'sophia', 'nexus', 'hdm'];
 const ROLES = [...NAMES.map((n) => `fleet_trinity_${n}`), 'fleet_agent'];
 
@@ -81,7 +135,7 @@ describePg('an agent with its own database identity', () => {
   let api: Api | undefined;
   let port = 26000 + (process.pid % 5000);
   const urlFor = (user: string) => { const u = new URL(PG!); u.pathname = `/${DB}`; u.username = user; return u.toString(); };
-  const token = (name: string, jti = `cred-${name}`, role = `fleet_trinity_${name}`) => jwt.sign({ role, jti }, SECRET, { expiresIn: '10m' });
+  const token = (name: string, jti = `cred-${name}`, role = `fleet_trinity_${name}`) => sign({ role, jti }, KEY.privateKey, { expiresIn: '10m' });
   const one = async (sql: string, args: unknown[] = []) => (await owner.query(sql, args)).rows[0];
 
   async function send(as: string, method: string, path: string, body?: unknown, auth = token(as)): Promise<{ status: number; body: any }> {
@@ -124,7 +178,7 @@ describePg('an agent with its own database identity', () => {
     }
     await root.query(`GRANT anon, service_role TO authenticator; GRANT authenticator TO ${OWNER} WITH ADMIN OPTION`);
     await build(FORWARD, `UPDATE fleet_agents SET credential_id = 'cred-' || replace(agent_name, 'trinity-', ''), enabled = true WHERE agent_name <> 'trinity-hdm'`);
-    api = await startApi(urlFor('authenticator'), SECRET, port++);
+    api = await startApi(urlFor('authenticator'), KEY_SET, port++);
   }, 120_000);
   beforeEach(async () => { await owner.query('DELETE FROM trinity_tasks'); await halt(false); });
   afterAll(async () => {
@@ -275,16 +329,205 @@ describePg('an agent with its own database identity', () => {
     expect((await one(`SELECT count(*)::int n FROM trinity_tasks WHERE status = 'doing'`)).n).toBe(then);
   });
 
+  const ACTIONS: [string, (mine: number, due: number) => [string, object]][] = [
+    ['claiming', () => ['fleet_claim_task', { p_skip: null, p_types: null, p_max_claims: 12 }]],
+    ['finishing', (mine) => ['fleet_update_task', { p_id: mine, p_patch: { status: 'done' }, p_if_status: null }]],
+    ['creating work', () => ['fleet_create_task', { p: { description: 'raced' } }]],
+    ['saving an artifact', () => ['fleet_save_artifact', { p: { task_id: 'raced', content: 'x' } }]],
+    ['taking a repeating slot', (_m, due) => ['fleet_take_repeat_slot', { p_id: due, p_last: null }]],
+  ];
+  const traces = async () => (await one(`SELECT (SELECT count(*) FROM trinity_tasks WHERE status IN ('doing', 'done') OR description = 'raced' OR last_spawned_at IS NOT NULL)
+    + (SELECT count(*) FROM trinity_artifacts WHERE task_id = 'raced') AS n`)).n;
+
+  it.each(ACTIONS)('%s that began before the halt committed is refused once it has', async (_n, call) => {
+    const mine = await held('mel');
+    await task();
+    const due = await task({ is_evergreen: true, recurring_minutes: 1, status: 'archived' });
+    const before = await traces();
+    await owner.query('BEGIN');
+    await halt(true); // Set, not yet committed: the agent's call has to wait for the outcome.
+    const inFlight = rpc('mel', ...call(mine, due));
+    try {
+      for (let i = 0; ; i++) {
+        const waiting = (await root.query(`SELECT count(*)::int n FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'`, [DB])).rows[0].n;
+        if (waiting > 0) break;
+        if (i > 100) throw new Error('the call never waited for the halt');
+        await sleep(20);
+      }
+    } finally { await owner.query('COMMIT'); }
+    expect((await inFlight).status).toBeGreaterThanOrEqual(400);
+    expect(await traces()).toBe(before);
+  });
+
+  it('a halt set at a random moment leaves nothing to commit after it', async () => {
+    let committed = 0;
+    let refused = 0;
+    for (let round = 0; round < 12; round++) {
+      await halt(false);
+      for (let i = 0; i < 8; i++) await task();
+      const calls = Array.from({ length: 24 }, async (_, i) => {
+        await sleep(Math.random() * 30);
+        return rpc(NAMES[i % 9], ...[ACTIONS[0], ACTIONS[2], ACTIONS[3]][i % 3][1](0, 0));
+      });
+      await sleep(Math.random() * 30);
+      await halt(true);
+      const then = await traces();
+      for (const r of await Promise.all(calls)) { if (r.status < 300) committed++; else refused++; }
+      expect(await traces()).toBe(then);
+    }
+    expect([committed > 0, refused > 0]).toEqual([true, true]); // Otherwise nothing was raced.
+  }, 60_000);
+
+  it('a flood of calls cannot hold the halt off', async () => {
+    let flooding = true;
+    const flood = Array.from({ length: 16 }, async (_, i) => { while (flooding) await rpc(NAMES[i % 9], 'fleet_create_task', { p: { description: 'raced' } }); });
+    await sleep(500);
+    const started = Date.now();
+    await halt(true);
+    const took = Date.now() - started;
+    const then = await traces();
+    await sleep(300);
+    flooding = false;
+    await Promise.all(flood);
+    expect(Number(then)).toBeGreaterThan(0);
+    expect(await traces()).toBe(then);
+    expect(took).toBeLessThan(3000);
+  }, 30_000);
+
   it.each<[string, () => string]>([
     ['a replaced token', () => token('mel', 'cred-old')],
     ['another agent\'s credential id in its own role', () => token('mel', 'cred-orch')],
     ['an agent not switched on', () => token('hdm', 'cred-hdm')],
     ['the shared role itself', () => token('mel', 'cred-mel', 'fleet_agent')],
-    ['no credential id', () => jwt.sign({ role: 'fleet_trinity_mel' }, SECRET)],
+    ['no credential id', () => sign({ role: 'fleet_trinity_mel' })],
   ])('refuses %s, for reading and writing', async (_n, make) => {
     await task();
     expect((await send('x', 'POST', '/rpc/fleet_claim_task', { p_skip: null, p_types: null, p_max_claims: 12 }, make())).status).toBe(403);
     for (const t of ['/trinity_tasks', '/trinity_artifacts']) expect((await send('x', 'GET', t, undefined, make())).body).toEqual([]);
+  });
+
+  it.each<[string, () => string]>([
+    ['has expired', () => sign({ role: 'fleet_trinity_mel', jti: 'cred-mel', exp: Math.floor(Date.now() / 1000) - 120 })],
+    ['was edited to name another agent', () => {
+      const [head, , signature] = token('mel').split('.');
+      return [head, Buffer.from(JSON.stringify({ role: 'fleet_trinity_orch', jti: 'cred-orch' })).toString('base64url'), signature].join('.');
+    }],
+    ['was signed with another key', () => sign({ role: 'service_role', jti: 'cred-mel' }, newKey().privateKey)],
+    ['has no signature', () => jwt.sign({ role: 'fleet_trinity_mel', jti: 'cred-mel' }, '', { algorithm: 'none' })],
+    ['uses the public key as a shared secret', () => jwt.sign({ role: 'service_role' }, JSON.stringify(PUBLIC_JWK), { algorithm: 'HS256', keyid: 'synthetic' })],
+  ])('refuses a token that %s', async (_n, make) => {
+    const id = await task();
+    expect((await send('x', 'POST', '/rpc/fleet_claim_task', { p_skip: null, p_types: null, p_max_claims: 12 }, make())).status).toBe(401);
+    expect((await send('x', 'GET', '/trinity_tasks', undefined, make())).status).toBe(401);
+    expect((await row(id)).claimed_by).toBeNull();
+  });
+
+  it('a token that worked stops working when it expires', async () => {
+    // PostgREST allows 30 seconds of clock difference, and remembers tokens it has already checked.
+    const soon = sign({ role: 'fleet_trinity_mel', jti: 'cred-mel', exp: Math.floor(Date.now() / 1000) + (api!.real ? -26 : 2) });
+    expect((await send('x', 'GET', '/trinity_tasks', undefined, soon)).status).toBe(200);
+    await sleep(api!.real ? 7000 : 3000);
+    expect((await send('x', 'GET', '/trinity_tasks', undefined, soon)).status).toBe(401);
+  }, 20_000);
+
+  it('the caller is who the token says, whatever else the request claims', async () => {
+    const id = await task();
+    const r = await fetch(`${api!.url}/rpc/fleet_claim_task`, { method: 'POST', body: JSON.stringify({ p_skip: null, p_types: null, p_max_claims: 12 }),
+      headers: { authorization: `Bearer ${token('mel')}`, 'content-type': 'application/json', role: 'fleet_trinity_orch', 'request.jwt.claims': '{"jti":"cred-orch"}', connection: 'close' } });
+    expect(r.status).toBe(200);
+    expect((await row(id)).claimed_by).toBe('trinity-mel');
+    for (const setting_name of ['role', 'request.jwt.claims']) expect((await rpc('mel', 'set_config', { setting_name, new_value: 'x', is_local: true })).status).toBe(404);
+  });
+
+  it('a replaced token is refused on the very next request, and the new one works', async () => {
+    await task(); await task();
+    const old = token('chesed');
+    expect((await send('x', 'GET', '/trinity_tasks', undefined, old)).body).toHaveLength(2);
+    await owner.query(`UPDATE fleet_agents SET credential_id = 'cred-chesed-2' WHERE agent_name = 'trinity-chesed'`);
+    expect((await send('x', 'GET', '/trinity_tasks', undefined, old)).body).toEqual([]);
+    expect((await send('x', 'POST', '/rpc/fleet_claim_task', { p_skip: null, p_types: null, p_max_claims: 12 }, old)).status).toBe(403);
+    expect((await send('x', 'POST', '/rpc/fleet_claim_task', { p_skip: null, p_types: null, p_max_claims: 12 }, token('chesed', 'cred-chesed-2'))).status).toBe(200);
+  });
+
+  it('a token is good for no role but its own agent\'s, even when properly signed', async () => {
+    const id = await task();
+    await root.query('DROP ROLE IF EXISTS fleet_probe_ungranted');
+    await root.query('CREATE ROLE fleet_probe_ungranted NOLOGIN');
+    try {
+      for (const role of [OWNER, 'authenticator', 'anon', 'authenticated', 'fleet_probe_ungranted', 'no_such_role', '', null, undefined]) {
+        for (const [method, path, body] of [['POST', '/rpc/fleet_claim_task', { p_skip: null, p_types: null, p_max_claims: 12 }], ['GET', '/trinity_tasks'], ['GET', '/fleet_agents']] as [string, string, object?][]) {
+          const r = await send('x', method, path, body, sign({ role, jti: 'cred-mel' }));
+          expect([role, path, r.status >= 400]).toEqual([role, path, true]);
+        }
+      }
+    } finally { await root.query('DROP ROLE fleet_probe_ungranted'); }
+    expect((await row(id)).claimed_by).toBeNull();
+  });
+
+  it('a call already under way when its token is replaced cannot write afterwards', async () => {
+    const mine = await held('mel');
+    await task();
+    const due = await task({ is_evergreen: true, recurring_minutes: 1, status: 'archived' });
+    const before = await traces();
+    const other = new Client({ connectionString: urlFor(OWNER) });
+    await other.connect();
+    try {
+      await owner.query('BEGIN');
+      await halt(false); // Same value, but it makes every call wait at the halt.
+      const inFlight = ACTIONS.map(([, call]) => rpc('mel', ...call(mine, due)));
+      for (let i = 0; (await root.query(`SELECT count(*)::int n FROM pg_stat_activity WHERE datname = $1 AND wait_event_type = 'Lock'`, [DB])).rows[0].n < ACTIONS.length; i++) {
+        if (i > 100) throw new Error('the calls never waited');
+        await sleep(20);
+      }
+      await other.query(`UPDATE fleet_agents SET credential_id = 'cred-mel-2' WHERE agent_name = 'trinity-mel'`);
+      await owner.query('COMMIT');
+      for (const r of await Promise.all(inFlight)) expect(r.status).toBeGreaterThanOrEqual(400);
+      expect(await traces()).toBe(before);
+    } finally {
+      await owner.query('ROLLBACK');
+      await other.query(`UPDATE fleet_agents SET credential_id = 'cred-mel' WHERE agent_name = 'trinity-mel'`);
+      await other.end();
+    }
+  });
+
+  it('a token replaced or an agent switched off at a random moment leaves nothing to commit after it', async () => {
+    let committed = 0;
+    let refused = 0;
+    const wrote = async () => (await one(`SELECT (SELECT count(*) FROM trinity_tasks WHERE description = 'raced') + (SELECT count(*) FROM trinity_agent_logs WHERE action = 'raced')
+      + (SELECT count(*) FROM tool_call_log WHERE tool_name = 'raced') AS n`)).n;
+    for (let round = 0; round < 12; round++) {
+      await owner.query(`UPDATE fleet_agents SET credential_id = 'cred-gcm', enabled = true WHERE agent_name = 'trinity-gcm'`);
+      const calls = Array.from({ length: 24 }, async (_, i) => {
+        await sleep(Math.random() * 30);
+        if (i % 3 === 0) return rpc('gcm', 'fleet_create_task', { p: { description: 'raced' } });
+        if (i % 3 === 1) return rpc('gcm', 'fleet_report', { p_kind: 'log', p: { action: 'raced', message: 'm' } });
+        return rpc('gcm', 'fleet_log_tool_call', { p_tool: 'raced', p_input: {}, p_output_hash: 'h', p_repid: 1, p_confidence: 0.5, p_autonomy_tier: null, p_hitl_required: false, p_hitl_decision: null });
+      });
+      await sleep(Math.random() * 30);
+      await owner.query(round % 2 ? `UPDATE fleet_agents SET enabled = false WHERE agent_name = 'trinity-gcm'` : `UPDATE fleet_agents SET credential_id = 'cred-gcm-2' WHERE agent_name = 'trinity-gcm'`);
+      const then = await wrote();
+      for (const r of await Promise.all(calls)) { if (r.status < 300) committed++; else refused++; }
+      expect(await wrote()).toBe(then);
+    }
+    await owner.query(`UPDATE fleet_agents SET credential_id = 'cred-gcm', enabled = true WHERE agent_name = 'trinity-gcm'`);
+    expect([committed > 0, refused > 0]).toEqual([true, true]); // Otherwise nothing was raced.
+  }, 60_000);
+
+  it('reaches exactly what is listed here, counted from the catalog in every schema', async () => {
+    await owner.query(`CREATE SCHEMA somewhere_else; CREATE TABLE somewhere_else.t (a int); CREATE SEQUENCE somewhere_else.s; CREATE FUNCTION somewhere_else.f() RETURNS int LANGUAGE sql AS 'SELECT 1'; REVOKE EXECUTE ON FUNCTION somewhere_else.f() FROM PUBLIC`);
+    const reach = async () => (await owner.query(REACH)).rows.map((r) => `${r.can} ${r.what}`);
+    expect((await reach()).map((l) => l.replace(/\(.*\)$/, ''))).toEqual(EXPECTED_REACH);
+    // The list must notice what the migration's own last check does not look at.
+    for (const [grant, line] of [
+      ['GRANT USAGE ON SCHEMA somewhere_else TO PUBLIC', 'use schema somewhere_else'],
+      ['GRANT SELECT ON somewhere_else.t TO PUBLIC', 'SELECT somewhere_else.t'],
+      ['GRANT USAGE ON SEQUENCE somewhere_else.s TO PUBLIC', 'USAGE sequence somewhere_else.s'],
+      ['GRANT EXECUTE ON FUNCTION somewhere_else.f() TO PUBLIC', 'run somewhere_else.f()'],
+    ]) {
+      await owner.query(grant);
+      expect(await reach()).toContain(line);
+    }
+    await owner.query('DROP SCHEMA somewhere_else CASCADE');
   });
 
   it('switching an agent off cuts it off at once and leaves the others alone', async () => {
@@ -294,13 +537,28 @@ describePg('an agent with its own database identity', () => {
     expect((await claim('mel')).status).toBe(200);
   });
 
-  it('changes nothing when a role already exists, or could reach more than listed', async () => {
+  it.each<[string, string, RegExp]>([
+    ['one of its roles already exists', 'CREATE ROLE fleet_trinity_mel', /already exists/],
+    ['an agent could read more', 'GRANT SELECT ON repid_agents TO PUBLIC', /could also: read repid_agents/],
+    ['an agent could write a table', 'GRANT INSERT ON repid_agents TO PUBLIC', /could also: .*write to repid_agents/],
+    ['an agent could write one column', 'GRANT UPDATE (current_repid) ON repid_agents TO PUBLIC', /could also: .*write to repid_agents/],
+    ['an agent could run an owner function', 'GRANT EXECUTE ON FUNCTION exec_sql(text) TO PUBLIC', /could also: run exec_sql\(text\)/],
+    ['an agent could create things', 'GRANT CREATE ON SCHEMA public TO PUBLIC', /could also: create in schema public/],
+    ['row security is off on a table it reads', 'ALTER TABLE trinity_tasks DISABLE ROW LEVEL SECURITY', /row security is off on trinity_tasks/],
+  ])('applying it changes nothing when %s', async (_n, before, error) => {
     await api?.close(); api = undefined;
-    await build();
-    await owner.query('GRANT SELECT ON repid_agents TO PUBLIC');
-    await expect(owner.query(FORWARD)).rejects.toThrow(/could also: read repid_agents/);
+    await build(before);
+    await expect(owner.query(FORWARD)).rejects.toThrow(error);
     await owner.query('ROLLBACK');
-    expect((await one(`SELECT count(*)::int n FROM pg_roles WHERE rolname LIKE 'fleet\\_%agent' OR rolname LIKE 'fleet\\_trinity%'`)).n).toBe(0);
+    expect(await one(`SELECT (SELECT count(*) FROM pg_roles WHERE rolname = ANY($1) AND rolname <> 'fleet_trinity_mel')::int roles, to_regclass('fleet_agents') AS "table"`, [ROLES])).toEqual({ roles: 0, table: null });
+  });
+
+  it('applying it changes nothing when an agent role could act as another role', async () => {
+    const marker = '-- Last check:';
+    expect(FORWARD).toContain(marker);
+    await build();
+    await expect(owner.query(FORWARD.replace(marker, `CREATE ROLE fleet_probe_other NOLOGIN; GRANT fleet_probe_other TO fleet_trinity_mel;\n${marker}`))).rejects.toThrow(/could also: act as fleet_probe_other/);
+    await owner.query('ROLLBACK');
   });
 
   it('the undo refuses while an agent uses it, then leaves nothing behind', async () => {
