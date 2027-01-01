@@ -1222,6 +1222,29 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   TREE and silently removed the shared-predicate fix; the tell was a `grep -c` returning 0 for
 >   a function added minutes earlier. A reading can be re-taken, an unnoticed revert ships.
 >   **Check the tree still holds your change after any tool that writes to it.**
+>   **`$$` IS THE PID, AND READING IT AS A QUOTE PREFIX REFUSED A COMMAND BASH NEVER MAKES**
+>   [MEASURED 2027-01-01, filed by review]. bash consumes both characters as the special
+>   parameter, so the quote after them opens a PLAIN run, where a backslash does not escape:
+>   `$$'a\' # b'` is the word `<pid>a\`, the ` # ` after it starts a real COMMENT, and NO later
+>   flag is passed at all -- `printf` prints `[--title][<pid>a\]` and nothing else. Reading that
+>   quote as ANSI-C held the run open past the escape, left the comment unmasked, and a flag the
+>   shell never passes was read as real: a clean publish REFUSED in both flag spellings.
+>   **A REGRESSION of the commit that taught this mask ANSI-C quoting, and only running the
+>   commit BEFORE it says so** -- main refuses both as well, by its own different mechanism (no
+>   comment mask at all, so every match is read), so a comparison against main alone would have
+>   recorded this as pre-existing. **THIRD cost out of that one feature**, after the `${...}`
+>   leak and the ANSI-C one, and the same cause every time: modelling the spelling in front of
+>   the author rather than what bash consumes. The fix consumes the PAIR and falls through, so
+>   `$$$'x'` is still the PID followed by a real ANSI-C run -- a control pins that, because the
+>   cheap wrong fix is "never treat a quote after `$` as ANSI-C".
+>   **AND THE SAME REPORT'S OTHER NEW FINDING DOES NOT REPRODUCE HERE AT ALL.** An ANSI-C quoted
+>   content flag was filed as skipped and publishing unscanned; measured, it BLOCKS on every
+>   commit of this branch and fails OPEN on main, in both flag spellings. Pinned in both
+>   directions so main's gap cannot return quietly. **Two new findings, two different verdicts,
+>   from one report** -- which is the argument for measuring each separately rather than
+>   crediting or dismissing a report whole, now the fourth time on this file.
+>   5/5 after, against 3/5 on the two commits before, 4/5 on the commit before those, and 1/5 on
+>   main. Red-first 2 of 5 new assertions; the other 3 are controls. 445 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

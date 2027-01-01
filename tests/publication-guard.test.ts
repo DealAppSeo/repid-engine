@@ -3187,3 +3187,57 @@ describe('both walks agree about what ends a command', () => {
     expect(runIn(plant50(true), command).code).toBe(0);
   });
 });
+
+describe('$$ is the PID, not a quote prefix', () => {
+  // bash consumes both characters as the special parameter, so the quote after them opens a
+  // PLAIN run where a backslash does not escape: `$$'a\' # b'` is the word `<pid>a\` and the
+  // ` # ` after it starts a real COMMENT, so NO later flag is passed at all. Measured with
+  // printf: `[--title][<pid>a\]` and nothing else.
+  //
+  // Reading that quote as ANSI-C held the run open past the escape, left the comment
+  // unmasked, and a flag the shell never passes was read as real -- a clean publish REFUSED.
+  // A REGRESSION of the commit that taught this mask ANSI-C quoting; the commit before it
+  // allows both. main refuses them too by its own different mechanism, so measuring only main
+  // would have called this pre-existing.
+  const PLANTED51 = `sb_secret_${'Ky2Pd7Fw4Nb9Mx1Tz6Hs3Rg8Vl0Jc5Qu3Ae7Zo2M'}`;
+  const BODY51 = `--body${'-'}file`;
+  const F51 = `-${'F'}`;
+
+  const plant51 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-pid-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED51}\n`);
+    return r;
+  };
+
+  it.each([
+    ['long flag', `gh pr create --title $$'a\\' # b' ${BODY51} f.md`],
+    ['short alias', `gh pr create --title $$'a\\' # b' ${F51} f.md`],
+  ])('does not refuse a command whose flag bash never passes: %s', (_label, command) => {
+    // The planted file is irrelevant here -- bash publishes nothing from it, so exit 0 is
+    // correct either way, and refusing it is the cry-wolf cost this guard's header warns of.
+    expect(runIn(plant51(false), command).code).toBe(0);
+    expect(runIn(plant51(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: a REAL ANSI-C run still holds its escape and the flag after it is read', () => {
+    // This is what stops the fix from being "never treat a quote after $ as ANSI-C".
+    expect(runIn(plant51(false), `gh pr create --title $'a\\' # b' ${BODY51} f.md`).code).toBe(2);
+    expect(runIn(plant51(true), `gh pr create --title $'a\\' # b' ${BODY51} f.md`).code).toBe(0);
+  });
+
+  it('CONTROL: $$$ is the PID followed by a real ANSI-C run', () => {
+    // Measured: `printf '[%s]\n' $$$'--x'` prints one word, `<pid>--x`. Consuming only the
+    // PAIR leaves the third `$` to open ANSI-C, so this exercises the new branch's fallthrough
+    // rather than swallowing every dollar in a run.
+    const command = `gh pr create --title t $$$'${BODY51}' f.md`;
+    expect(runIn(plant51(false), command).code).toBe(2);
+    expect(runIn(plant51(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: an ANSI-C quoted flag is still an ordinary flag', () => {
+    // Reported as skipped; measured, it blocks here and fails open on main. Pinned so main's
+    // gap cannot be reintroduced quietly.
+    expect(runIn(plant51(false), `gh pr create --title t $'${BODY51}' f.md`).code).toBe(2);
+    expect(runIn(plant51(false), `gh pr create --title t $'${F51}' f.md`).code).toBe(2);
+  });
+});

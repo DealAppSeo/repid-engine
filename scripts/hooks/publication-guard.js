@@ -1695,6 +1695,21 @@ function gatherText(cmd) {
       // to remove. **Second leak out of that same feature**, after the `${...}` one, and the
       // same trade each time: a fix for a cry-wolf failure opens a hole of its own unless it
       // models the shell rather than the spelling in front of it.
+      // `$$` IS THE PID, NOT A QUOTE PREFIX [MEASURED 2027-01-01, filed by review]. bash
+      // consumes both characters as the special parameter, so the quote after them opens a
+      // PLAIN run where a backslash does not escape: `$$'a\' # b'` is the word `<pid>a\`
+      // and the ` # ` after it starts a real COMMENT, so bash passes NO later flag at all --
+      // `printf` prints `[--title][<pid>a\]` and nothing else. Reading that quote as ANSI-C
+      // held the run open past the escape, left the comment unmasked, and a flag the shell
+      // never passes was read as real: a clean publish REFUSED, in both flag spellings.
+      //
+      // A REGRESSION of the commit that taught this mask ANSI-C quoting -- the commit before
+      // it allows both. main refuses them too, by its own different mechanism (it has no
+      // comment mask and reads every match), so measuring only main would have called this
+      // pre-existing. THIRD cost out of this one feature, after the `${...}` leak and the
+      // ANSI-C one: every time, from modelling the spelling in front of the author rather
+      // than what bash consumes.
+      if (ch === '$' && cmd[i + 1] === '$') { i += 1; continue; }
       if (ch === '$' && (cmd[i + 1] === "'" || cmd[i + 1] === '"')) {
         mask[i] = 1;
         i += 1;
