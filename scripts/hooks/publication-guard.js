@@ -467,10 +467,18 @@ function gistPositionals(toks) {
   // `(gh`, `{gh`, `;gh` are all the command; a filename keeps its own punctuation, but a
   // trailing `)` closing a subshell does not belong to it. Mis-stripping only makes a
   // path unreadable, which fails CLOSED, so the safe end is unchanged either way.
-  const bare = (t) => (t.q ? t.v : t.v.replace(/^[(){};&|]+/, '').replace(/\)+$/, ''));
+  const shellTrim = (t) =>
+    t.q ? t.v : t.v.replace(/^[(){};&|`$]+/, '').replace(/[)`]+$/, '');
+  // A token IS this command when, with shell punctuation and any directory prefix
+  // removed, it reads `gh`. One rule, not a case per spelling: `(gh`, `$(gh`, a
+  // backticked `gh`, `/usr/bin/gh` and `./gh` are all gh, and an escaped `\gh` already
+  // arrives as `gh` from tokenize. A case list is precisely what fails open on the next
+  // spelling — found, again, by a review naming the spellings one at a time.
+  // The directory prefix is stripped for the COMMAND only; a positional keeps its path.
+  const isGh = (t) => shellTrim(t).replace(/^.*\//, '') === 'gh';
   const out = [];
   for (let k = 0; k + 2 < toks.length; k++) {
-    if (bare(toks[k]) !== 'gh') continue;
+    if (!isGh(toks[k])) continue;
     if (toks[k + 1].v !== 'gist' || toks[k + 2].v !== 'create') continue;
     for (let i = k + 3; i < toks.length; i++) {
       const t = toks[i];
@@ -482,7 +490,7 @@ function gistPositionals(toks) {
         continue;
       }
       if (t.v.startsWith('-')) continue; // boolean flag
-      out.push(bare(t));
+      out.push(shellTrim(t));
     }
   }
   return out;
@@ -515,6 +523,12 @@ function gistPositionals(toks) {
  *                                on every ordinary `gh api -F body=text`.
  *   5. `gh gist create` positionals — see `gistPositionals`.
  *
+ * 3 and 4 are read in BOTH spellings gh accepts, spaced and attached, and a `-F` value
+ * holding `=` is resolved against the filesystem rather than guessed at. 5 recognises
+ * `gh` however it is written. Each of those was a separate fail-open, each found by a
+ * review naming cases one at a time, and each fixed as a RULE rather than by adding the
+ * named case — the case list is what fails open on the next spelling.
+ *
  * Each of 3 and 4 is read in BOTH spellings gh accepts: spaced (`-F path`) and attached
  * (`-Fpath`, `-Fkey=@path`). Reading only the spaced one published a file unread while
  * this list already claimed `-F` — measured 2027-01-01, exit 0 against a planted key with
@@ -535,6 +549,26 @@ function gistPositionals(toks) {
 function gatherText(cmd) {
   const parts = [cmd];
   const notes = [];
+
+  /**
+   * Read one named source ONLY if it resolves to a readable file, saying nothing when it
+   * does not. `-F` means `--body-file` on pr/issue/release and `--field` on `gh api`,
+   * and this parser cannot see the subcommand, so a value holding `=` is either a path
+   * or a field assignment. Guessing fails one way or the other: guess "field" and a real
+   * path publishes unread; guess "path" and every ordinary `gh api -F body=text` is
+   * refused. Asking the filesystem settles it at neither cost. The residue — a path with
+   * `=` that this process cannot resolve, such as an MSYS form — is read as a field, and
+   * is the one case knowingly left open here.
+   */
+  const takeIfFile = (raw, label) => {
+    const found = resolveCandidate(raw);
+    if (!found) return;
+    try {
+      parts.push(readFileSync(found, 'utf8'));
+    } catch (e) {
+      notes.push(`${label} ${raw} unreadable: ${e.message}`); // it IS a file, so this blocks
+    }
+  };
 
   /** Read one named source, or FAIL CLOSED: we cannot scan what we cannot read. */
   const take = (raw, label) => {
@@ -590,8 +624,13 @@ function gatherText(cmd) {
     if (attached) {
       const rest = attached[2];
       const at = rest.match(/^[^=]+=@(.+)$/);
-      if (at) take(at[1], `-${attached[1]} @file`);          // gh api: -Fkey=@path
-      else if (attached[1] === 'F' && !rest.includes('=')) take(rest, '-F'); // -Fpath
+      if (at) {
+        take(at[1], `-${attached[1]} @file`); // gh api: -Fkey=@path
+      } else if (attached[1] === 'F') {
+        const v = rest.replace(/^=/, ''); // also the `-F=path` spelling
+        if (v.includes('=')) takeIfFile(v, '-F');
+        else take(v, '-F');
+      }
       continue;
     }
 
@@ -603,8 +642,11 @@ function gatherText(cmd) {
       if (at) {
         take(at[1], `${name} @file`); // gh api: --field key=@path
         consume();
-      } else if (name === '-F' && !v.includes('=')) {
-        take(v, '-F'); // pr/issue/release: the short form of --body-file / --notes-file
+      } else if (name === '-F') {
+        // pr/issue/release: the short form of --body-file / --notes-file.
+        const val = v.replace(/^=/, '');
+        if (val.includes('=')) takeIfFile(val, '-F');
+        else take(val, '-F');
         consume();
       }
       continue;

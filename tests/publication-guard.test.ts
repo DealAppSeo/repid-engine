@@ -705,3 +705,69 @@ describe('stripHeredocs escaping is load-bearing too — 2027-01-01', () => {
     expect(run(`gh pr create --title "say \\"hi <<EOF" --body-file ${p}`).code).toBe(2);
   });
 });
+
+describe('gh is gh however it is spelled — MEDIUM from review 3, 2027-01-01', () => {
+  // gistPositionals matched the literal token `gh`, so every other spelling of the same
+  // command read no file and the hook exited 0, while PUBLISHING's `\bgh\b` still
+  // matched the command as publishing — the exact "answers about something it never
+  // opened" shape this file was written about. Fixed as ONE rule (strip shell
+  // punctuation and any directory prefix, then compare) rather than a case per
+  // spelling, because the case list is what fails open on the next spelling.
+  const planted = (name: string) => {
+    const p = join(dir, name);
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    return p;
+  };
+
+  it.each([
+    ['bare (control)', (p: string) => `gh gist create ${p}`],
+    ['command substitution', (p: string) => `$(gh gist create ${p})`],
+    ['backticked', (p: string) => `\`gh gist create ${p}\``],
+    ['absolute path', (p: string) => `/usr/bin/gh gist create ${p}`],
+    ['relative path', (p: string) => `./gh gist create ${p}`],
+    ['backslash-escaped', (p: string) => `\\gh gist create ${p}`],
+    ['subshell parens', (p: string) => `(gh gist create ${p})`],
+  ])('scans the gist file when gh is written %s', (label, build) => {
+    const p = planted(`spell-${label.replace(/\W+/g, '-')}.md`);
+    expect(run(build(p)).code).toBe(2);
+  });
+
+  it('still reads the path itself, not a basename of it', () => {
+    // The command match strips a directory prefix; the POSITIONAL must not be stripped
+    // the same way, or an absolute path would be looked up in the wrong place.
+    const p = planted('nested-path.md');
+    expect(run(`/usr/bin/gh gist create ${p}`).stderr).not.toMatch(/could not be read/);
+  });
+});
+
+describe('-F values that contain = — MEDIUM from review 3, 2027-01-01', () => {
+  // `-F` means --body-file on pr/issue/release and --field on gh api, and the guard
+  // cannot see the subcommand. A value holding `=` was treated as a field assignment
+  // and skipped, so a real path containing `=`, and the `-F=path` spelling, published
+  // unread. Resolved by asking the filesystem instead of guessing: if it resolves to a
+  // readable file, scan it; otherwise it is a field assignment and nothing is read.
+  // That closes the hole without blocking the very common `gh api -F body=text`.
+  it('scans a -F path that contains an equals sign', () => {
+    const p = join(dir, 'weird=name.md');
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    expect(run(`gh pr create --title t -F ${p}`).code).toBe(2);
+  });
+
+  it('scans the -F=<path> spelling', () => {
+    const p = join(dir, 'eq-attached.md');
+    writeFileSync(p, `key ${FAKE_JWT}\n`);
+    expect(run(`gh pr create --title t -F=${p}`).code).toBe(2);
+  });
+
+  it('leaves an ordinary gh api field assignment alone', () => {
+    expect(run('gh api -X POST repos/o/r/x -F body=hello').code).toBe(0);
+    expect(run('gh api -X POST repos/o/r/x -F version=1.2.3').code).toBe(0);
+  });
+
+  it('does not fail closed on a field assignment that is not a file', () => {
+    // The asymmetry is deliberate: an unresolvable `key=value` is a field, not an
+    // unreadable path, so it must NOT be reported as unreadable.
+    expect(run('gh api -X POST repos/o/r/x -F note=no-such-file.md').stderr)
+      .not.toMatch(/could not be read/);
+  });
+});

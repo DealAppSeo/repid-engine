@@ -144,7 +144,20 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   rationale. Fixed with bash-compatible escaping, `#` comments skipped (an apostrophe in
 >   one did the same thing), and — the part that matters beyond this instance — a scan
 >   that ends inside an UNTERMINATED QUOTE now fails closed, because every such divergence
->   ends the same way and the next one need not be known in advance. Secrets are still scanned in the full command text, heredoc
+>   ends the same way and the next one need not be known in advance.
+>   **Then a third round found six more, and the pattern is the point.** `gistPositionals`
+>   matched only the literal token `gh`, so `$(gh …)`, a backticked `gh`, `/usr/bin/gh`
+>   and `./gh` published a gist unscanned while `PUBLISHING`'s `\bgh\b` still called the
+>   command publishing — a guard answering about something it never opened. And a `-F`
+>   value containing `=` was guessed to be a `gh api` field, so a real path with `=`, and
+>   the `-F=path` spelling, went unread; that one is settled by asking the filesystem
+>   instead of guessing, which costs neither a missed path nor a refused
+>   `gh api -F body=text`. **Each round fixed the named cases and the next round found
+>   more spellings** — that is the signal, not the individual bugs. A hand-written parser
+>   has a long tail here; the durable answer is a shell-aware lexer, which is a rewrite
+>   and Sean's call. Until then: every fix is written as a rule rather than a case, and
+>   the unterminated-quote net is what catches a divergence nobody has named yet.
+>   Secrets are still scanned in the full command text, heredoc
 >   bodies included; only flag parsing skips them.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
