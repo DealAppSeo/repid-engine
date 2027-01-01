@@ -137,12 +137,22 @@ END $$;
 
 -- Changes a task this agent holds. Returns false when it does not hold it. It can let go of a task, never
 -- hand it to someone. 'verified' is not one of its choices, and a verified task is closed to it.
--- Letting go is allowed during a halt; nothing else is.
+-- Letting go is allowed during a halt; nothing else is, so then a reason given for it is replaced by a fixed one.
+-- It can't rewrite the parts of the metadata that say what the task is for or who did what: the engine trusts
+-- those when it decides who may review a claim.
 CREATE FUNCTION public.fleet_update_task(p_id bigint, p_patch jsonb, p_if_status text DEFAULT NULL) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
-DECLARE v_lets_go boolean := coalesce(p_patch->>'status' = 'pending' AND p_patch ? 'claimed_by', false);
-  me text := CASE WHEN v_lets_go THEN fleet_caller() ELSE fleet_acting_caller() END;
+DECLARE
+  me text; v_running boolean;
+  v_fixed constant text[] := ARRAY['peer_verification_queue_id', 'panel', 'created_by_agent', 'spawner_agent', 'reap_count', 'last_reaped_at', 'last_reaped_by'];
 BEGIN
+  IF p_patch->>'status' = 'pending' AND p_patch ? 'claimed_by' AND p_patch - ARRAY['status', 'claimed_by', 'claimed_at', 'result'] = '{}' THEN
+    SELECT emergency_halt IS FALSE INTO v_running FROM trinity_system_config WHERE id = 1 FOR SHARE;
+    me := fleet_caller();
+    IF v_running IS NOT TRUE AND p_patch ? 'result' THEN p_patch := p_patch || '{"result": "[RELEASED] during the emergency halt"}'; END IF;
+  ELSE
+    me := fleet_acting_caller();
+  END IF;
   PERFORM fleet_only_keys(p_patch, 'status', 'result', 'completed_at', 'claimed_by', 'claimed_at', 'metadata', 'artifact_url',
     'belief', 'disbelief', 'uncertainty', 'verification_result');
   IF p_patch->>'claimed_by' IS NOT NULL OR p_patch->>'claimed_at' IS NOT NULL OR (p_patch ? 'claimed_by') <> (p_patch ? 'claimed_at') THEN
@@ -152,13 +162,16 @@ BEGIN
      ('pending', 'done', 'failed', 'pending_clarification', 'shadow_reject', 'not_checked', 'needs_artifact') THEN
     RAISE EXCEPTION 'status not allowed' USING ERRCODE = '42501';
   END IF;
+  IF jsonb_typeof(p_patch->'metadata') NOT IN ('object', 'null') THEN RAISE EXCEPTION 'metadata must be an object' USING ERRCODE = '22023'; END IF;
   UPDATE trinity_tasks t SET
     status              = CASE WHEN p_patch ? 'status' THEN p_patch->>'status' ELSE t.status END,
     result              = CASE WHEN p_patch ? 'result' THEN p_patch->>'result' ELSE t.result END,
     completed_at        = CASE WHEN p_patch ? 'completed_at' THEN (p_patch->>'completed_at')::timestamptz ELSE t.completed_at END,
     claimed_by          = CASE WHEN p_patch ? 'claimed_by' THEN NULL ELSE t.claimed_by END,
     claimed_at          = CASE WHEN p_patch ? 'claimed_by' THEN NULL ELSE t.claimed_at END,
-    metadata            = CASE WHEN p_patch ? 'metadata' THEN p_patch->'metadata' ELSE t.metadata END,
+    metadata            = CASE WHEN p_patch ? 'metadata' THEN coalesce(nullif(p_patch->'metadata', 'null'), '{}') - v_fixed || coalesce(
+                            (SELECT jsonb_object_agg(k.key, k.value) FROM jsonb_each(CASE WHEN jsonb_typeof(t.metadata) = 'object' THEN t.metadata ELSE '{}' END) k WHERE k.key = ANY (v_fixed)), '{}')
+                          ELSE t.metadata END,
     artifact_url        = CASE WHEN p_patch ? 'artifact_url' THEN p_patch->>'artifact_url' ELSE t.artifact_url END,
     belief              = CASE WHEN p_patch ? 'belief' THEN (p_patch->>'belief')::numeric ELSE t.belief END,
     disbelief           = CASE WHEN p_patch ? 'disbelief' THEN (p_patch->>'disbelief')::numeric ELSE t.disbelief END,
@@ -219,7 +232,8 @@ BEGIN
   RETURNING t.id, t.claim_count;
 END $$;
 
--- The claim to be judged, for an agent that holds the review task for it.
+-- The claim to be judged, for an agent that holds the review task for it. agent_assigned is what makes it a real
+-- one: the engine sets it, and no agent can.
 CREATE FUNCTION public.fleet_open_review(p_queue_id bigint, p_lease_minutes integer)
 RETURNS TABLE (id bigint, claim_text text, certainty_at_claim double precision, source_agent_id uuid, verification_status text)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp AS $$
@@ -227,7 +241,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp 
 DECLARE me text := fleet_acting_caller(); v_panel boolean;
 BEGIN
   SELECT coalesce(t.metadata->>'panel' = 'blind_2of3', false) INTO v_panel FROM trinity_tasks t
-   WHERE t.claimed_by = me AND t.status = 'doing' AND t.metadata->>'peer_verification_queue_id' = p_queue_id::text LIMIT 1;
+   WHERE t.claimed_by = me AND t.status = 'doing' AND t.task_type = 'peer_verify' AND t.agent_assigned = me
+     AND t.metadata->>'peer_verification_queue_id' = p_queue_id::text LIMIT 1;
   IF NOT FOUND THEN RAISE EXCEPTION 'not your review' USING ERRCODE = '42501'; END IF;
   IF v_panel THEN -- A panel has no single owner, so it takes no claim.
     RETURN QUERY SELECT q.id, q.claim_text, q.certainty_at_claim, q.source_agent_id, q.verification_status FROM peer_verification_queue q
@@ -245,8 +260,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, extensions, pg_temp 
 DECLARE me text := fleet_acting_caller(); v_id bigint;
 BEGIN
   PERFORM fleet_only_keys(p, 'task_id', 'title', 'artifact_type', 'content', 'content_preview', 'created_at', 'creator_agent', 'agent', 'status');
-  IF EXISTS (SELECT 1 FROM trinity_tasks WHERE id::text = p->>'task_id' AND claimed_by <> me) THEN
-    RAISE EXCEPTION 'that task is held by another agent' USING ERRCODE = '42501';
+  IF NOT EXISTS (SELECT 1 FROM trinity_tasks WHERE id::text = p->>'task_id' AND claimed_by = me) THEN
+    RAISE EXCEPTION 'that task is not yours' USING ERRCODE = '42501';
   END IF;
   INSERT INTO trinity_artifacts (task_id, agent, creator_agent, artifact_type, title, content, content_preview, status)
   VALUES (p->>'task_id', me, me, coalesce(p->>'artifact_type', 'markdown'), p->>'title', p->>'content', left(coalesce(p->>'content', p->>'content_preview'), 5000), 'created')
@@ -339,8 +354,8 @@ GRANT SELECT (ground_truth_is_hallucination, hal_vetoed, was_caught, false_posit
 -- Not the expected answers: the agents are the ones being tested.
 GRANT SELECT (id, source, prompt_text, category) ON public.hal_test_cases TO fleet_agent;
 
--- The restrictive policy is the one that cuts off a cancelled token: some of these tables also have a
--- policy that lets every role read.
+-- The restrictive policy is the one that cuts off a cancelled token and keeps private keys private: some of these
+-- tables also have a policy that lets every role read, and that would win over a narrower ordinary one.
 DO $$
 DECLARE t text;
 BEGIN
@@ -349,9 +364,9 @@ BEGIN
     IF NOT (SELECT relrowsecurity FROM pg_class WHERE oid = format('public.%I', t)::regclass) THEN
       RAISE EXCEPTION 'row security is off on %', t;
     END IF;
-    EXECUTE format('CREATE POLICY fleet_agent_enrolled ON public.%I AS RESTRICTIVE FOR ALL TO fleet_agent USING ((SELECT public.fleet_caller_or_null()) IS NOT NULL)', t);
-    EXECUTE format('CREATE POLICY fleet_agent_read ON public.%I FOR SELECT TO fleet_agent USING (%s)', t,
+    EXECUTE format('CREATE POLICY fleet_agent_enrolled ON public.%I AS RESTRICTIVE FOR ALL TO fleet_agent USING ((SELECT public.fleet_caller_or_null()) IS NOT NULL AND %s)', t,
       CASE t WHEN 'trinity_kv_store' THEN $q$key LIKE 'receipt\_indexer\_cursor:%'$q$ ELSE 'true' END);
+    EXECUTE format('CREATE POLICY fleet_agent_read ON public.%I FOR SELECT TO fleet_agent USING (true)', t);
   END LOOP;
 END $$;
 

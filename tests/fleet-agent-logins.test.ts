@@ -122,6 +122,7 @@ const SCHEMA = `
   DO $f$ DECLARE t regclass; BEGIN FOR t IN SELECT oid FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', t); END LOOP; END $f$;
   CREATE POLICY everyone_reads ON trinity_artifacts FOR SELECT USING (true);
   CREATE POLICY everyone_reads ON trinity_system_config FOR SELECT USING (true);
+  CREATE POLICY everyone_reads ON trinity_kv_store FOR SELECT USING (true);
   REVOKE EXECUTE ON ALL FUNCTIONS IN SCHEMA public FROM PUBLIC;
   GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
   ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
@@ -254,10 +255,50 @@ describePg('an agent with its own database identity', () => {
 
   it('opens a review only while it holds the task for it', async () => {
     const q = Number((await one(`INSERT INTO peer_verification_queue (verification_status, claim_text) VALUES ('pending', 'c') RETURNING id`)).id);
-    await held('orch', { task_type: 'peer_verify', metadata: { peer_verification_queue_id: q } });
+    await held('orch', { task_type: 'peer_verify', agent_assigned: 'trinity-orch', metadata: { peer_verification_queue_id: q } });
     expect((await rpc('mel', 'fleet_open_review', { p_queue_id: q, p_lease_minutes: 30 })).status).toBe(403);
     expect((await rpc('orch', 'fleet_open_review', { p_queue_id: q, p_lease_minutes: 30 })).status).toBe(200);
     expect(await one('SELECT verification_status FROM peer_verification_queue WHERE id = $1', [q])).toEqual({ verification_status: 'in_review' });
+  });
+
+  it('cannot give itself a review, by making the task for it or by pointing its own review at another claim', async () => {
+    const claimed = async () => Number((await one(`INSERT INTO peer_verification_queue (verification_status, claim_text) VALUES ('pending', 'c') RETURNING id`)).id);
+    const [q, mine] = [await claimed(), await claimed()];
+    const made = (await rpc('mel', 'fleet_create_task', { p: { description: 'd', task_type: 'peer_verify', assigned_to: 'trinity-mel', priority: 99, metadata: { peer_verification_queue_id: q, panel: 'blind_2of3' } } })).body;
+    await claim('mel');
+    expect(await row(made)).toMatchObject({ claimed_by: 'trinity-mel', status: 'doing' });
+    expect((await rpc('mel', 'fleet_open_review', { p_queue_id: q, p_lease_minutes: 30 })).status).toBe(403);
+    const real = await held('mel', { task_type: 'peer_verify', agent_assigned: 'trinity-mel', metadata: { peer_verification_queue_id: mine, created_by_agent: 'trinity-orch' } });
+    await update('mel', real, { metadata: { peer_verification_queue_id: q, panel: 'blind_2of3', created_by_agent: 'trinity-hdm', note: 1 } });
+    expect((await row(real)).metadata).toEqual({ peer_verification_queue_id: mine, created_by_agent: 'trinity-orch', note: 1 });
+    expect((await rpc('mel', 'fleet_open_review', { p_queue_id: q, p_lease_minutes: 30 })).status).toBe(403);
+    expect((await rpc('mel', 'fleet_open_review', { p_queue_id: mine, p_lease_minutes: 30 })).status).toBe(200);
+    expect((await one('SELECT verification_status v FROM peer_verification_queue WHERE id = $1', [q])).v).toBe('pending');
+  });
+
+  it('saves an artifact only for a task it holds', async () => {
+    const before = (await one('SELECT count(*) n FROM trinity_artifacts')).n;
+    for (const id of [await task(), await held('orch'), 999999999, null, 'x']) {
+      expect([id, (await rpc('mel', 'fleet_save_artifact', { p: { task_id: id === null ? null : String(id), content: 'planted' } })).status]).toEqual([id, 403]);
+    }
+    expect((await rpc('mel', 'fleet_save_artifact', { p: { content: 'planted' } })).status).toBe(403);
+    expect((await one('SELECT count(*) n FROM trinity_artifacts')).n).toBe(before);
+  });
+
+  it('during a halt, letting go of a task changes nothing else about it', async () => {
+    const id = await held('mel', { result: 'old' });
+    const go = { status: 'pending', claimed_by: null, claimed_at: null };
+    await halt(true);
+    for (const extra of [{ metadata: { a: 1 } }, { verification_result: 'passed' }, { artifact_url: 'u' }, { belief: 1 }, { completed_at: '2027-01-01' }]) {
+      expect([extra, (await update('mel', id, { ...go, ...extra })).status >= 400]).toEqual([extra, true]);
+    }
+    expect(await row(id)).toMatchObject({ claimed_by: 'trinity-mel', metadata: null, verification_result: null });
+    expect((await update('mel', id, { ...go, result: 'anything it likes' }, 'doing')).body).toBe(true); // The agent code always sends a result.
+    expect(await row(id)).toMatchObject({ claimed_by: null, status: 'pending', result: '[RELEASED] during the emergency halt' });
+    await halt(false);
+    const other = await held('mel');
+    await update('mel', other, { ...go, result: '[RELEASED] busy', metadata: { a: 1 } });
+    expect(await row(other)).toMatchObject({ claimed_by: null, result: '[RELEASED] busy', metadata: { a: 1 } });
   });
 
   it('logs, reports and beats in its own name, whatever name it gives', async () => {
