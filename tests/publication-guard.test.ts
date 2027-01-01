@@ -2240,3 +2240,62 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
     });
   });
 });
+
+describe('a backslash inside double quotes belongs to the NAME', () => {
+  // Measured against bash, not read off the manual: inside a DOUBLE-quoted run a backslash
+  // escapes only $ ` " \ and a newline; before any ordinary character BOTH characters are
+  // literal. `printf "[%s]" "C:\Users\n.md"` prints the path unchanged, which is how every
+  // Windows path survives Git Bash -- the operator's own shell. shellWord dropped the
+  // backslash unconditionally, so the path resolved to a name that does not exist and the
+  // positional was SKIPPED: exit 0 on a planted key. A REGRESSION of the shellWord commit,
+  // measured: the commit before it blocks these, and shellWord's own tests all used `\\`,
+  // which bash collapses too, so they agreed with the defect and could not have caught it.
+  const PLANTED30 = `sb_secret_${'Mk7Tz3Qw9Bv5Nx1Ld8Rc4Hp0Ys6Ag2Ej5Uo9Fi3N'}`;
+
+  it.each([
+    ['one backslash', 'dir\\notes.md', 'dirnotes.md', (f: string) => `gh gist create "${f}"`],
+    ['a windows path', 'C:\\Users\\n.md', 'C:Usersn.md', (f: string) => `gh gist create "${f}"`],
+    ['a release asset', 'dir\\notes.md', 'dirnotes.md', (f: string) => `gh release create v1 "${f}"`],
+  ])('reads the published file, not the stripped-name decoy: %s', (_l, real, decoy, build) => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-bs-'));
+    writeFileSync(join(r, real), `${PLANTED30}\n`);   // what gh publishes
+    writeFileSync(join(r, decoy), 'clean decoy\n');   // what the old walk resolved to
+    expect(runIn(r, build(real)).code).toBe(2);
+  });
+
+  it('an escaped QUOTE keeps the token whole', () => {
+    // One level up, in the tokenizer: `"[^"]*"` ended the run at the inner quote and split
+    // `"say\"x.md"` into two tokens, so neither resolved. PRE-EXISTING -- every earlier
+    // commit splits it the same way, including the one before shellWord. The quote MASK has
+    // walked backslashes from the start, so the tokenizer and the mask disagreed about the
+    // same character.
+    const r = mkdtempSync(join(tmpdir(), 'pg-bsq-'));
+    writeFileSync(join(r, 'say"x.md'), `${PLANTED30}\n`);
+    writeFileSync(join(r, 'sayx.md'), 'clean decoy\n');
+    expect(runIn(r, 'gh gist create "say\\"x.md"').code).toBe(2);
+  });
+
+  it('CONTROL: an escaped BACKSLASH still collapses to one', () => {
+    // `\\` IS in the escapable set, so `"a\\b.md"` publishes `a\b.md`. A fix that made
+    // every backslash literal inside quotes would look for `a\\b.md` and find nothing.
+    const r = mkdtempSync(join(tmpdir(), 'pg-bs2-'));
+    writeFileSync(join(r, 'a\\b.md'), `${PLANTED30}\n`);
+    expect(runIn(r, 'gh gist create "a\\\\b.md"').code).toBe(2);
+  });
+
+  it('CONTROL: OUTSIDE quotes a backslash still escapes', () => {
+    // The clean file sits at the name a literal reading would produce, so a fix that
+    // widened the rule past double quotes scans it, finds nothing, and this goes red.
+    const r = mkdtempSync(join(tmpdir(), 'pg-bs3-'));
+    writeFileSync(join(r, 'dirnotes.md'), `${PLANTED30}\n`); // what bash hands over
+    writeFileSync(join(r, 'dir\\notes.md'), 'clean decoy\n');
+    expect(runIn(r, 'gh gist create dir\\notes.md').code).toBe(2);
+  });
+
+  it('CONTROL: a clean quoted path with a backslash still ALLOWS', () => {
+    // Without this, a guard that refused every quoted backslash on sight would pass above.
+    const r = mkdtempSync(join(tmpdir(), 'pg-bs4-'));
+    writeFileSync(join(r, 'dir\\notes.md'), 'nothing of interest\n');
+    expect(runIn(r, 'gh gist create "dir\\notes.md"').code).toBe(0);
+  });
+});

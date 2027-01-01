@@ -619,6 +619,27 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   this file** — and the first probe of these shapes was too kind to the branch, so the
 >   second used the mechanism each finding described rather than my paraphrase of it.
 >   Refuting a finding is a measurement and needs the same controls as confirming one.
+>   **AND THE PROBE WRITTEN FOR THE NEXT FINDING AGREED WITH THE DEFECT, BECAUSE `\\`
+>   COLLAPSES TOO** [MEASURED 2027-01-01, filed by review]. Inside a DOUBLE-quoted run bash
+>   escapes only `$`, a backtick, `"`, a backslash and a newline; before an ordinary
+>   character BOTH characters are literal, which is how every Windows path survives Git
+>   Bash — the operator's own shell. `shellWord` dropped the backslash unconditionally, so
+>   `"C:\Users\n.md"` resolved to a name that does not exist and the positional was SKIPPED:
+>   **exit 0 on a planted key, with a clean decoy at the stripped name**. A REGRESSION of the
+>   `shellWord` commit — the commit before it scores 5/7 against its 3/7 — and the tests
+>   written for that commit all used `\\`, which bash collapses as well, so they matched the
+>   defect exactly and could never have caught it. **The transformation/input lesson has now
+>   cost a round in the tests AND in the first probe of the fix**: that probe also used `\\`,
+>   scored the guard 5/7, and only naming the single-backslash shape the review actually
+>   described turned it into a measurement. Ask bash what it produces before asserting what
+>   the guard should read.
+>   **One level up, the tokenizer and the mask disagreed about that same character.** `"[^"]*"`
+>   ended a quoted run at an ESCAPED quote, so `"say\"x.md"` split into two tokens and
+>   neither resolved — while the quote mask, a separate walk, had honoured backslashes from
+>   the start. **PRE-EXISTING**, every earlier commit included, so not part of the regression
+>   above; each half was measured separately, for the fifth time on this file. Two
+>   representations of one command is the defect this header already records twice; the cure
+>   is the same both times — make the rule bash's, in one place.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

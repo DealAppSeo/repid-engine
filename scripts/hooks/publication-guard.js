@@ -587,7 +587,14 @@ const HEX64_HINT =
   '(first 10 chars) — a public body does not need the full value to be checkable.';
 
 /** Split a command into shell-ish tokens, keeping a quoted run together. */
-const TOKEN_RE = /"[^"]*"|'[^']*'|\S+/g;
+// A backslash inside a DOUBLE-quoted run escapes the character after it, so `"say\"x.md"`
+// is ONE token bash hands over as `say"x.md`. Matching `[^"]*` ended the run at that inner
+// quote and split the token in two, so neither half resolved and the file was never opened
+// [MEASURED 2027-01-01; PRE-EXISTING -- every earlier commit splits it the same way]. The
+// quote MASK has walked backslashes from the start, so this was the tokenizer and the mask
+// disagreeing about the same character. SINGLE quotes take no escapes in bash, so that
+// alternative is unchanged.
+const TOKEN_RE = /"(?:\\.|[^"\\])*"|'[^']*'|\S+/g;
 
 /**
  * A DOUBLE-quoted run holding a command substitution is not a literal string: bash RUNS
@@ -972,6 +979,11 @@ const BODY_FILE_FLAGS = ['--body-file', '--notes-file'];
  * mid-token (`f.md)|cat`).
  */
 const SHELL_DELIM = ')`;&|<>';
+// Inside DOUBLE quotes bash treats a backslash as an escape ONLY before these; before any
+// other character BOTH characters are literal, which is how every Windows path survives
+// `"C:\\Users\\x"`. Outside quotes a backslash escapes anything; inside single quotes nothing
+// does. Measured against bash, not taken from the manual.
+const DQ_ESCAPES = '$`"\\\n';
 
 /**
  * The token as bash would hand it over: its literal value, and where its value would END
@@ -997,7 +1009,8 @@ function shellWord(token) {
   let q = null;
   for (let i = 0; i < token.length; i += 1) {
     const ch = token[i];
-    if (q !== "'" && ch === '\\' && i + 1 < token.length) {
+    if (q !== "'" && ch === '\\' && i + 1 < token.length
+        && (q !== '"' || DQ_ESCAPES.includes(token[i + 1]))) {
       literal += token[i + 1]; // escaped: part of the NAME, never syntax
       i += 1;
       continue;
