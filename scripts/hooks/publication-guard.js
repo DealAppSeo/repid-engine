@@ -64,8 +64,11 @@
  * ADDED 2027-01-01 — THE CONTENT SOURCES IT READS, WHICH WERE NOT THE ONES IT MATCHED
  * ════════════════════════════════════════════════════════════════════════════════
  * Two separate questions live in this file, and until now only one was kept current:
- * WHICH COMMANDS publish (`PUBLISHING`) and WHERE THEIR TEXT COMES FROM (`gatherText`).
- * `PUBLISHING` matched `gh release create` and `gh gist create` from the first commit.
+ * WHICH COMMANDS publish (`PUBLISHING_SUBCOMMANDS`, a regex list named `PUBLISHING`
+ * until 2027-01-01) and WHERE THEIR TEXT COMES FROM (`gatherText`). There turned out to
+ * be a THIRD, recorded at the end of this header: whether the gate recognises the
+ * command at all. That one is upstream of both.
+ * The matcher named `gh release create` and `gh gist create` from the first commit.
  * `gatherText` read one flag, `--body-file`. So for those two the guard matched the
  * command, scanned the command TEXT, found nothing and exited 0 — while the notes file
  * or the gist file went out unread.
@@ -85,7 +88,7 @@
  * the same question on that PR (#1662) and was right to scope it out, since that change
  * altered which PATTERNS are recognised, not which SOURCES are read. Two gaps of the
  * same silent shape, one level apart: the pattern list had gone stale against the
- * vendor, the source list against this file's own `PUBLISHING`.
+ * vendor, the source list against this file's own command matcher.
  *
  * The flags and the gist path are handled DIFFERENTLY on purpose; the asymmetry is
  * argued at `gatherText`, not here, because it is a cry-wolf judgement rather than a
@@ -94,7 +97,7 @@
  * zero.
  *
  * `gh api` was the third source, found by measuring the limit this section first
- * claimed rather than asserting it. `PUBLISHING` matches `gh api … -X POST`, and the
+ * claimed rather than asserting it. The matcher covers `gh api … -X POST`, and the
  * REST way to post a long body is `-F body=@file` or `--input file`; with the inline
  * value on the same command as the control, inline exited 2 and both file forms exited
  * 0. Now read as well. Three sources, one defect: the guard knew which commands
@@ -108,7 +111,7 @@
  *
  * `gh release create` joined that list last, and how it was missed is the reusable part.
  * The gist branch was written for exactly this defect — a path named positionally, with
- * no flag to key on — and its sibling, two lines away in the same PUBLISHING list, was
+ * no flag to key on — and its sibling, two lines away in the same command list, was
  * not given one. Release ASSETS were uploaded unopened while the release's NOTES were
  * read, so the command looked covered. That is the hand-maintained-list failure this
  * repo keeps paying for, one level in: adding the instance instead of the rule. The
@@ -151,6 +154,52 @@
  * visibility LOUDLY before every publish. An agent that knows the audience is the
  * internet writes a different PR body. A control that states the premise is worth more
  * than one that pretends to judge prose.
+ *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * ADDED 2027-01-01 — THE COMMANDS IT NEVER RECOGNISED AS PUBLISHING AT ALL
+ * ════════════════════════════════════════════════════════════════════════════════
+ * The two sections above fixed which PATTERNS are recognised and which SOURCES are
+ * read. Both assume the hook got as far as looking. This one is the gate in front of
+ * them, and it was the widest of the three: when it says no, the hook exits 0 having
+ * scanned nothing — no pattern, no source, no note, no trace that a publish went by.
+ *
+ * SIXTEEN ordinary spellings were allowed through [MEASURED 2027-01-01, each against
+ * four positive controls that stayed blocked on both sides of the change]:
+ *
+ *   4  method spellings   `--method POST`, `--method=POST`, `-X=POST`, `-iX POST`
+ *   6  a flag before the subcommand, across pr / issue / release / gist
+ *   6  subcommands never named: `pr review`, `release edit`, `release upload`,
+ *      `gist edit`
+ *
+ * Not one needs an adversary, an unusual shell or a contrived path. `--method` is the
+ * long form gh documents for `-X`; `-R owner/repo` is how gh's own help says to target
+ * another repository; `gh pr review --body-file` is how you post a review.
+ *
+ * THREE THINGS WORTH KEEPING, beyond the rows.
+ *
+ * 1. The old matcher answered two questions in one regex — which subcommand publishes,
+ *    and how the command is SPELT — and only the first was ever revisited. That is the
+ *    same fault as the source list two sections up, at one more remove. The fix is not
+ *    sixteen more regexes: `ghSubcommands` walks the tokens and asks what the command
+ *    IS, once, and `PUBLISHING_SUBCOMMANDS` says which of those publish. The gate and
+ *    the positional reader now call the same function, so they can no longer disagree
+ *    about what command they are looking at — the disagreement that left release ASSETS
+ *    unopened while release NOTES were read.
+ *
+ * 2. `-iX POST` is the THIRD clustering hole here, after `-dF notes.md`. Matching a
+ *    trailing `X` in a cluster is a rule; listing `-iX` would have been an instance.
+ *    Three occurrences of one shape is not bad luck, it is a missing rule.
+ *
+ * 3. The first reading of the `-R` row called it invalid usage, because
+ *    `gh -R owner/repo pr list` failed. It failed with an HTTP 403 from this session's
+ *    own GitHub policy — the same 403 it returns WITHOUT the flag. `gh -Q x/y pr create`
+ *    answers "unknown shorthand flag" and `gh -R x/y pr create` prints the help, which
+ *    is what settled it. A negative control only controls if the path you are reading
+ *    actually passes through the mechanism you are testing.
+ *
+ * What this does NOT do is widen what counts as publishing beyond gh: the gate is still
+ * anchored to a `gh` token, so `npm run release create` is not a publish. Nine clean
+ * publishing commands were re-measured for false blocks: zero, unchanged.
  *
  * ════════════════════════════════════════════════════════════════════════════════
  * FAIL-CLOSED ON A SOURCE IT RECOGNISES — WHICH IS NOT THE SAME AS FAIL-CLOSED
@@ -253,14 +302,50 @@ const { readFileSync, statSync } = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 
-/** Commands that make text visible outside this machine. */
-const PUBLISHING = [
-  /\bgh\s+pr\s+(create|edit|comment)\b/,
-  /\bgh\s+issue\s+(create|edit|comment)\b/,
-  /\bgh\s+release\s+create\b/,
-  /\bgh\s+gist\s+create\b/,
-  /\bgh\s+api\b[^|]*\-X\s*(POST|PATCH|PUT)/i,
-];
+/**
+ * Commands that make text visible outside this machine, as a SUBCOMMAND TABLE.
+ *
+ * REPLACED 2027-01-01. This was five regexes of the shape `\bgh\s+pr\s+create\b`, and
+ * each one answered two questions at once: which subcommand publishes, and how the
+ * command happens to be SPELT. The second answer was wrong in three separate ways, and
+ * every one of them is ordinary documented usage with no evasion [MEASURED 2027-01-01,
+ * each against a positive control that stayed blocked]:
+ *
+ *   gh --method POST / --method=POST / -iX POST / -X=POST   gate missed all four
+ *   gh -R owner/repo pr create  ·  gh --repo owner/repo …    gate missed every noun
+ *   gh pr review  ·  gh release edit  ·  gh release upload  ·  gh gist edit
+ *
+ * The middle row is the one to understand, because it looks impossible: the regexes
+ * require the noun to sit immediately after `gh`, and `-R`/`--repo` is documented as
+ * going there. Checked against a control rather than assumed — `gh -Q x/y pr create`
+ * answers "unknown shorthand flag" while `gh -R x/y pr create` prints the help, so gh
+ * really does accept it, and ANY value-taking flag may sit there, not only those two.
+ * (A first reading of this called the placement invalid, on the strength of a command
+ * that failed. It failed with an HTTP 403 from the session's own GitHub policy, the
+ * same 403 it returns WITHOUT the flag. A negative control only controls if the path
+ * you are reading actually passes through the mechanism — rule 5.)
+ *
+ * So the gate now walks the tokens and asks the command what it IS, once, in
+ * `ghSubcommands`, and this table says which of those publish. A spelling the shell or
+ * cobra permits is no longer a spelling this gate has to have been told about.
+ *
+ * `api` carries no verbs: its mutation lives in the method flag, see MUTATING_METHOD.
+ */
+const PUBLISHING_SUBCOMMANDS = {
+  pr: ['create', 'edit', 'comment', 'review'],
+  issue: ['create', 'edit', 'comment'],
+  // `edit` rewrites the notes of a PUBLISHED release; `upload` adds asset FILES to one.
+  // Both were absent while `create` was present — the same sibling-shaped hole this
+  // file's header already records twice (release assets unopened beside release notes
+  // read; a gist positional branch given no release twin). Third occurrence: the
+  // structure, not the entry, is what keeps being wrong.
+  release: ['create', 'edit', 'upload'],
+  gist: ['create', 'edit'],
+  api: [],
+};
+
+/** The HTTP methods that write. GET and HEAD publish nothing. */
+const MUTATING_METHOD = /^(POST|PATCH|PUT)$/i;
 
 /**
  * High-signal only. Every pattern here has a real instance behind it; none is
@@ -339,8 +424,70 @@ const HEX64_HINT =
   'If this is a transaction hash or an EAS UID rather than a key, truncate it ' +
   '(first 10 chars) — a public body does not need the full value to be checkable.';
 
+/** Split a command into shell-ish tokens, keeping a quoted run together. */
+function tokenize(cmd) {
+  return cmd.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+}
+
+const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
+
+/**
+ * Every (noun, verb) pair a `gh` invocation could be naming, most likely first.
+ *
+ * ALL of them, deliberately, not the first: a flag's VALUE can be spelt like a noun
+ * (`gh --repo gist pr create`), and returning on the first hit would let that value
+ * shadow the real subcommand — a gate that the caller can mute by choosing a repo name
+ * is not a gate. Reading them all costs a scan and cannot be steered.
+ *
+ * The verb is the next token that is not a flag, which is what makes an interspersed
+ * flag harmless. Both the gate and the positional reader below call this, so the two
+ * can no longer disagree about what command they are looking at — the disagreement that
+ * left release ASSETS unopened while release NOTES were read.
+ */
+function ghSubcommands(toks) {
+  const out = [];
+  const ghAt = toks.indexOf('gh');
+  if (ghAt === -1) return out;
+  for (let i = ghAt + 1; i < toks.length; i += 1) {
+    if (!Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, toks[i])) continue;
+    const verb = toks.slice(i + 1).find((t) => !t.startsWith('-'));
+    out.push({ noun: toks[i], verb: verb ?? null, nounAt: i });
+  }
+  return out;
+}
+
+/**
+ * Whether any token sets a writing HTTP method, in any spelling gh accepts.
+ *
+ * All five were tried against the live CLI rather than read off its help: GET on a repo
+ * returns 200 and every one of these returns 403, so each really does become a POST
+ * [MEASURED 2027-01-01]. `-iX POST` is the clustered one — gh bundles shorthands with
+ * the LAST taking the value — and that is the THIRD time clustering has opened a hole
+ * in this file, after `-dF notes.md`. Matching a trailing `X` in a cluster is the rule;
+ * listing `-iX` would have been the instance.
+ */
+function hasMutatingMethod(toks) {
+  for (let i = 0; i < toks.length; i += 1) {
+    const t = toks[i];
+    const joined = /^(?:--method|-[A-Za-z]*X)[=]?(.+)$/.exec(t);
+    if (joined && MUTATING_METHOD.test(joined[1])) return true;
+    if ((t === '--method' || /^-[A-Za-z]*X$/.test(t)) && MUTATING_METHOD.test(toks[i + 1] ?? '')) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function isPublishing(cmd) {
-  return PUBLISHING.some((re) => re.test(cmd));
+  const toks = tokenize(cmd).map(unquote);
+  for (const { noun, verb } of ghSubcommands(toks)) {
+    if (noun === 'api') {
+      if (hasMutatingMethod(toks)) return true;
+      continue;
+    }
+    if (verb && PUBLISHING_SUBCOMMANDS[noun].includes(verb)) return true;
+  }
+  return false;
 }
 
 /**
@@ -410,7 +557,7 @@ function resolveCandidate(raw) {
 /**
  * Flags whose value is a PATH holding the text that would be published.
  *
- * ADDED 2027-01-01: `--notes-file`. `PUBLISHING` has matched `gh release create` since
+ * ADDED 2027-01-01: `--notes-file`. The gate has matched `gh release create` since
  * this file was written, but `gatherText` read only `--body-file`, so a release's notes
  * were matched as a publish and then scanned only as command text. Measured: a planted
  * `sb_secret_` value in a notes file exited 0 while the same value in a `--body-file`
@@ -421,13 +568,6 @@ function resolveCandidate(raw) {
  * read files the command never publishes.
  */
 const BODY_FILE_FLAGS = ['--body-file', '--notes-file'];
-
-/** Split a command into shell-ish tokens, keeping a quoted run together. */
-function tokenize(cmd) {
-  return cmd.match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
-}
-
-const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
 
 function gatherText(cmd) {
   const parts = [cmd];
@@ -561,7 +701,7 @@ function gatherText(cmd) {
   //
   // GENERALISED 2027-01-01, after `gh gist create` was given this branch and
   // `gh release create <tag> <asset>…` was not. Both publish from positional paths, both
-  // are in PUBLISHING, and the release assets were uploaded without ever being opened.
+  // pass the gate, and the release assets were uploaded without ever being opened.
   // Adding one positional source and not its sibling is the hand-maintained-list defect
   // this repo keeps paying for: it fails SILENTLY and in the safe-looking direction.
   // So the subcommands are a table and the reader is one rule — a third positional
@@ -582,17 +722,27 @@ function gatherText(cmd) {
   // cheap to write and invisible to read — every row inherits whatever the loop does —
   // which is the cost of the rule over the instance, and the reason each row now states
   // its own syntax rather than taking the loop's.
+  // Keyed on (noun, verb) since 2027-01-01, and found through `ghSubcommands` — it used
+  // to key on the noun alone and hardcode `create` as the token after it, so
+  // `gh gist edit <id> <file>` and `gh release upload <tag> <file>` published files this
+  // reader never opened, and an interspersed flag hid even `create` from it.
+  // `skipFirst` counts the positionals that are NOT files: a release tag, a gist id.
   const POSITIONAL = [
-    { verb: 'gist', label: 'gist file', skipFirst: 0, splitLabel: false },
-    { verb: 'release', label: 'release asset', skipFirst: 1, splitLabel: true },
+    { noun: 'gist', verb: 'create', label: 'gist file', skipFirst: 0, splitLabel: false },
+    { noun: 'gist', verb: 'edit', label: 'gist file', skipFirst: 1, splitLabel: false },
+    { noun: 'release', verb: 'create', label: 'release asset', skipFirst: 1, splitLabel: true },
+    { noun: 'release', verb: 'upload', label: 'release asset', skipFirst: 1, splitLabel: true },
   ];
 
   const toks = tokenize(cmd);
-  for (const { verb, label, skipFirst, splitLabel } of POSITIONAL) {
-    const at = toks.findIndex((t, i) => t === verb && toks[i + 1] === 'create');
+  const named = ghSubcommands(toks.map(unquote));
+  for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
+    const hit = named.find((c) => c.noun === noun && c.verb === verb);
+    if (!hit) continue;
+    const at = toks.indexOf(verb, hit.nounAt + 1);
     if (at === -1) continue;
     let skipped = 0;
-    for (const t of toks.slice(at + 2)) {
+    for (const t of toks.slice(at + 1)) {
       // A bare `-` is not a flag here: it is gh's stdin spelling, handled by readInto.
       if (t === '-') {
         readInto(label, '-');
@@ -627,7 +777,7 @@ function gatherText(cmd) {
     }
   }
 
-  // `gh api` is matched by PUBLISHING via its `-X POST` arm, and the REST way to post a
+  // `gh api` passes the gate on a writing method, and the REST way to post a
   // long body is to hand it a FILE: `-F body=@notes.md`, or `--input payload.json`.
   // Neither was read before 2027-01-01 — measured, with the inline value on the same
   // command as the positive control: inline exited 2, both file forms exited 0.
@@ -782,7 +932,9 @@ module.exports = {
   visibility,
   FORBIDDEN,
   ADVISORY,
-  PUBLISHING,
+  PUBLISHING_SUBCOMMANDS,
+  ghSubcommands,
+  hasMutatingMethod,
 };
 
 /**

@@ -128,6 +128,29 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   **Ask of any scanner: which SOURCES does it open, not only which SHAPES does it
 >   know.** Both halves go stale, and the source half goes stale silently against the
 >   command list in the same file.
+>   **And there was a THIRD question, upstream of both, wrong in sixteen places
+>   [MEASURED 2027-01-01].** Shapes and sources only matter once the hook has decided to
+>   look, and that decision — `isPublishing` — was five regexes of the form
+>   `\bgh\s+pr\s+create\b`. Each answered two things at once: which subcommand
+>   publishes, and how the command is SPELT. Only the first was ever revisited, so
+>   sixteen ordinary spellings were classified as NOT publishing and the hook exited 0
+>   having scanned nothing at all — no pattern, no source, no note, no trace. Four
+>   method spellings (`--method POST`, `--method=POST`, `-X=POST`, the clustered
+>   `-iX POST`); six where a flag sits between `gh` and its subcommand, which is where
+>   gh's own help puts `-R owner/repo`; and six subcommands never named, among them
+>   `gh pr review`, `gh release edit`, `gh release upload` and `gh gist edit`. Not one
+>   needs an adversary or an unusual shell. **A gate failing silently is worse than a
+>   reader failing silently**, because the reader at least leaves a note. The fix is a
+>   subcommand table plus one token walk (`ghSubcommands`) that the gate and the
+>   positional reader both call, so the two can no longer disagree about what command
+>   they are looking at — the disagreement that left release ASSETS unopened.
+>   **`-iX POST` is the third clustering hole in this one file**, after `-dF notes.md`;
+>   three occurrences of one shape is a missing rule, not bad luck. And the `-R` row was
+>   nearly dismissed as invalid usage because a probe of it failed — with an HTTP 403
+>   from this session's GitHub policy, identical WITHOUT the flag. **A negative control
+>   only controls if the path you are reading passes through the mechanism you are
+>   testing**; `gh -Q x/y pr create` answering "unknown shorthand flag" is what settled
+>   it.
 >   **What it does NOT see is now four measured, pinned limits, not a vague caveat.**
 >   The old wording here — "content named nowhere in the command, which is the shape of
 >   the hook, not a to-do" — was true and far too comfortable: it implied the only gap
