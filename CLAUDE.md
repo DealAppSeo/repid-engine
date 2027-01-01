@@ -720,6 +720,51 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   that measures something other than what you think, and it disappears the moment that
 >   reader is made correct about flag values. Found in a review's STATUS LINE, not in a filed
 >   finding: the thing it was probing was worth probing myself.
+>   **A SEPARATOR IS BASH'S, NOT JAVASCRIPT'S, AND A VALUE IS A WHOLE BASH WORD** [MEASURED
+>   2027-01-01, filed by review, BOTH PRE-EXISTING]. JS `\s` matches a non-breaking space, a
+>   form feed and U+FEFF; bash splits on space, tab and newline alone, so `x\u00a0#y` is ONE
+>   word -- `printf` prints `[x #y]` -- and its `#` opens no comment. The comment mask read
+>   it as one, masked to end of line and dropped the real content flag after it: **exit 0 on a
+>   planted key**. main fails CLOSED on that shape instead, refusing the clean publish, so
+>   this branch had **traded a false block for a leak on one valid character** -- a trade
+>   nobody chose, because nobody asked which characters the two disagree about. Fourth time a
+>   matcher here was anchored to the author's idea of a separator rather than to what the
+>   shell produces.
+>   **And the content-flag value groups matched ONE quoted run where bash builds a WORD.**
+>   `--body-file "x"y.md` is the single word `xy.md`; the reader captured `"x"`, resolved a CLEAN
+>   decoy named `x` sitting beside the planted file and allowed the publish -- the wrong-file
+>   shape, a real scan that reads exactly like a clean one -- **while a clean joined name was
+>   REFUSED** because the prefix does not exist. Moving in both directions at once marks a
+>   wrong model rather than a mistuned threshold, for the fourth time on this file. `TOKEN_RE`
+>   learned joined words a few commits earlier and this reader did not: **one end wired is
+>   worse than neither**, and here no function was shared at all -- the rule simply never
+>   reached the second place, which is the same shape as the mask that was taught about
+>   substitutions while the flag readers were not.
+>   Measured across 9 cases with a clean control each: main, pre-`shellWord`, the joined-word
+>   commit and the escape commit all score **5/9**, identically, so neither is a regression of
+>   anything on this branch; after the two fixes, **8/9**.
+>   **CORRECTION to the `gist edit` entry above, 2027-01-01: my measurement was INCOMPLETE and
+>   I reported it as the finding.** I probed only the id-first ordering (`gist edit <id>
+>   --add <file>`). The review's ordering puts the flag FIRST, and that fails too, by a
+>   different mechanism -- the path is skipped as a flag's value rather than over-read as a
+>   positional. So 5/7 described my own case list, not the shape's reach. **A matrix cannot
+>   find what its author did not suspect** is recorded three times above about other people's
+>   matrices; this is it applied to mine, one level down, in the same hour.
+>   **THE SUITE CAUGHT A WRONG CONTROL, WHICH IS THE LAST PLACE I EXPECTED ONE.** A new
+>   control asserted that the LONG flag with an attached quoted value should block. It went
+>   red, and the code was right: bash joins that into a single word that is no flag at all, so
+>   gh publishes nothing and exit 0 is correct; attached values are a SHORT-flag spelling.
+>   Measured on the previous commit too, so not a regression. Checking the binary is what
+>   separates a gap from invalid usage -- third time on this file -- and a control is the one
+>   assertion whose own correctness nothing else checks.
+>   **THE INSTRUMENT ERROR AND ITS OVER-CORRECTION, IN ONE ROUND.** Sweeping ~40 probes with
+>   `head -1` reported the BASELINE's score for the fourth time on this file. Then, finding
+>   that only 4 of them read a guard path from `argv`, I announced that the whole sweep had
+>   measured snapshots and proved nothing. **That was wrong too**: each pinned probe's `HEAD`
+>   entry points at the live working-tree file, and only the commit LABEL beside it is stale.
+>   A label is not a reading -- and that rule cuts toward the alarming conclusion as readily
+>   as the comfortable one, so an over-correction needs the same check as the claim it
+>   replaces: read what the instrument opens, not what it calls itself.
 >   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
 >   comment is still read, so a publish that the shell would never perform is refused. It is
 >   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —

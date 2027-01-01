@@ -1292,7 +1292,16 @@ function gatherText(cmd) {
       // rest of the line, dropping a real content flag after it: exit 0 on a planted key,
       // where main blocks. The separator has to be bare, which is the same rule the
       // boundary test above just had to learn.
-      if (ch === '#' && (i === 0 || (i !== afterEsc && /[\s;&|(]/.test(cmd[i - 1])))) {
+      // BASH'S WORD SEPARATORS, NOT JAVASCRIPT'S `\s` [MEASURED 2027-01-01, filed by
+      // review]. JS `\s` matches a non-breaking space, a form feed and U+FEFF; bash
+      // splits on space, tab and newline alone, so `x\u00a0#y` is ONE word -- `printf`
+      // prints `[x #y]` -- and its `#` opens no comment. Masking from there dropped the
+      // real content flag after it: exit 0 on a planted key. PRE-EXISTING since the
+      // comment mask arrived; main fails CLOSED here instead, refusing the clean
+      // publish, so this branch traded a false block for a leak on one valid character.
+      // Fourth time a matcher has been anchored to the author's idea of a separator
+      // rather than to what the shell produces.
+      if (ch === '#' && (i === 0 || (i !== afterEsc && / |\t|\n|[;&|(]/.test(cmd[i - 1])))) {
         const nl = cmd.indexOf('\n', i);
         const end = nl === -1 ? cmd.length : nl;
         for (; i < end; i++) mask[i] = 1; // a flag written in a comment is not used
@@ -1340,6 +1349,15 @@ function gatherText(cmd) {
     // boundary is already tracked for the prose filter, so use it: the quote closes the
     // FLAG only when the flag itself BEGINS a quoted run; otherwise it opens the VALUE's
     // run and must be left for the value group. No lookahead, and both spellings read.
+    // A VALUE IS A WHOLE BASH WORD, WHICH MAY BE SEVERAL JOINED RUNS [MEASURED
+    // 2027-01-01, filed by review]. These groups matched ONE run, so `--body-file
+    // "x"y.md` -- which bash hands gh as the single word `xy.md` -- captured `"x"`,
+    // resolved a CLEAN decoy named `x` beside the planted file and allowed the publish,
+    // while a clean joined name was REFUSED because the prefix does not exist. Moving in
+    // BOTH directions is the signature of a wrong model rather than a threshold, for the
+    // fourth time on this file. The tokenizer learned joined words in `TOKEN_RE`; this
+    // reader did not -- one end wired is worse than neither, and the rule simply never
+    // reached here. PRE-EXISTING: main and every commit of this branch fail both ways.
     const forms = [
       // `"--body-file" path` AND `"-Fpath"` -- the flag begins a quoted run, so a quote
       // right after it can only be that run's CLOSER, and the run may instead close after
@@ -1348,9 +1366,9 @@ function gatherText(cmd) {
       // two commits earlier rather than by any new insight -- which is the argument for
       // re-running every old probe after a change to shared parsing, not just the one for
       // the shape in hand.
-      { re: new RegExp(`${flag}["']?[=\\s]*("(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\])+)`, 'g'), quotedFlag: true },
+      { re: new RegExp(`${flag}["']?[=\\s]*((?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\'"])+)+)`, 'g'), quotedFlag: true },
       // `-F"path"`, `--body-file path`, `--body-file=path` -- the flag is bare.
-      { re: new RegExp(`${flag}${gap}("(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\])+)`, 'g'), quotedFlag: false },
+      { re: new RegExp(`${flag}${gap}((?:"(?:\\\\.|[^"\\\\])*"|'[^']*'|(?:\\\\.|[^\\s\\\\'"])+)+)`, 'g'), quotedFlag: false },
     ];
     for (const { re, quotedFlag } of forms) {
       for (const m of cmd.matchAll(re)) {

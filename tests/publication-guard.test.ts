@@ -2451,3 +2451,71 @@ describe('a delimiter is syntax only where it is neither quoted NOR escaped', ()
     expect(runIn(plant33('f.md', true), cmd).code).toBe(0);
   });
 });
+
+describe('a separator is bash\'s, and a value is a whole bash WORD', () => {
+  // Two PRE-EXISTING shapes filed by review [MEASURED 2027-01-01], both verified against
+  // bash before the guard was touched:
+  //   printf "[%s]" x\u00a0#y        -> [x #y]    ONE word, so that `#` opens no comment
+  //   printf "[%s]" "x"y.md          -> [xy.md]   adjacent runs JOIN into one word
+  // JS `\s` matches a non-breaking space and bash does not, so the mask swallowed the
+  // real flag after it; and the value groups matched ONE run, so a joined word resolved
+  // its PREFIX. main and every commit of this branch fail both, 5/9 on the probe.
+  const PLANTED36 = `sb_secret_${'Nb3Qw6Er9Ty2Ui5Op8As1Df4Gh7Jk0Lz3Xc6Vb9M'}`;
+  const NBSP = '\u00a0';
+
+  const plant36 = (files: Record<string, boolean>): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-sep-'));
+    for (const [name, clean] of Object.entries(files)) {
+      writeFileSync(join(r, name), clean ? 'nothing of interest\n' : `${PLANTED36}\n`);
+    }
+    return r;
+  };
+
+  it('a NON-BREAKING SPACE does not start a comment, so the flag after it is real', () => {
+    const r = plant36({ 'hot.md': false });
+    expect(runIn(r, `gh pr create --title x${NBSP}#y --body-file hot.md`).code).toBe(2);
+  });
+
+  it('CONTROL: the same command with a clean file is allowed', () => {
+    const r = plant36({ 'hot.md': true });
+    expect(runIn(r, `gh pr create --title x${NBSP}#y --body-file hot.md`).code).toBe(0);
+  });
+
+  it('CONTROL: a real SPACE before # IS a comment, so gh never receives the flag', () => {
+    // Discriminating in the other direction: widening the separator class to everything
+    // would lose this, and bash really does hide the rest of the line here.
+    const r = plant36({ 'hot.md': false });
+    expect(runIn(r, `gh pr create --title x #y --body-file hot.md`).code).toBe(0);
+  });
+
+  it('a value spanning two quoted runs is ONE word, not its first run', () => {
+    // bash hands gh `xy.md`; the guard used to resolve the clean decoy `x` beside it and
+    // allow the publish -- a real scan of the WRONG file, which reads like a clean scan.
+    const r = plant36({ 'xy.md': false, x: true });
+    expect(runIn(r, `gh pr create --title t --body-file "x"y.md`).code).toBe(2);
+  });
+
+  it('and the same shape with a CLEAN joined name is allowed, not refused', () => {
+    // The false block this fix also closes: the prefix does not exist, so the old reader
+    // failed CLOSED on an ordinary quoted path. Moving both ways at once is what marks
+    // the old model as wrong rather than merely mistuned.
+    const r = plant36({ 'xy.md': true });
+    expect(runIn(r, `gh pr create --title t --body-file "x"y.md`).code).toBe(0);
+  });
+
+  it('a bare value is still read, and an attached quoted SHORT one too', () => {
+    // CONTROLS for the widened value group: these pass before and after, and exist so a
+    // group that started matching nothing at all could not go unnoticed.
+    //
+    // The attached form is a SHORT-flag spelling. This control first used the LONG flag
+    // and went red -- correctly: bash joins that into one word which is no flag at all,
+    // so gh publishes nothing and exit 0 is right. Measured on the previous commit too,
+    // so it is neither new nor a regression. Checking the binary is what separates a gap
+    // from invalid usage, and here the suite caught a wrong CONTROL -- the one kind of
+    // failure a control is least expected to have.
+    const r = plant36({ 'hot.md': false });
+    expect(runIn(r, `gh pr create --title t --body-file hot.md`).code).toBe(2);
+    expect(runIn(r, `gh pr create --title t -F"hot.md"`).code).toBe(2);
+    expect(runIn(r, `gh pr create --title t --body-file"hot.md"`).code).toBe(0);
+  });
+});
