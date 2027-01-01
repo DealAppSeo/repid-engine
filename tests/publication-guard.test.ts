@@ -934,6 +934,129 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
   });
 });
 
+describe('a # in a positional path means different things per subcommand', () => {
+  // Strix Review 6 confirmed this against the real hook and rejected it as a
+  // *vulnerability* (no attacker/victim boundary on a local self-check) while confirming
+  // the behaviour. It is still a defect, and a different class from the four documented
+  // limits: `report#2.md` is an ordinary filename, not a contrived spelling, so this is
+  // squarely the accident the narrowed claim promises to stop. It was introduced by THIS
+  // PR, when the gist-only positional branch became a table and both rows inherited the
+  // release `path#Label` split.
+  let plain: string;
+  let hashName: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  beforeAll(() => {
+    plain = join(dir, 'hash-plain.md');
+    writeFileSync(plain, `the value is ${planted}\n`);
+    hashName = join(dir, 'hash#1.md');
+    writeFileSync(hashName, `the value is ${planted}\n`);
+  });
+
+  it('control: a gist positional with no # is read', () => {
+    expect(run(`gh gist create ${plain}`).code).toBe(2);
+  });
+
+  it('reads a gist positional whose FILENAME contains #', () => {
+    expect(run(`gh gist create ${hashName}`).code).toBe(2);
+  });
+
+  it('reads it when quoted too', () => {
+    expect(run(`gh gist create '${hashName}'`).code).toBe(2);
+  });
+
+  it('still strips #Label from a release asset, which is gh syntax there', () => {
+    // `gh release create v1 dist.zip#Installer` names the asset. gh splits on that `#`
+    // itself, so stripping matches the tool rather than second-guessing it.
+    expect(run(`gh release create v1 ${plain}#Installer`).code).toBe(2);
+  });
+
+  it('control: a release asset with no label is still read', () => {
+    expect(run(`gh release create v1 ${plain}`).code).toBe(2);
+  });
+
+  it('does not treat a DIRECTORY as a readable body', () => {
+    // resolveCandidate used existsSync, which is true for a directory, so readFileSync
+    // threw EISDIR and the fail-closed path turned it into a refusal. Found when this
+    // guard blocked the commit that was describing it: prose naming a publishing verb
+    // put a directory name where a positional path would be. A directory never held the
+    // body, so recognising it as "not a file" is not a weakening.
+    expect(run(`gh gist create ${dir}`).code).toBe(0);
+  });
+});
+
+describe('a path that EXISTS but is not a regular file is refused, never skipped', () => {
+  // This pins a REGRESSION this PR shipped for one commit, caught by review probing the
+  // change rather than by the suite. Making resolveCandidate require isFile() fixed a
+  // false block on directories and silently removed a real one: `gh gist create <fifo>`
+  // went from BLOCKED to ALLOWED, because readFileSync reads a fifo perfectly well once
+  // something writes to it. The commit message asserted the opposite without measuring.
+  //
+  // The distinction the code now makes, and this suite holds it to:
+  //   absent  — nothing on disk. A FLAG's value is refused; a POSITIONAL is skipped,
+  //             which is documented KNOWN LIMIT 4 and is what stops it crying wolf on
+  //             prose and flag values.
+  //   special — a real object that can carry bytes (fifo, socket, device). Refused on
+  //             BOTH paths: the user named it, and this hook will not read it.
+  // A directory counts as absent, which is what keeps the false-block fix.
+  const mkfifo = process.platform !== 'win32';
+  const maybe = mkfifo ? it : it.skip;
+  let fifo: string;
+  let plain: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  // A fifo with no writer blocks forever on read, so bound the run: the fix refuses it
+  // without opening it, and a version that tried to read would surface as a timeout
+  // rather than hanging the suite.
+  function runBounded(command: string): number {
+    const r = spawnSync(process.execPath, [GUARD], {
+      input: JSON.stringify({ tool_name: 'Bash', tool_input: { command } }),
+      encoding: 'utf8',
+      timeout: 10000,
+      maxBuffer: 16 * 1024 * 1024,
+    });
+    return r.status ?? -1;
+  }
+
+  beforeAll(() => {
+    plain = join(dir, 'fifo-control.md');
+    writeFileSync(plain, `the value is ${planted}\n`);
+    if (mkfifo) {
+      fifo = join(dir, 'a-pipe');
+      spawnSync('mkfifo', [fifo]);
+    }
+  });
+
+  it('control: a regular file is still read on both paths', () => {
+    expect(runBounded(`gh gist create ${plain}`)).toBe(2);
+    expect(runBounded(`gh pr create --title x --body-file ${plain}`)).toBe(2);
+  });
+
+  maybe('refuses a fifo named as a gist positional', () => {
+    expect(runBounded(`gh gist create ${fifo}`)).toBe(2);
+  });
+
+  maybe('refuses a fifo named as a release asset', () => {
+    expect(runBounded(`gh release create v1 ${fifo}`)).toBe(2);
+  });
+
+  maybe('refuses a fifo named by a file flag', () => {
+    expect(runBounded(`gh pr create --title x --body-file ${fifo}`)).toBe(2);
+  });
+
+  it('a DIRECTORY is still skipped, not refused — the false-block fix holds', () => {
+    expect(runBounded(`gh gist create ${dir}`)).toBe(0);
+  });
+
+  it('an absent positional is still skipped — KNOWN LIMIT 4 is unchanged', () => {
+    expect(runBounded(`gh gist create ${join(dir, 'no-such-file.md')}`)).toBe(0);
+  });
+
+  it('an absent FLAG value is still refused — the asymmetry is deliberate', () => {
+    expect(runBounded(`gh pr create --title x --body-file ${join(dir, 'nope.md')}`)).toBe(2);
+  });
+});
+
 describe('merged from the parallel fix for this report — 2027-01-01', () => {
   // Two PRs answered the same report. #1663 landed first and is the base here; these
   // cover the two things the other branch did that this base did not, measured on one
