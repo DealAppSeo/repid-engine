@@ -715,8 +715,7 @@ function ghSubcommands(toks, raw = toks) {
     const verbs = PUBLISHING_SUBCOMMANDS[toks[i]];
     let found = 0;
     for (let j = i + 1; j < toks.length; j += 1) {
-      const quoted = /^["']/.test(raw[j] ?? toks[j]);
-      if (!quoted && SHELL_BOUNDARY.test(toks[j])) break; // a later command's verb is not this one's
+      if (isShellBoundary(toks[j], raw[j])) break; // a later command's verb is not this one's
       if (verbs.includes(toks[j])) {
         out.push({ noun: toks[i], verb: toks[j], nounAt: i, verbAt: j });
         found += 1;
@@ -763,8 +762,29 @@ const SHELL_BOUNDARY = /^(?:&&|\|\||;|\||&|\)|#.*)$/;
  * boundary. Flags do not cross that line -- a `curl -X GET` chained after a gh api call
  * says nothing about the gh api call, and reading the whole line let it speak for one.
  */
-function invocationTokens(toks, from) {
-  const end = toks.findIndex((t, i) => i > from && SHELL_BOUNDARY.test(t));
+/**
+ * A token ENDS this invocation only where bash would read it as syntax: quoted, it is an
+ * argument. Shared with the verb walk, which had this fixed one commit earlier while this
+ * -- its sibling, four lines long, asking the identical question -- kept the old rule.
+ *
+ * MEASURED 2027-01-01, filed by review: `gh api <path> --template '#x' -X POST -F
+ * body=@<file>` is ordinary gh usage, and the quoted `#x` truncated the invocation before
+ * its write flags, so the gate saw neither a method nor a content argument and exited 0.
+ * A REGRESSION of this branch, not a standing gap -- main blocks all three spellings,
+ * because the invocation scoping that truncates is itself something this branch added to
+ * stop a GET-like token elsewhere in the line vetoing a real write. Measuring main is what
+ * told the two apart.
+ *
+ * "Adding the instance instead of the rule" is this file's house defect, and this is the
+ * fourth time it has recurred after being named -- here one commit after the fix whose
+ * rule it needed. A lesson in a header is not a mechanism; one function is.
+ */
+function isShellBoundary(unq, raw) {
+  return !/^["']/.test(raw ?? unq) && SHELL_BOUNDARY.test(unq);
+}
+
+function invocationTokens(toks, from, raw = toks) {
+  const end = toks.findIndex((t, i) => i > from && isShellBoundary(t, raw[i]));
   return toks.slice(from, end === -1 ? toks.length : end);
 }
 
@@ -848,7 +868,7 @@ function isPublishing(cmd) {
       // here: arming the gate only means the readers run, and on an ordinary
       // `--method GET -f state=open` they find no file, no forbidden value, and exit 0.
       // The exception now applies only where there is no content at all.
-      const own = invocationTokens(toks, hit.nounAt);
+      const own = invocationTokens(toks, hit.nounAt, raw);
       if (hasMutatingMethod(own) || hasContentArgument(own)) return true;
       if (hasExplicitSafeMethod(own)) continue;
       continue;

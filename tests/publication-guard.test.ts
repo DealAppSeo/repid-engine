@@ -2199,6 +2199,35 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
       rmSync(d, { recursive: true, force: true });
     });
 
+    it('a quoted argument does not END the invocation the gate is reading', () => {
+      // `gh api <path> --template '#x' -X POST -F body=@<file>` is ordinary gh usage. The
+      // invocation scan treated the quoted `#x` as a comment and cut the command before
+      // its write flags, so the gate saw no method and no content argument and exited 0.
+      // A REGRESSION of this branch: main blocks all three spellings, because the scoping
+      // that truncates is itself something this branch added.
+      const planted = `sb_secret_${'Vb6Nm7Qa8Ws9Ed0Rf1Tg2Yh3Uj4Ik5Ol6Pz7Xc'}`;
+      const d = mkdtempSync(join(tmpdir(), 'pg-invtok-'));
+      writeFileSync(join(d, 'f.md'), `${planted}\n`);
+      expect(runIn(d, `gh api repos/o/r --template '#x' -X POST -F body=@f.md`).code).toBe(2);
+      expect(runIn(d, `gh api repos/o/r --template "#x" -X POST -F body=@f.md`).code).toBe(2);
+      expect(runIn(d, `gh api repos/o/r --template ';' -X POST -F body=@f.md`).code).toBe(2);
+      rmSync(d, { recursive: true, force: true });
+    });
+
+    it('CONTROL: an UNQUOTED # really is a comment, and a clean file still allows', () => {
+      // Without the first of these the fix is indistinguishable from deleting the
+      // boundary test, which is what the scoping exists for; without the second, from a
+      // guard that refuses every command carrying a quoted argument.
+      const planted = `sb_secret_${'Hj8Kl9Zx0Cv1Bn2Mq3We4Rt5Yu6Io7Pa8Sd9Fg'}`;
+      const d = mkdtempSync(join(tmpdir(), 'pg-invtok-ok-'));
+      writeFileSync(join(d, 'f.md'), `${planted}\n`);
+      // the flags sit behind a real comment, so bash never passes them to gh
+      expect(runIn(d, `gh api repos/o/r --jq .name # -X POST -F body=@f.md`).code).toBe(0);
+      writeFileSync(join(d, 'f.md'), 'nothing of interest\n');
+      expect(runIn(d, `gh api repos/o/r --template '#x' -X POST -F body=@f.md`).code).toBe(0);
+      rmSync(d, { recursive: true, force: true });
+    });
+
     it('the table is a table, so a new subcommand is a row and not a regex', () => {
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
         'api',

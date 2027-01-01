@@ -595,6 +595,30 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   — **"green after breaking" and "the test measures nothing" are the same output**, and
 >   only asserting that the edit applied tells them apart. A red-first check needs its own
 >   control.
+>   **AND THE HOUSE DEFECT RECURRED A FOURTH TIME, ONE COMMIT AFTER THE FIX WHOSE RULE IT
+>   NEEDED** [MEASURED 2027-01-01, filed by review]. The verb walk was taught that a quoted
+>   delimiter is an argument. Its sibling four lines away — `invocationTokens`, which scopes
+>   the `gh api` content gate to one invocation and asks the identical question — kept the
+>   old rule. So `gh api <path> --template '#x' -X POST -F body=@<file>`, ordinary gh usage,
+>   was CUT before its write flags: the gate saw neither a method nor a content argument and
+>   exited 0 on a planted key, in three spellings. **A REGRESSION of this branch, not a
+>   standing gap** — main blocks all three, because the invocation scoping that truncates is
+>   itself something this branch added to stop a GET-like token elsewhere in the line vetoing
+>   a real write. **Measuring main is the only thing that told those apart**, and the
+>   flattering reading was available in both directions. There is one `isShellBoundary` now,
+>   so a fifth caller is a call. The entry above says a lesson in a header is not a
+>   mechanism; this is that sentence being proved one commit later by its own author.
+>   **THREE OF THE FOUR FINDINGS DID NOT REPRODUCE, AND SAYING SO TOOK TWO PROBES.** A `)`
+>   in a `case` pattern, in `${...}`, in nested parens, in arithmetic, inside an inner quote
+>   and in an unclosed substitution all BLOCK — the mis-count is real and self-corrects into
+>   the fail-CLOSED fallback. Quotes in a heredoc body block. The desync-plus-quoted-flag
+>   shape blocks in every spelling but one, and **that one is not valid bash**: `bash -n`
+>   answers `unexpected EOF while looking for matching "`, with the closed-quote control
+>   parsing cleanly, so the command cannot run and therefore cannot publish. **Checking the
+>   shell or the binary is what separates a gap from invalid usage, for the third time on
+>   this file** — and the first probe of these shapes was too kind to the branch, so the
+>   second used the mechanism each finding described rather than my paraphrase of it.
+>   Refuting a finding is a measurement and needs the same controls as confirming one.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
