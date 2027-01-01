@@ -1,6 +1,12 @@
 name: gitleaks
-# Secret scanning for this private repo (no GitHub Advanced Security on private repos).
-# Fails the build if a secret is committed. Part of secret-hygiene 2026-07-15.
+# Secret scanning. Fails the build if a secret is committed. Part of secret-hygiene
+# 2026-07-15.
+#
+# This header described the repo as private until 2027-01-01. THE REPO IS PUBLIC
+# (`gh api repos/DealAppSeo/repid-engine --jq .visibility` → `public`) — the same false
+# premise CLAUDE.md carries a whole section correcting, sitting on top of the control
+# that exists because of it. A published secret cannot be withdrawn, which is the
+# reason these jobs matter more here than they would on a private repo, not less.
 on:
   push:
     branches: ['**']
@@ -25,6 +31,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITLEAKS_ENABLE_UPLOAD_ARTIFACT: 'false'
           GITLEAKS_ENABLE_SUMMARY: 'true'
+          # Set EXPLICITLY rather than relying on discovery, added 2027-01-01 with the
+          # Supabase `sb_secret_` rule. The gitleaks CLI auto-discovers a DOTTED
+          # `.gitleaks.toml` (measured), but gitleaks-action's own README documents
+          # auto-detection of `gitleaks.toml` — NO leading dot. Whether this action
+          # finds a dotted file is not something reading either doc settles, and the
+          # failure would be silent and safe-looking: the job stays green while
+          # scanning with the stock ruleset that has no Supabase rule at all. Naming
+          # the path removes the question.
+          GITLEAKS_CONFIG: .gitleaks.toml
 
   # ---------------------------------------------------------------------------
   # The job above scans the COMMITS IN THIS PUSH/PR RANGE. That is the correct
@@ -57,6 +72,10 @@ jobs:
           # the gate, not the raw count: the tree has 27 pre-existing findings (x402
           # test fixtures / EIP-712 constants) and a hard fail would go red on day
           # one and be switched off within a week.
-          /tmp/gitleaks detect --no-git --source . --redact -f json -r /tmp/leaks.json --exit-code 0
+          # --config is explicit for the same reason as GITLEAKS_CONFIG above: this leg
+          # needs the Supabase rule in `.gitleaks.toml`, and a silently-default-config
+          # scan reports a clean tree it never checked for that format.
+          /tmp/gitleaks detect --no-git --source . --config .gitleaks.toml \
+            --redact -f json -r /tmp/leaks.json --exit-code 0
       - name: Ratchet — fail on any finding outside the recorded baseline
         run: node scripts/ci/resident-secret-gate.js /tmp/leaks.json

@@ -1,0 +1,96 @@
+# gitleaks configuration for DealAppSeo/repid-engine.
+#
+# ═══════════════════════════════════════════════════════════════════════════════
+# WHY THIS FILE EXISTS — ADDED 2027-01-01
+# ═══════════════════════════════════════════════════════════════════════════════
+# Until now there was no config here at all: both gitleaks jobs in
+# `.github/workflows/gitleaks.yml` ran the stock ruleset. That ruleset has NO Supabase
+# rule — measured against the pinned v8.28.0, which is the version the resident-secrets
+# job downloads.
+#
+# What that meant in practice, measured the same day by planting synthetic
+# high-entropy values and scanning:
+#
+#   - a bare `sb_secret_…` in prose or markdown: NOT DETECTED. Nothing saw it. The same
+#     scan caught a planted control in the same directory, so the scan was working and
+#     the format was genuinely unseen.
+#   - `SUPABASE_SECRET_KEY=sb_secret_…`: detected, but by `generic-api-key` — an
+#     entropy-gated rule that fired because the IDENTIFIER contains "KEY", not because
+#     the value is recognisable. Rename the variable and the detection disappears.
+#
+# So coverage was incidental and silent where it failed. `CLAUDE.md` names
+# `sb_secret_…` as the one value that must never be committed, and `src/config.ts`
+# already reads exactly that (`SUPABASE_SECRET_KEY`) as the canonical DB secret — the
+# codebase had moved to the new format while all three secret controls still only
+# recognised the old JWT one. The publication guard is fixed in the same change; this
+# file is the other two legs, because both are gitleaks:
+#
+#   - the `gitleaks` job  — scans the COMMITS in a push/PR range (incoming secrets);
+#   - the `resident-secrets` job — scans the CHECKED-OUT TREE (secrets already here).
+#
+# One rule covers both, since they share the engine.
+#
+# ═══════════════════════════════════════════════════════════════════════════════
+# WHAT IS DELIBERATELY *NOT* HERE: sb_publishable_
+# ═══════════════════════════════════════════════════════════════════════════════
+# Supabase's other current format, `sb_publishable_…`, is PUBLIC BY DESIGN — it ships
+# inside browser bundles, and `SPRINT_BOARD.md` says so outright. A gitleaks rule has no
+# severity tier: adding one here would hard-fail CI on a value whose whole purpose is to
+# be published, and a gate that goes red over a non-incident gets switched off, after
+# which it stops catching the real thing. That is the documented reason the
+# resident-secrets gate is a ratchet rather than a hard fail in the first place.
+#
+# The publication guard DOES mention it, without blocking, because it has a tier for
+# that and because a publishable key in a PR body suggests someone pasted out of a real
+# env file where the secret key sits a line away. Promoting it to a hard failure here is
+# a change of policy on a public-by-design value: argue it, don't add it quietly.
+
+[extend]
+# Keep every stock rule. This file ADDS to the default ruleset and replaces nothing —
+# the 26 tree findings the resident-secrets ratchet is baselined against all come from
+# stock rules, and dropping the default would zero that baseline and read as a clean
+# repo. Verified after adding this file: the tree still reports 26, ratchet PASS.
+useDefault = true
+
+[[rules]]
+id = "supabase-secret-key"
+description = "Supabase secret (service-role) API key — current sb_secret_ format"
+# The length floor is load-bearing, not decoration. This repo's own tests plant short
+# sentinels on purpose (`sb_secret_SHAPE_SENTINEL`, `sb_secret_do_not_leak_me`, both 14
+# characters after the prefix; `sb_secret_leaked`, 6). Those are fixtures, they are
+# supposed to be in the tree, and flagging them would put this rule straight into the
+# ratchet's "unknown file" class on day one. A real key carries ~40 characters, so 20
+# separates the two with room either side.
+#
+# Matched by PREFIX rather than pinned to an exact length: an exact-length rule fails
+# OPEN for any length Supabase issues later, and fails silently, which is this repo's
+# house defect (LESSONS rule 4 — prefer a prefix match to an exact-match list).
+regex = '''\bsb_secret_[A-Za-z0-9_-]{20,}'''
+keywords = ["sb_secret_"]
+entropy = 0
+
+# Fabricated fixtures, exempted by their OWN marker rather than by file.
+#
+# Adding this rule immediately found one pre-existing hit:
+# `tests/explain-beat-failure.test.ts` plants an `sb_secret_…FAKEfake1234567890…` value
+# in a `describe('redact')` table, beside seven other fabricated shapes
+# (`sk-ant-api03-FAKEfake…`, `ghp_FAKEfake…`, `AKIAFAKEFAKEFAKEFAKE`), under a comment
+# saying every value there is fabricated. Decoded before exempting, as
+# `scripts/ci/resident-secret-gate.js` requires: 24-char suffix carrying the literal
+# `FAKE` and ascending `abcdef`/`1234567890` runs. Hand-typed, not a credential for any
+# live system.
+#
+# Exempted HERE and not by a BASELINE entry, deliberately. A baseline entry is
+# file+count: it would let any future finding in that file pass as long as the count
+# stayed at one, and the gate's own header calls those entries debt to be driven to
+# zero. Keying on the marker instead exempts the fabricated VALUE and leaves the file
+# fully guarded — a real key dropped into it is still caught, which was verified by
+# planting one there.
+#
+# The cost is a convention: a credential-shaped test fixture must say `FAKE` in it.
+# That is the right direction of pressure. A real `sb_secret_` key is 40+ random base62
+# characters and will not contain that substring; a fixture author who omits it gets a
+# red CI run, not a silent pass.
+[rules.allowlist]
+regexTarget = "match"
+regexes = ['''(?i)fake''']

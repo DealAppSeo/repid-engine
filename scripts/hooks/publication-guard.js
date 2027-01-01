@@ -25,11 +25,40 @@
  * WHAT IT BLOCKS, AND WHAT IT HONESTLY CANNOT
  * ════════════════════════════════════════════════════════════════════════════════
  * BLOCKS, always, on any publishing command:
- *   - JWTs (`eyJ….eyJ…`) — the shape of every Supabase key;
+ *   - JWTs (`eyJ….eyJ…`) — the shape of every LEGACY Supabase key;
+ *   - `sb_secret_…` — the shape of every CURRENT one (added 2027-01-01, see below);
  *   - 64-hex private keys;
  *   - vendor key prefixes (`sk-`, `gsk_`, `xai-`, `AIza`, …);
  *   - the production Supabase project ref and the word `service_role` beside it;
  *   - wallet addresses known to hold funds.
+ *
+ * NOTES without blocking: `sb_publishable_…`, which is public by design. The reasoning
+ * for that split is at the ADVISORY list, not here, because it is a policy decision
+ * rather than a pattern.
+ *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * ADDED 2027-01-01 — THE FORMATS SUPABASE ACTUALLY ISSUES NOW
+ * ════════════════════════════════════════════════════════════════════════════════
+ * The JWT pattern above was written when `eyJ….eyJ…` WAS "the shape of every Supabase
+ * key". It no longer is. Supabase now issues `sb_secret_…` and `sb_publishable_…`, and
+ * this list had no pattern for either — so the guard returned ALLOWED for an
+ * `sb_secret_…` value, which is the exact string CLAUDE.md names as the one thing that
+ * must never be committed. `src/config.ts` had already moved: its canonical DB secret is
+ * `SUPABASE_SECRET_KEY`, a new-format key. The codebase moved and its publication guard
+ * did not.
+ *
+ * Measured by driving this hook with one planted synthetic value per run: the legacy
+ * JWT shape, an `sk-` key and the project ref each exited 2; `sb_secret_` and
+ * `sb_publishable_` each exited 0.
+ *
+ * The same gap ran through the other two controls, because both are gitleaks and
+ * gitleaks v8.28.0 ships no Supabase rule at all. Measured the same day: a bare
+ * `sb_secret_…` in prose was seen by NOTHING, while the same scan caught a planted
+ * control in the same directory. It was caught only where a key-ish identifier sat
+ * beside it (`SUPABASE_SECRET_KEY=…`), via the entropy-gated `generic-api-key` rule —
+ * that is, by accident of the variable name rather than by the key format. `.gitleaks.toml`
+ * now carries an explicit rule, which covers the range scan and the resident-secrets
+ * tree scan together.
  *
  * CANNOT reliably block: "internal metrics" as prose. A row count in a sentence is
  * indistinguishable from any other number, and a regex broad enough to catch it would
@@ -80,6 +109,22 @@ const FORBIDDEN = [
   { name: 'Google API key', re: /\bAIza[0-9A-Za-z_-]{30,}/ },
   { name: 'Anthropic key', re: /\bsk-ant-[A-Za-z0-9_-]{20,}/ },
   {
+    // ADDED 2027-01-01. The entry above it matches Supabase's LEGACY key shape — a JWT.
+    // Supabase no longer issues those, and nothing here matched the formats it does
+    // issue, so the guard returned "allowed" for an `sb_secret_…` value: the exact
+    // string CLAUDE.md names as the thing that must never be committed.
+    //
+    // The length floor is load-bearing, not decoration. This repo's own tests plant
+    // short sentinels (`sb_secret_SHAPE_SENTINEL`, `sb_secret_do_not_leak_me`, 14
+    // chars), and a PR body describing those tests must not be refused. A real key
+    // carries ~40 characters, so 20 separates them with room either side. Prefix-
+    // matched rather than pinned to an exact length, because an exact-match rule
+    // fails OPEN for every length Supabase adds later (LESSONS rule 4).
+    name: 'Supabase secret key (current sb_secret_ format)',
+    re: /\bsb_secret_[A-Za-z0-9_-]{20,}/,
+    note: 'the canonical server credential for this project — `src/config.ts` reads it as SUPABASE_SECRET_KEY',
+  },
+  {
     name: 'production Supabase project ref',
     re: /qnnpjhlxljtqyigedwkb/,
     note: 'the Trinity production project id — naming it in public tells a reader exactly which host to attack',
@@ -88,6 +133,37 @@ const FORBIDDEN = [
     name: 'funded Base Sepolia wallet address',
     re: /0xf6eE1768868c3266868edcA78bC41C50309cb22A/i,
     note: 'this address holds testnet funds and its key was exposed',
+  },
+];
+
+/**
+ * NOTED, NEVER BLOCKED — and that is a decision, not an oversight.
+ *
+ * `sb_publishable_…` is Supabase's current front-end key. It is PUBLIC BY DESIGN: it
+ * ships inside browser bundles, `SPRINT_BOARD.md` says so in as many words, and
+ * `src/kernel/receipt.ts` already redacts `sb_secret_` while deliberately leaving this
+ * prefix alone. Hard-blocking a value whose entire purpose is to be published is the
+ * cry-wolf failure this file's own header warns about: the guard gets switched off, and
+ * after that the real key gets through. CLAUDE.md names only `sb_secret_…`.
+ *
+ * It is worth SAYING, for two reasons that a silent pass would throw away:
+ *   1. A publishable key in a PR body usually means someone is pasting out of a real
+ *      env file — where the secret key sits a line or two away. The note is a prompt to
+ *      look at what else came along.
+ *   2. It is still an access path: it is anon-level, so everything it can reach is
+ *      whatever RLS permits, and RLS on this project is not uniformly tight.
+ *
+ * So this list is advisory: it prints and exits 0. If a future reader wants it to
+ * block, that is a change of policy on a public-by-design value — argue it, don't
+ * quietly promote the entry into FORBIDDEN.
+ */
+const ADVISORY = [
+  {
+    name: 'Supabase publishable key (sb_publishable_ format)',
+    re: /\bsb_publishable_[A-Za-z0-9_-]{20,}/,
+    note:
+      'public by design, so not blocked — but check what else was pasted with it: ' +
+      'the sb_secret_ key normally lives one line away in the same env file',
   },
 ];
 
@@ -152,6 +228,11 @@ function scan(text) {
   return FORBIDDEN.filter((f) => f.re.test(text));
 }
 
+/** Values worth naming that do not justify refusing the publish. See ADVISORY. */
+function scanAdvisory(text) {
+  return ADVISORY.filter((f) => f.re.test(text));
+}
+
 /** Repo visibility, cached in .git so this costs one network call per clone. */
 function visibility() {
   try {
@@ -206,6 +287,7 @@ function main() {
 
   const { text, unreadable } = gatherText(cmd);
   const hits = scan(text);
+  const advisories = scanAdvisory(text);
   const vis = visibility();
 
   if (unreadable.length > 0) {
@@ -215,6 +297,12 @@ function main() {
         `cannot be withdrawn. Write the body to a readable file and retry.\n`,
     );
     process.exit(2);
+  }
+
+  // Printed whether or not a block follows: when both fire, the advisory is the more
+  // useful line, because it says where to look for the value that DID get refused.
+  for (const a of advisories) {
+    process.stderr.write(`NOTE — ${a.name} in this body: ${a.note}\n`);
   }
 
   if (hits.length > 0) {
@@ -248,7 +336,16 @@ function main() {
   process.exit(0);
 }
 
-module.exports = { isPublishing, scan, gatherText, visibility, FORBIDDEN, PUBLISHING };
+module.exports = {
+  isPublishing,
+  scan,
+  scanAdvisory,
+  gatherText,
+  visibility,
+  FORBIDDEN,
+  ADVISORY,
+  PUBLISHING,
+};
 
 /**
  * Only run when invoked as a hook. Without this guard, `require`ing the module to test
