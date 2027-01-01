@@ -1509,6 +1509,67 @@ describe('the short flag and the wrapper delimiters — 2027-01-01', () => {
     expect(run(`gh gist create "${hot('keep (2).md')}"`).code).toBe(2);
   });
 });
+describe('the safe-method exception is an EXCEPTION — 2027-01-01', () => {
+  // Filed by review against the commit that added the gh api content gate. That check
+  // scanned every token and ran FIRST, so any GET-like token anywhere vetoed a real
+  // write. Measured: one REGRESSION (a duplicate `-X GET` after an explicit POST, which
+  // the commit before blocked) plus three shapes where the veto cancelled this gate's own
+  // new content check. The whole-command scan is the instrument fault; the ordering is
+  // the logic fault; both are fixed, and the controls below pin that it did not become a
+  // guard that simply refuses every `gh api`.
+  const PLANTED11 = `sb_secret_${'Mk9Pl3Qa7Zs1Xd5Cf8Vg2Bh6Nj0Tr4Yu8Iw2Oe6L'}`;
+  const plant = (r: string) => {
+    writeFileSync(join(r, 'f.md'), `${PLANTED11}\n`);
+    return r;
+  };
+
+  it.each([
+    ['an explicit POST, as the control', `gh api -X POST repos/o/r/x -F body=@f.md`],
+    ['a duplicate -X GET after the POST', `gh api -X POST repos/o/r/x -F body=@f.md -X GET`],
+    ['a chained command carrying its own -X GET', `gh api repos/o/r/x -F body=@f.md && curl -X GET http://h/`],
+    ['a method named in a trailing comment', `gh api repos/o/r/x -F body=@f.md # uses -X GET elsewhere`],
+    ['a GET-like string inside a field VALUE', `gh api repos/o/r/x -F body=@f.md -f title="use -X GET here"`],
+  ])('blocks a file-backed write with %s', (_label, cmd) => {
+    expect(runIn(plant(mkdtempSync(join(tmpdir(), 'pg-veto-'))), cmd).code).toBe(2);
+  });
+
+  // CONTROLS. Without these, a gate that armed on every `gh api` would pass all five.
+  it.each([
+    ['a plain read with no content at all', `gh api repos/o/r/x`],
+    ['a read with --jq',                    `gh api repos/o/r/x --jq .name`],
+  ])('still allows %s', (_label, cmd) => {
+    expect(run(cmd).code).toBe(0);
+  });
+
+  it('CONTROL: an ordinary --method GET with query params and no file is allowed', () => {
+    // Arming the gate only means the readers run; with no file named they find nothing.
+    const r = mkdtempSync(join(tmpdir(), 'pg-veto2-'));
+    expect(runIn(r, `gh api repos/o/r/x --method GET -f state=open`).code).toBe(0);
+  });
+
+  it('CONTROL: a CLEAN file through a file-backed write is allowed', () => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-veto3-'));
+    writeFileSync(join(r, 'f.md'), 'nothing secret here\n');
+    expect(runIn(r, `gh api -X POST repos/o/r/x -F body=@f.md`).code).toBe(0);
+  });
+
+  it('reads an --input file when a global flag sits before the api verb', () => {
+    // The gate walks tokens while `isApi` was a regex wanting `api` to follow `gh`
+    // immediately -- which is where gh's own help puts `-R owner/repo`. The gate said
+    // publishing, the reader said "not an api call", and the file was never opened.
+    const r = plant(mkdtempSync(join(tmpdir(), 'pg-veto4-')));
+    expect(runIn(r, `gh -R o/r api repos/o/r/x --input f.md`).code).toBe(2);
+  });
+
+  it('CONTROL: an api call written in PROSE is not read as one', () => {
+    // The regex blanked quoted runs to avoid exactly this; the token walk must not lose
+    // it. A mention inside a quoted value stays one token, which cannot end in `gh`.
+    const r = mkdtempSync(join(tmpdir(), 'pg-veto5-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED11}\n`);
+    expect(runIn(r, `gh pr create --title t --body "later we run gh api with --input f.md"`).code).toBe(0);
+  });
+});
+
 describe('the gate and the reader read the SAME tokens — 2027-01-01', () => {
   // Review 20's two new findings. Both are ordinary quoting that bash and gh treat
   // exactly like the bare spelling, and both are PRE-EXISTING -- main fails them too.

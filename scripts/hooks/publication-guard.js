@@ -293,6 +293,22 @@
  * take no substitution and stay one literal token, which is the rule bash uses rather
  * than a heuristic. Both PRE-EXISTING, main fails both, and neither needs an adversary.
  *
+ * AN EXCEPTION THAT RAN FIRST, OVER THE WHOLE LINE, UNDID THE CHECK IT QUALIFIED. The
+ * gh api gate gained a safe-method exception in the same commit as its content check,
+ * and that exception scanned EVERY token and was tested BEFORE the write checks. So any
+ * GET-like token anywhere vetoed a real write: a duplicate `-X GET` after an explicit
+ * POST published a planted key at exit 0, where the commit before BLOCKED it -- a
+ * REGRESSION -- and three further shapes had this gate's own new content check cancelled
+ * by a method belonging to a chained command or named in a comment. 4/9 before, 9/9 now.
+ *
+ * Three rules replaced it, none of them a heuristic. An exception never precedes what it
+ * excepts. Flags belong to ONE invocation, so the scan stops at a shell boundary or a
+ * comment. And CONTENT OUTRANKS THE METHOD: gh sends a file-backed field on a GET as a
+ * query string, which publishes it just the same, so a body and a safe method are not in
+ * competition -- which is what removes the last shape, a GET-like string inside a field
+ * VALUE, without the gate needing the quote mask at all. Arming costs almost nothing,
+ * because arming only means the readers run and on a real read they find no file.
+ *
  * KNOWN LIMITS — measured, reproducible, and deliberately left open
  * ════════════════════════════════════════════════════════════════════════════════
  * Each was driven against this hook with one synthetic value, with a control command
@@ -589,6 +605,19 @@ function hasMutatingMethod(toks) {
 
 const SAFE_METHOD = /^(GET|HEAD|OPTIONS)$/i;
 
+/** Where one command ends: bash starts a new one here, and a `#` token starts a comment. */
+const SHELL_BOUNDARY = /^(?:&&|\|\||;|\||&|\)|#.*)$/;
+
+/**
+ * The tokens belonging to ONE invocation: from its subcommand up to the next shell
+ * boundary. Flags do not cross that line -- a `curl -X GET` chained after a gh api call
+ * says nothing about the gh api call, and reading the whole line let it speak for one.
+ */
+function invocationTokens(toks, from) {
+  const end = toks.findIndex((t, i) => i > from && SHELL_BOUNDARY.test(t));
+  return toks.slice(from, end === -1 ? toks.length : end);
+}
+
 /** An explicit `--method GET`: gh's documented way to send parameters as a query string. */
 function hasExplicitSafeMethod(toks) {
   for (let i = 0; i < toks.length; i += 1) {
@@ -623,7 +652,8 @@ function hasContentArgument(toks) {
 
 function isPublishing(cmd) {
   const toks = tokenize(cmd).map(unquote);
-  for (const { noun, verb } of ghSubcommands(toks)) {
+  for (const hit of ghSubcommands(toks)) {
+    const { noun, verb } = hit;
     if (noun === 'api') {
       // A METHOD SPELLING IS NOT THE ONLY WAY gh api PUBLISHES [MEASURED 2027-01-01].
       // The gate asked only how the method was SPELT, and `gh api <path> -F body=@f.md`
@@ -641,8 +671,35 @@ function isPublishing(cmd) {
       // So the test is CONTENT, not spelling: an explicit non-mutating method still
       // wins, because `--method GET` is the documented way to send parameters as a
       // query string.
-      if (hasExplicitSafeMethod(toks)) continue;
-      if (hasMutatingMethod(toks) || hasContentArgument(toks)) return true;
+      // THE SAFE-METHOD EXCEPTION IS AN EXCEPTION, AND IT WAS BOTH GLOBAL AND FIRST
+      // [MEASURED 2027-01-01, filed by review against the commit that added it]. It
+      // scanned EVERY token and ran BEFORE the write checks, so any GET-like token
+      // anywhere vetoed a real write: a duplicate `-X GET` after an explicit POST
+      // published a planted key at exit 0, where the commit before this one BLOCKED it.
+      // A REGRESSION, and it also cancelled this gate's own new content check in three
+      // more shapes -- a chained command carrying its own method, and a method named in
+      // a trailing comment -- so the veto was losing more than it was meant to win.
+      //
+      // Two rules, both of them bash's rather than guesses: an exception never precedes
+      // the thing it excepts, so a mutating method wins outright; and flags belong to ONE
+      // invocation, so the scan stops at a shell boundary or a comment. `gh` itself takes
+      // the LAST method flag, which the ordering already honours for the write direction.
+      //
+      // CONTENT OUTRANKS THE METHOD, which removes the last shape without needing to know
+      // whether a flag is real or prose. A GET-like token written inside a field value --
+      // `-f title="use -X GET here"` -- is split into bare `-X` and `GET` tokens by the
+      // tokenizer, so scoping cannot tell it from an argument, and the fix looked like it
+      // needed the quote mask the content readers use. It does not: a safe method and a
+      // BODY are not in competition. gh sends a file-backed field on a GET as a query
+      // string, which publishes its contents just the same, so content means SCAN.
+      //
+      // That costs almost nothing in false blocks, which is why it is safe to be blunt
+      // here: arming the gate only means the readers run, and on an ordinary
+      // `--method GET -f state=open` they find no file, no forbidden value, and exit 0.
+      // The exception now applies only where there is no content at all.
+      const own = invocationTokens(toks, hit.nounAt);
+      if (hasMutatingMethod(own) || hasContentArgument(own)) return true;
+      if (hasExplicitSafeMethod(own)) continue;
       continue;
     }
     if (verb && PUBLISHING_SUBCOMMANDS[noun].includes(verb)) return true;
@@ -809,7 +866,17 @@ function gatherText(cmd) {
   // An UNQUOTED `gh api` chained beside a `gh pr create -F` in one string would still
   // misfire. Recorded, not fixed: modelling shell chaining is the structural question
   // this file keeps running into, and it is not settled by another regex.
-  const isApi = /\bgh\s+api\b/.test(cmd.replace(/'[^']*'|"[^"]*"/g, '""'));
+  // ONE WALK DECIDES THIS, NOT A SECOND REGEX [MEASURED 2027-01-01]. `/\bgh\s+api\b/`
+  // wanted `api` to follow `gh` immediately, so a global flag between them -- which is
+  // where gh's own help puts `-R owner/repo` -- left the READER saying "not an api call"
+  // while the token-based GATE said it was: the call was judged publishing and its
+  // `--input` file was never opened, at exit 0. The same disagreement this file has now
+  // recorded three times, each time between a token walk and a regex over raw text, and
+  // each time fixed by deleting the regex rather than by teaching it one more spelling.
+  //
+  // Prose is still safe: a mention inside a quoted value stays ONE token, which cannot
+  // end in `gh`, so it never matches.
+  const isApi = ghSubcommands(tokenize(cmd).map(unquote)).some((c) => c.noun === 'api');
 
   // A flag INSIDE a quoted run is prose, not a flag. MERGED 2027-01-01 from the parallel
   // fix for this same report: matching the raw command meant that merely WRITING about a

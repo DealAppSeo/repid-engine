@@ -426,6 +426,30 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   gate and sent the positional reader into a repo file. Both were fixed by rewording the
 >   input, never by loosening the guard (LESSONS rule 9) — but they are the cry-wolf cost
 >   this header warns about, measured on its own author twice in one day.
+>   **AN EXCEPTION THAT RAN FIRST UNDID THE CHECK IT QUALIFIED** [MEASURED 2027-01-01].
+>   The `gh api` content gate shipped with a safe-method exception in the same commit, and
+>   that exception scanned the WHOLE command and was tested BEFORE the write checks. Any
+>   GET-like token anywhere therefore vetoed a real write: a duplicate `-X GET` after an
+>   explicit POST published a planted key at exit 0 where the previous commit **blocked**
+>   it, and a method belonging to a chained command, or merely named in a comment,
+>   cancelled the new content check in three more shapes. **4/9 before the fix, 9/9 after.**
+>   **Measuring the commit BEFORE is what separated the one regression from the three
+>   pre-existing gaps** — without it the report would have been "five fail-opens", which
+>   flatters the branch, or "a new hole", which condemns it; neither is what happened.
+>   **An exception is written after the rule it qualifies, and scoped to the thing it
+>   speaks for.** Flags belong to one invocation, so the scan now stops at a shell boundary
+>   or a comment — reading the whole line let a `curl` speak for a `gh api` call.
+>   **And content outranks the method, which removed the last shape without the quote
+>   mask.** A GET-like string inside a field VALUE splits into bare tokens no scoping can
+>   tell from arguments, so the fix looked like it needed the mask the content readers use.
+>   It did not: gh sends a file-backed field on a GET as a query string, publishing it just
+>   the same, so a body and a safe method were never in competition. **When a fix looks
+>   like it needs more parsing, check first whether the rule is simply wrong** — arming the
+>   gate costs almost nothing, since arming only means the readers run.
+>   **The third regex-versus-token-walk disagreement on this file, fixed the third time by
+>   deleting the regex.** `isApi` wanted `api` to follow `gh` immediately, which is not
+>   where gh's help puts `-R owner/repo`, so the gate called a command publishing while the
+>   reader called it not-an-api and never opened its `--input` file.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
