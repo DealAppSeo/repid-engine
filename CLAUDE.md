@@ -826,6 +826,39 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   against, and on a branch that moves every few minutes that commit is often not HEAD --
 >   **re-measure a finding on the code you actually have before crediting or refuting it**,
 >   which cuts both ways: three of this report's findings were real and this one was not.
+>   **COVERAGE THAT DEPENDED ON A READER'S MISTAKE FINALLY COST SOMETHING, AND THE GATE DID
+>   NOT KNOW TWO SPELLINGS OF ITS OWN BINARY** [MEASURED 2027-01-01, filed by review, over 11
+>   cases with a clean control each, BOTH PRE-EXISTING]. `gh gist edit --add <file>` publishes a
+>   local file, and nothing read it. The entry above recorded that four of its spellings blocked
+>   anyway -- by the POSITIONAL reader over-reading the flag's value as a positional -- and said
+>   such coverage is not coverage. The three ATTACHED spellings, ordinary pflag usage, published a
+>   planted key at **exit 0**, and so did every spelling with the flag written BEFORE the id. The
+>   flag is read as a flag now, through the one shared reader. The long spelling runs for every
+>   publishing command -- no other documents it, so reading it always costs nothing and keeps the
+>   fail-CLOSED direction even where the gate cannot name the subcommand, which is the failure
+>   this file records twice from putting a reader behind a subcommand guess. The SHORT one cannot:
+>   `-a` is `--assignee` on `gh pr create`, so an unscoped reader takes a username as a path and
+>   REFUSES a clean publish. **That control is the one assertion that decides the design**, and
+>   unscoping the flag turns it red and nothing else -- the cry-wolf cost, measured rather than
+>   argued.
+>   **And `$'gh'` and `$"gh"` are ordinary bash that the gate called not-publishing**, so no
+>   reader ran at all. The fix for it is the reusable part: widening the matcher changed NOTHING,
+>   because the gate looks the binary up in the UNQUOTED array and `unquote` does not know ANSI-C
+>   quoting -- it returns `$gh`, with the marker the matcher needs already gone. **Which
+>   SPELLING each caller passes, for the third time on this file**, and the third time the first
+>   fix was in the right function and the wrong array. Both spellings are tested now.
+>   4/11 on main and on every commit of this branch, 11/11 after; two older probes rose from 8/9
+>   and 5/7 to 9/9 and 7/7 on the gist fix alone. Red-first 3, 2, 1, 2 and 2 by mechanism.
+>   **A FIFTH FALSE CLAIM IN MY OWN PR BODY, AND THE HARDER SUB-CLASS AGAIN** [MEASURED
+>   2027-01-01, filed by the Codex reviewer, not by me]. The body said **every new assertion was
+>   watched go red first**. That was true of the 72 it described and is false of the branch: later
+>   commits deliberately added CONTROLS -- assertions that cannot go red, because a control's job
+>   is to stay green -- and this file's own entries record the counts (4 of 5, then 4 of 7, now 10
+>   of 12). So the sentence claims rule 5 for assertions this file elsewhere labels as not
+>   measuring anything. **Nothing was invented to flatter the branch: the tests moved and the
+>   prose did not**, which is rule 10 and the same sub-class as the fourth. The cheapest guard is
+>   the one that caught it: re-read the body against the counts it cites, every round, because a
+>   claim that was true when written needs re-measuring exactly as much as a new one.
 >   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
 >   comment is still read, so a publish that the shell would never perform is refused. It is
 >   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —

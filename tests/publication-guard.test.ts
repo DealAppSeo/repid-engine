@@ -2621,3 +2621,54 @@ describe('a continuation separates, and not every |( is an operator', () => {
     expect(runIn(plant38(true), `gh pr create --title t $'--body-file' f.md`).code).toBe(0);
   });
 });
+
+describe('gist edit has content flags, and the binary has quoted spellings', () => {
+  // Two shapes filed by review 36, BOTH PRE-EXISTING: main and every commit of this
+  // branch score 4/11 on these, this commit 11/11. Verified against bash first:
+  //   printf '[%s]' gh gist edit ID --add f.md -> [gist][edit][ID][--add][f.md]
+  //   printf '[%s]' $'gh' pr create            -> [gh][pr][create]
+  const PLANTED39 = `sb_secret_${'Jd2Kf5Ln8Qr1Tv4Xz7Bc0Gh3Mp6Sw9Yk2Az5Dn8E'}`;
+
+  const plant39 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-gist-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED39}\n`);
+    return r;
+  };
+
+  it.each([
+    ['long, id first', `gh gist edit ID123 --add f.md`],
+    ['long attached', `gh gist edit ID123 --add=f.md`],
+    ['short attached', `gh gist edit ID123 -af.md`],
+    ['short spaced', `gh gist edit ID123 -a f.md`],
+    ['long, flag first', `gh gist edit --add f.md ID123`],
+    ['long attached, flag first', `gh gist edit --add=f.md ID123`],
+    ['short attached, flag first', `gh gist edit -af.md ID123`],
+    ['second positional', `gh gist edit ID123 -f f.md f.md`],
+  ])('reads a gist edit content file (%s)', (_l, cmd) => {
+    expect(runIn(plant39(false), cmd).code).toBe(2);
+    expect(runIn(plant39(true), cmd).code).toBe(0);
+  });
+
+  it.each([
+    ['ANSI-C', `$'gh'`],
+    ['locale', `$"gh"`],
+  ])('arms on a %s quoted binary', (_l, bin) => {
+    const cmd = `${bin} pr create --title t --body-file f.md`;
+    expect(runIn(plant39(false), cmd).code).toBe(2);
+    expect(runIn(plant39(true), cmd).code).toBe(0);
+  });
+
+  // THE CONTROL THAT DECIDES THE SCOPING. `-a` is `--assignee` on `pr create`, so an
+  // unscoped reader would take a username as a path, fail to resolve it and REFUSE a
+  // clean publish. Reverting the scope turns this red and nothing else.
+  it('CONTROL: a short -a outside gist edit is not read as a path', () => {
+    const cmd = `gh pr create --title t -a someuser --body-file f.md`;
+    expect(runIn(plant39(true), cmd).code).toBe(0);
+  });
+
+  // A word that merely ENDS in the binary's name still must not arm the gate: stripping
+  // quote markers must not become stripping anything that precedes it.
+  it('CONTROL: a word ending in the binary name does not arm', () => {
+    expect(runIn(plant39(false), `weigh pr create --title t --body-file f.md`).code).toBe(0);
+  });
+});

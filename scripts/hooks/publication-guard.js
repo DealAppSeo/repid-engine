@@ -716,11 +716,33 @@ const GH_TOKEN = /(?:^|[(`;&|])(?:.*[/\\])?gh(?:\.exe)?$/i;
 // turned ZERO tests red, because the existing trailing-quote strip plus the widened path
 // part already read a quoted install path. Count the red assertions -- an addition that
 // measures nothing is surface area, not coverage.
-const isGhToken = (t) => GH_TOKEN.test(t) || GH_TOKEN.test(t.replace(/[)`'"]+$/, ''));
+/**
+ * ANSI-C AND LOCALE QUOTING OF THE BINARY, AND THE GATE DID NOT KNOW EITHER [MEASURED
+ * 2027-01-01, filed by review]. `$'gh'` and `$"gh"` are ordinary bash -- printf prints
+ * [gh][pr][create] for both -- but the `$` made the token match nothing, so an ordinary
+ * publish was judged NOT publishing and no reader ran at all, the widest failure here.
+ * PRE-EXISTING: main fails both identically, as does every commit of this branch.
+ *
+ * `shellWord` cannot answer this one: it does not know ANSI-C quoting, so it returns
+ * `$gh` for the first spelling. The rule is bash's own -- a `$` immediately before a
+ * quote is part of the QUOTING, not of the word -- so it is stripped with the quotes
+ * rather than matched as a prefix. Leading quotes go too, which the path branch already
+ * swallowed whenever a separator followed; a word that merely ENDS in gh still fails,
+ * because nothing can consume the characters before it, and a test pins that.
+ */
+const bareBinary = (t) => t.replace(/\$(?=['"])/g, '').replace(/^['"]+/, '').replace(/[)`'"]+$/, '');
+const isGhToken = (t) => GH_TOKEN.test(t) || GH_TOKEN.test(bareBinary(t));
 
 function ghSubcommands(toks, raw = toks) {
   const out = [];
-  const ghAt = toks.findIndex((t) => isGhToken(t));
+  // WHICH SPELLING THE MATCHER IS HANDED, for the third time on this file [MEASURED
+  // 2027-01-01]. The binary was looked up in the UNQUOTED array alone, and `unquote`
+  // does not know ANSI-C quoting: it returns `$gh` for `$'gh'`, so the quoting marker
+  // the matcher needs was already gone before it looked. Both spellings are tested now
+  // -- the unquoted one for a quoted install path, whose quotes `unquote` removes
+  // correctly, and the raw one for a marker only it still carries. Fixing `bareBinary`
+  // alone left the gate exactly as broken, which is what pointed here.
+  const ghAt = toks.findIndex((t, i) => isGhToken(t) || isGhToken(raw[i] ?? t));
   if (ghAt === -1) return out;
   for (let i = ghAt + 1; i < toks.length; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, toks[i])) continue;
@@ -1573,6 +1595,28 @@ function gatherText(cmd) {
   // to key on the noun alone and hardcode `create` as the token after it, so
   // `gh gist edit <id> <file>` and `gh release upload <tag> <file>` published files this
   // reader never opened, and an interspersed flag hid even `create` from it.
+  // `gh gist edit` HAS CONTENT FLAGS OF ITS OWN, AND THIS GUARD KNEW NEITHER [MEASURED
+  // 2027-01-01, filed by review]. `--add <file>` publishes a local file's contents.
+  // Measured over 8 gist spellings with a clean control each: main 4/8, and every commit
+  // of this branch 4/8 -- so PRE-EXISTING, not a regression of anything here.
+  //
+  // The four that blocked did so BY THE POSITIONAL READER'S MISTAKE: it does not know
+  // the flag takes a value, over-read the next token as a positional and resolved it.
+  // Coverage that depends on a reader being wrong is not coverage -- it is a green
+  // reading of something else, and it disappears the moment that reader is corrected.
+  // So the flag is read as a flag, through the same `readFlagValue` every other content
+  // flag uses; a fifth flag is a call, not a copy.
+  //
+  // THE LONG FLAG RUNS FOR EVERY PUBLISHING COMMAND AND THE SHORT ONE DOES NOT, which is
+  // gh's rule and not a heuristic. No other publishing subcommand documents `--add`,
+  // so reading it always costs nothing and keeps the fail-CLOSED direction even where the
+  // gate cannot name the subcommand -- the failure mode that cost this file two rounds
+  // when a reader was put behind a subcommand guess. `-a` cannot be unscoped: it is
+  // `--assignee` on `gh pr create`, so reading a username as a path would REFUSE a clean
+  // publish, the cry-wolf cost this header warns about. The price is stated rather than
+  // implied: if the gate cannot resolve `gist edit`, the short spelling is not read.
+  readFlagValue('--add', 'gist file');
+
   // `skipFirst` counts the positionals that are NOT files: a release tag, a gist id.
   const POSITIONAL = [
     { noun: 'gist', verb: 'create', label: 'gist file', skipFirst: 0, splitLabel: false },
@@ -1597,6 +1641,13 @@ function gatherText(cmd) {
   // rule. PRE-EXISTING: main fails these three shapes too.
   const unqToks = toks.map(unquote);
   const named = ghSubcommands(unqToks, toks);
+  // The SHORT spelling of the flag above, scoped because gh gives that letter a
+  // different meaning elsewhere. Clustered and attached forms come free: the pattern is
+  // the one the field reader already uses, lookbehind boundary included, so a quoted
+  // flag still reaches the quoted-run filter.
+  if (named.some((c) => c.noun === 'gist' && c.verb === 'edit')) {
+    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*a`, 'gist file', '[=\\s]*');
+  }
   for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
     const hit = named.find((c) => c.noun === noun && c.verb === verb);
     if (!hit) continue;
