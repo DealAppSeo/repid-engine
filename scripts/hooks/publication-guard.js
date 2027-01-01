@@ -594,7 +594,11 @@ const HEX64_HINT =
 // quote MASK has walked backslashes from the start, so this was the tokenizer and the mask
 // disagreeing about the same character. SINGLE quotes take no escapes in bash, so that
 // alternative is unchanged.
-const TOKEN_RE = /"(?:\\.|[^"\\])*"|'[^']*'|\S+/g;
+// A run must CLOSE ON ITS OWN LINE, and a quote that never closes is an ordinary
+// character -- which is what the old whitespace-delimited rule did by accident, and what
+// keeps an apostrophe in a comment from opening a run that swallows the real flag below
+// it. The mask's desync fallback stays the backstop for genuinely unbalanced quotes.
+const TOKEN_RE = /(?:"(?:\\.|[^"\\\n])*"|'[^'\n]*'|\\.|[^\s"']|['"])+/g;
 
 /**
  * A DOUBLE-quoted run holding a command substitution is not a literal string: bash RUNS
@@ -624,7 +628,11 @@ function tokenize(cmd) {
   return out;
 }
 
-const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
+// bash JOINS adjacent runs into one word, so a token can hold several: `cre"ate"` is the
+// word `create`. Stripping one leading and one trailing quote was right only for a token
+// that is a single run, and wrong for every joined one. shellWord already walks quotes and
+// escapes for the path readers, so there is one rule now instead of two that disagree.
+const unquote = (s) => shellWord(s).literal;
 
 /**
  * Every (noun, verb) pair a `gh` invocation could be naming, most likely first.

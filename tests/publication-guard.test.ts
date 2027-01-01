@@ -2299,3 +2299,47 @@ describe('a backslash inside double quotes belongs to the NAME', () => {
     expect(runIn(r, 'gh gist create "dir\\notes.md"').code).toBe(0);
   });
 });
+
+describe('a token is a WHOLE bash word, not one quoted run of it', () => {
+  // bash JOINS adjacent quoted and unquoted runs into a single word: `"x"#y` is the word
+  // `x#y`, and a `#` opens a comment only at the START of a word. The tokenizer split at
+  // every run boundary, so the fragment `#y` arrived as its own token whose raw text does
+  // not begin with a quote -- and the shared boundary test read it as a real shell
+  // boundary, cutting the invocation before its write flags. Measured against bash:
+  // `printf "[%s]" "x"#y` prints `x#y`.
+  const PLANTED31 = `sb_secret_${'Hj5Kl7Zx9Cv1Bn3Mq5Wr7Ty9Ui1Op3As5Df7Gh9J'}`;
+
+  const plant = (): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-word-'));
+    writeFileSync(join(r, 'f.md'), `${PLANTED31}\n`);
+    writeFileSync(join(r, 'clean.md'), 'nothing of interest\n');
+    return r;
+  };
+
+  it.each([
+    ['double-quoted prefix', `API --template "x"#y -X POST -F body=@f.md`],
+    ['single-quoted prefix', `API --template 'x'#y -X POST -F body=@f.md`],
+  ])('a %s does not end the invocation the gate is reading', (_l, cmd) => {
+    // A REGRESSION of this branch, measured: main blocks both, because the invocation
+    // scoping that truncates is itself something this branch added.
+    expect(runIn(plant(), cmd.replace('API', 'gh api repos/o/r/issues')).code).toBe(2);
+  });
+
+  it.each([
+    ['the verb', `gh pr cre"ate" --title x FLAG f.md`],
+    ['the noun', `gh p"r" create --title x FLAG f.md`],
+  ])('%s spelt across two runs still names the subcommand', (_l, cmd) => {
+    // PRE-EXISTING, measured: main and every commit of this branch exit 0 here, because
+    // the walk looked for a token that IS `create` and got `cre` + `"ate"`.
+    expect(runIn(plant(), cmd.replace('FLAG', '--body-file')).code).toBe(2);
+  });
+
+  it('CONTROL: a real comment still ends the invocation', () => {
+    // Without this, deleting the boundary test altogether would pass the four above.
+    expect(runIn(plant(), `gh api repos/o/r/issues -X POST # --input f.md`).code).toBe(0);
+  });
+
+  it('CONTROL: a clean file still ALLOWS', () => {
+    expect(runIn(plant(), `gh pr create --title x --body-file clean.md`).code).toBe(0);
+  });
+});

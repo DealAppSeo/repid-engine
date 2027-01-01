@@ -640,6 +640,48 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   above; each half was measured separately, for the fifth time on this file. Two
 >   representations of one command is the defect this header already records twice; the cure
 >   is the same both times — make the rule bash's, in one place.
+>   **A TOKEN WAS ONE QUOTED RUN WHERE BASH HAS A WHOLE WORD, AND THE FRAGMENT WAS READ AS
+>   SYNTAX** [MEASURED 2027-01-01, filed by review]. bash JOINS adjacent quoted and
+>   unquoted runs into a single word, so `"x"#y` is the word `x#y` and a `#` opens a comment
+>   only at a word's START. Splitting at every run boundary handed the shared boundary test
+>   a fragment `#y` whose raw text does not begin with a quote, so it was read as a real
+>   shell boundary, the `gh api` invocation was cut before `-X POST` and its field file, and
+>   a planted key published at **exit 0** in both quote styles. **A REGRESSION of this
+>   branch** — main blocks both, because the invocation scoping that truncates is itself
+>   something this branch added, which is the second time that scoping has produced a
+>   fail-open of exactly this shape.
+>   **The same rule closed two PRE-EXISTING shapes nobody had reported**: a noun or verb
+>   spelt across runs — `gh p"r" create`, `gh pr cre"ate"`, ordinary bash that publishes —
+>   matched no subcommand name, so the gate armed on nothing and no reader ran. main and
+>   every commit of this branch exit 0 on both; measuring each separately is what kept the
+>   regression and the standing gap from being reported as one number.
+>   **AND THE SUITE CAUGHT THE FIX OVER-CORRECTING, WHICH NO PROBE OF MINE WOULD HAVE.**
+>   Letting a quote open a run mid-word also let an apostrophe inside a `#` comment open one
+>   that spanned LINES and swallowed the real flag below it — the precise defect an existing
+>   test was written for, red within a minute. A run must close on its own LINE, and a quote
+>   that never closes is an ordinary character, which is what the old whitespace-delimited
+>   rule did by accident. **The regression test for a past round is the only instrument that
+>   measures a fix you did not think to probe.**
+>   **`unquote` was the second rule, and it stripped one leading and one trailing quote** —
+>   right for a single-run token, wrong for every joined one. It calls `shellWord` now, the
+>   walk the path readers already use, so there is one unquoting rule instead of two that
+>   disagree: the same cure as the tokenizer-versus-mask split one entry above, for the same
+>   cause one field along.
+>   **A SECOND REVIEWER, A DIFFERENT MODEL FAMILY, FOUND A FALSE CLAIM IN MY OWN PR BODY —
+>   AND IT WAS RIGHT.** The body said a path containing `=` was "now settled by asking the
+>   filesystem", while a test in the same branch pins that it is **stepped over**, and a
+>   later paragraph of the body lists it as knowingly open. Measured: only the SHORT `-F`
+>   alias skips it, the long flag reads the file, and the skip is by SHAPE, not by asking
+>   the filesystem — so the body was wrong about the mechanism as well as the outcome. That
+>   is the second false claim this session's PR body has carried, both caught by automated
+>   review and neither by me. **A body that argues for its own branch needs the same
+>   controls as a probe**; the cheapest one is to re-read it against the tests it cites.
+>   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
+>   comment is still read, so a publish that the shell would never perform is refused. It is
+>   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —
+>   filtering that reader by the quote mask — was MEASURED a round earlier to cost a
+>   fail-open on `-F "body=@f.md"`, because comments and quotes share one mask array. Left
+>   recorded rather than half-fixed.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
