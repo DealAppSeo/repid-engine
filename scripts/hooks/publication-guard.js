@@ -145,12 +145,91 @@
  * than one that pretends to judge prose.
  *
  * ════════════════════════════════════════════════════════════════════════════════
- * FAIL-CLOSED, UNLIKE THE OTHER GUARDS HERE
+ * FAIL-CLOSED ON A SOURCE IT RECOGNISES — WHICH IS NOT THE SAME AS FAIL-CLOSED
  * ════════════════════════════════════════════════════════════════════════════════
  * The write-lease fence and the jest reaper fail OPEN, because their worst case is a
  * collision or a slow suite. This one's worst case is a published production key,
- * which cannot be withdrawn — a reader may already have it. So an unreadable
- * `--body-file`, or an error inside the scan, BLOCKS the publish and says why.
+ * which cannot be withdrawn — a reader may already have it. So a source named in the
+ * list above that this hook cannot READ, or an error inside the scan, BLOCKS the
+ * publish and says why.
+ *
+ * SCOPE OF THAT PROMISE, narrowed deliberately on 2027-01-01 after six review rounds:
+ * it holds for a content source the hook RECOGNISES. It does not hold for a command
+ * whose content source the hook fails to recognise in the first place, and the
+ * difference is not a to-do — see KNOWN LIMITS below.
+ *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * WHAT THIS CONTROL PROMISES: IT STOPS ACCIDENTS, NOT ADVERSARIES
+ * ════════════════════════════════════════════════════════════════════════════════
+ * In one sentence, so it survives being skimmed: this guard stops accidents, not
+ * adversaries.
+ *
+ * Decided 2027-01-01 by the repository owner, after the limits below were measured
+ * rather than argued. State it here because a control whose claim is not written down
+ * gets read as the strongest claim a reader can imagine, and is then trusted for work
+ * it cannot do. The heading above is a banner and a banner is a label; the sentence is
+ * the claim, and `tests/publication-guard.test.ts` asserts the sentence is present.
+ *
+ * THIS GUARD STOPS: a secret going out because nobody looked. An agent pasting a key
+ * into a PR body, a notes file with an env dump in it, a gist of the wrong file, an
+ * API body read from a path. Those are the shapes that have actually leaked here, and
+ * every one of them is now measured and blocked.
+ *
+ * THIS GUARD DOES NOT STOP: someone who is trying to get a secret past it. It reads a
+ * single command STRING with regexes. A shell is a language, a regex is not a parser
+ * for it, and anyone willing to spell a command unusually can put content somewhere
+ * the hook does not look. Four such spellings are named below; the list is not claimed
+ * to be complete, and that incompleteness is the point.
+ *
+ * WHY NOT CLOSE THEM: two reasons, in order of weight.
+ *   1. The defender's cost is unbounded and the attacker's is one character. Six
+ *      rounds of review each closed the named spellings and each was followed by
+ *      another; round five defeated the fix written in round four. A control that
+ *      must win every round to be worth anything is not a control, it is a liability
+ *      dressed as one.
+ *   2. Refusing everything it cannot fully account for means refusing ordinary
+ *      commands — and a guard that cries wolf gets switched off, after which the real
+ *      key goes through. That is not hypothetical here: this file's own history is a
+ *      hard-fail secret gate disabled over 27 pre-existing findings.
+ *
+ * WHAT TO RELY ON INSTEAD, for the adversarial case: the controls that read bytes
+ * rather than command text — `gitleaks` over the push range, `resident-secrets` over
+ * the tree, and a rotated key. A hook in the agent's own process is the wrong place
+ * to stand against an adversary who controls that process's input.
+ *
+ * ════════════════════════════════════════════════════════════════════════════════
+ * KNOWN LIMITS — measured, reproducible, and deliberately left open
+ * ════════════════════════════════════════════════════════════════════════════════
+ * Each was driven against this hook with one synthetic value, with a control command
+ * that the hook does block on the same run. `tests/publication-guard.test.ts` pins
+ * every one, so if a limit ever closes the test goes RED and this section is what
+ * needs correcting. That is the whole reason they are pinned: the failure this file
+ * keeps repeating is a description that outlives the thing it describes.
+ *
+ * 1. STDIN CONTENT THE SHELL PRODUCES. An unquoted heredoc or here-string undergoes
+ *    expansion BEFORE `gh` runs, so `<<EOF ... $(cat secret) ... EOF` reaches the
+ *    command with the value absent from the text this hook is given. Unclosable by
+ *    reading, at any effort: the bytes do not exist when the hook runs. Closing it
+ *    would mean refusing every expandable heredoc, which is most of them.
+ *
+ * 2. QUOTE-BLANKING DESYNC. The heredoc test blanks quoted runs with
+ *    `/'[^']*'|"[^"]*"/`, which is not shell quoting: two backslash-escaped `\"`
+ *    outside quotes pair as a run and blank a real `|` or `<` between them, while an
+ *    arithmetic shift `$((1<<2))` supplies the `<<` the test looks for. Measured:
+ *    `gh pr create --title a\" --body-file - < secret --body "z" --label $((1<<2))`
+ *    exits 0. A second regex over the first regex's output loses the same argument.
+ *
+ * 3. CHAINED `gh api`. `isApi` is decided over the whole command with quoted runs
+ *    blanked, so an UNQUOTED `gh api` beside a publishing command — `gh pr create
+ *    --title x -F secret.md && gh api repos/o/r` — still mutes the `-F` reader.
+ *    Splitting on `&&`/`;`/`|` is itself shell parsing, which is limit 2 again.
+ *
+ * 4. UNRESOLVABLE POSITIONALS. A `gh gist create` or `gh release create` positional
+ *    the hook cannot resolve (`~/x`, `$HOME/x`, a glob, a `cd`-relative path) is
+ *    SKIPPED rather than refused. This one is a deliberate trade, not a defeat: a bare
+ *    token may be a flag's value, and refusing every unrecognised word is reason 2
+ *    above. The residual risk is bounded — a path neither we nor `gh` can read
+ *    publishes nothing, because `gh` refuses the command itself.
  *
  * Register on Bash in .claude/settings.json.
  */

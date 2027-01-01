@@ -11,11 +11,16 @@
  * private. It is PUBLIC, and `CLAUDE.md` said otherwise.
  *
  * These tests pin the detections, the fail-CLOSED direction, and — as much as anything
- * — the honest limit: prose metrics are not detectable by shape.
+ * — the honest limits: prose metrics are not detectable by shape, and, since the
+ * owner narrowed this control's claim on 2027-01-01, four command spellings whose
+ * content this hook does not reach. The last suite in this file pins those four so
+ * the guard's header cannot drift from what the guard actually does; read its comment
+ * before changing it, because every assertion there expects a PUBLISH TO BE ALLOWED
+ * and that is deliberate.
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, rmSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -825,5 +830,106 @@ describe('publication sources that need no evasion at all', () => {
 
   it('still allows a gist positional (the sibling source is unaffected)', () => {
     expect(run(`gh gist create ${secret}`).code).toBe(2);
+  });
+});
+
+describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
+  // READ THIS BEFORE CHANGING ANYTHING HERE.
+  //
+  // Every assertion below expects exit 0 on a command that publishes a secret. That is
+  // NOT a claim the behaviour is correct. It is a claim the guard's header is ACCURATE:
+  // the header names four limits it does not cover, and these assert each is still
+  // exactly as described.
+  //
+  // A RED test here means a limit CLOSED. That is good news and the right response is
+  // to update the KNOWN LIMITS section of scripts/hooks/publication-guard.js and then
+  // move the case into the blocking suites above — NOT to make the assertion pass.
+  //
+  // Why pin a gap at all: the repository owner narrowed this control's claim on
+  // 2027-01-01 to "stops accidents, not adversaries". A documented limit that has
+  // quietly closed, or quietly widened, sends a reader to the wrong control. This
+  // repo's recurring defect is a description that outlives the thing it describes, so
+  // the description is now machine-checked.
+  //
+  // Each limit sits beside a CONTROL the guard does block, asserted in the same run.
+  // Without that, a limit row passing would be indistinguishable from the hook being
+  // broken, silent, or not wired up at all — an absence read as a clean reading, which
+  // is the one failure this file can least afford.
+  let secret: string;
+  const planted = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  beforeAll(() => {
+    secret = join(dir, 'limits-secret.md');
+    writeFileSync(secret, `the value is ${planted}\n`);
+  });
+
+  describe('control — the instrument can return the other answer', () => {
+    it('blocks a body file naming the secret', () => {
+      expect(run(`gh pr create --title x --body-file ${secret}`).code).toBe(2);
+    });
+
+    it('blocks piped stdin when no escaped quote hides the pipe', () => {
+      expect(run(`cat ${secret} | gh pr create --title x --body-file -`).code).toBe(2);
+    });
+
+    it('blocks -F when the only "gh api" is inside quotes', () => {
+      expect(run(`gh pr create --title 'see gh api docs' -F ${secret}`).code).toBe(2);
+    });
+
+    it('blocks a positional the hook CAN resolve', () => {
+      expect(run(`gh gist create ${secret}`).code).toBe(2);
+      expect(run(`gh release create v1 ${secret}`).code).toBe(2);
+    });
+  });
+
+  // LIMIT 1 — the shell expands before gh runs, so the bytes never reach this hook.
+  // Unclosable by reading at any effort. Closing it means refusing expandable heredocs.
+  it('LIMIT 1: an unquoted heredoc with command substitution publishes unread', () => {
+    const cmd = `gh pr create --title x --body-file - <<EOF\n$(cat ${secret})\nEOF`;
+    expect(run(cmd).code).toBe(0);
+  });
+
+  // LIMIT 2 — `/'[^']*'|"[^"]*"/` is not shell quoting. Two escaped \" pair as a run and
+  // blank the real `<` between them, while $((1<<2)) supplies the `<<` the gate wants.
+  it('LIMIT 2: an escaped quote desynchronises the quote-blanking', () => {
+    const cmd =
+      `gh pr create --title a\\" --body-file - < ${secret} --body "z" --label $((1<<2))`;
+    expect(run(cmd).code).toBe(0);
+  });
+
+  // LIMIT 3 — isApi is decided over the whole command. Splitting on && ; | would itself
+  // be shell parsing, which is LIMIT 2 again one level down.
+  it('LIMIT 3: an unquoted chained gh api still mutes the -F reader', () => {
+    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(0);
+    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(0);
+  });
+
+  // LIMIT 4 — the one deliberate trade rather than a defeat. A bare token may be a
+  // flag's value, and refusing every unrecognised word is the cry-wolf failure. Bounded:
+  // a path neither we nor gh can read publishes nothing, because gh refuses the command.
+  it('LIMIT 4: an unresolvable positional is skipped, not refused', () => {
+    expect(run(`gh gist create ~/leak.txt`).code).toBe(0);
+    expect(run(`gh gist create $HOME/leak.txt`).code).toBe(0);
+    expect(run(`gh release create v1 ~/leak.txt`).code).toBe(0);
+  });
+
+  // The header and this suite must stay in step in BOTH directions: a limit removed
+  // from the code without being removed from the header leaves a reader trusting the
+  // wrong control, which is the failure this whole section exists to prevent.
+  it('the header documents exactly these four limits', () => {
+    const src = readFileSync(GUARD, 'utf8');
+    // The header is a wrapped block comment, so match on the prose with the comment
+    // furniture and line breaks collapsed. Asserting an unwrapped substring would fail
+    // on reflow — a brittle instrument that sends the next reader to re-word a
+    // sentence rather than to check whether the claim is still true.
+    const prose = src.replace(/\n\s*\*\s?/g, ' ').replace(/\s+/g, ' ');
+    expect(src).toContain('KNOWN LIMITS');
+    expect(prose).toContain('stops accidents, not adversaries');
+    for (const n of ['1.', '2.', '3.', '4.']) {
+      expect(src.slice(src.indexOf('KNOWN LIMITS'))).toContain(`\n * ${n} `);
+    }
+    // 5. would mean a limit was added to the code without this suite learning about it.
+    expect(src.slice(src.indexOf('KNOWN LIMITS'), src.indexOf('Register on Bash')))
+      .not.toContain('\n * 5. ');
   });
 });
