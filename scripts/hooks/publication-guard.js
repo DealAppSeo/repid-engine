@@ -1084,9 +1084,33 @@ function shellWord(token) {
   // Whether the word's FIRST character was bare -- neither quoted nor escaped. A `;` is
   // syntax; `\;` and `';'` are the argument `;`, and bash hands both to the command.
   let bareStart = null;
+  // ANSI-C AND LOCALE QUOTING, WHICH THIS WALK NEVER KNEW [MEASURED 2027-01-01, filed by
+  // review]. bash treats `$` before a quote as part of the QUOTING, not of the word:
+  // `$'gist'` is the word `gist` and `$"edit"` is `edit` (printf prints
+  // [gh][gist][edit][ID][-a][f.md]). This returned `$gist`, so EVERY consumer reading the
+  // unquoted array missed it -- the noun, the verb, `isApi`, and the binary itself.
+  //
+  // The commit before worked around it for the binary ALONE, by testing the raw spelling
+  // in the gate. That is this file's "one end wired" defect committed by its own author:
+  // the gate then armed on `$'gh' api ... -F body` + marker while `isApi` still said no,
+  // so the field reader never ran. PRE-EXISTING in OUTCOME -- main exits 0 on all four
+  // shapes too, because its gate does not arm at all -- so not a regression, which only
+  // running main could establish.
+  //
+  // Fixed where the rule belongs, once, so the four consumers cannot disagree again.
+  // Inside an ANSI-C run bash also processes backslash escapes, unlike an ordinary
+  // single-quoted run, so that difference is tracked rather than flattened.
+  let ansiC = false;
   for (let i = 0; i < token.length; i += 1) {
     const ch = token[i];
-    if (q !== "'" && ch === '\\' && i + 1 < token.length
+    if (q === null && ch === '$' && (token[i + 1] === "'" || token[i + 1] === '"')) {
+      if (bareStart === null) bareStart = false;
+      q = token[i + 1];
+      ansiC = q === "'";
+      i += 1;
+      continue;
+    }
+    if ((q !== "'" || ansiC) && ch === '\\' && i + 1 < token.length
         && (q !== '"' || DQ_ESCAPES.includes(token[i + 1]))) {
       if (bareStart === null) bareStart = false;
       literal += token[i + 1]; // escaped: part of the NAME, never syntax
@@ -1098,7 +1122,7 @@ function shellWord(token) {
       q = ch;
       continue;
     }
-    if (q !== null && ch === q) { q = null; continue; }
+    if (q !== null && ch === q) { q = null; ansiC = false; continue; }
     // A WORD HOLDING AN UNQUOTED SUBSTITUTION HAS NO PATH A SCANNER CAN READ, AND
     // CUTTING AT ONE RESOLVED A DECOY [MEASURED 2027-01-01, filed by review]. bash turns
     // `f`true`.md` into `f.md`; the backtick is in SHELL_DELIM, so the cut was exactly

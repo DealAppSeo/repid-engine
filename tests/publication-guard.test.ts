@@ -2705,3 +2705,41 @@ describe('a substitution spanning whitespace is still a substitution', () => {
     expect(runIn(plant40(true), SPAN).code).toBe(2);
   });
 });
+
+describe('ANSI-C and locale quoting are quoting, not part of the word', () => {
+  // Filed by review 38 against the commit that taught the GATE about these spellings and
+  // nothing else. bash treats a `$` before a quote as part of the quoting: printf prints
+  // [gh][gist][edit][ID][-a][f.md] for the quoted nouns, and the api field arrives whole.
+  // PRE-EXISTING in outcome -- main exits 0 on all four too, because its gate never arms --
+  // so not a regression, which only running main could establish. 4/8 before, 8/8 after.
+  const PLANTED41 = `sb_secret_${'Sx2Dv5Gn8Jq1Mt4Pw7Zb0Ce3Fh6Kl9Ro2Uy5Ai8B'}`;
+  const DOL = '$';
+
+  const plant41 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-ansic-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED41}\n`);
+    return r;
+  };
+
+  it.each([
+    ['ANSI-C binary, api field', `${DOL}'gh' api repos/o/r/x -F body=@f.md`],
+    ['locale binary, api field', `${DOL}"gh" api repos/o/r/x -F body=@f.md`],
+    ['ANSI-C noun and verb', `gh ${DOL}'gist' ${DOL}'edit' ID9 -a f.md`],
+    ['locale noun and verb', `gh ${DOL}"gist" ${DOL}"edit" ID9 -a f.md`],
+  ])('reads the content file through %s', (_l, cmd) => {
+    expect(runIn(plant41(false), cmd).code).toBe(2);
+    expect(runIn(plant41(true), cmd).code).toBe(0);
+  });
+
+  // CONTROLS. These three already blocked before the change, on main too -- the third
+  // finding in the same report claimed they did not, and it does not reproduce in any
+  // spelling. Kept so the claim stays measured rather than argued.
+  it.each([
+    ['ANSI-C flag', `gh gist edit ID9 ${DOL}'-a' f.md`],
+    ['quoted flag', `gh gist edit ID9 '-a' f.md`],
+    ['escaped flag', `gh gist edit ID9 -\\a f.md`],
+  ])('CONTROL: still reads it through a %s', (_l, cmd) => {
+    expect(runIn(plant41(false), cmd).code).toBe(2);
+    expect(runIn(plant41(true), cmd).code).toBe(0);
+  });
+});

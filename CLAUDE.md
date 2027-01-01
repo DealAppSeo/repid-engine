@@ -880,6 +880,33 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   two-heredoc quote-mask shape blocks on main and on every commit of this branch. **Three of
 >   four reported shapes reproduce only if you run them** -- and the fourth, an unresolvable
 >   positional, is KNOWN LIMIT 4 working as written, not a defect.
+>   **I COMMITTED THE "ONE END WIRED" DEFECT MYSELF, ONE COMMIT AFTER FIXING THE SHAPE IT
+>   BELONGS TO** [MEASURED 2027-01-01, filed by review]. `shellWord` never knew ANSI-C or locale
+>   quoting: bash treats a `$` before a quote as part of the QUOTING, so the ANSI-C spelling of
+>   `gist` is the word `gist`, and this walk returned it with the dollar still attached. EVERY
+>   consumer of the unquoted array therefore missed it -- the noun, the verb, `isApi`, and the
+>   binary. The commit before worked around it for the BINARY alone, by testing the raw spelling
+>   at the gate, so the gate then armed on a quoted api call carrying a file-backed field while
+>   `isApi` still said no and the field reader never ran. **A gap closed at one end reads as
+>   coverage, which is why it is worse than leaving it open.**
+>   **PRE-EXISTING in OUTCOME, and only running main says so**: main exits 0 on all four shapes
+>   too, because its gate never arms at all. Same answer, different mechanism -- so this is not a
+>   regression, and calling it one would have been the self-flagellating error rather than the
+>   flattering one. Both are errors. 4/8 before on main and on every commit of this branch,
+>   8/8 after, with the rule put where it belongs: ONE walk, so the four consumers cannot
+>   disagree again. Red-first 4, and the suite is what proved the controls are controls -- the
+>   three flag spellings in the same report stay GREEN when the fix is reverted, because they
+>   block by the older positional over-read.
+>   **The third finding of that report does not reproduce in any spelling**: a flag joined from
+>   quoted or escaped runs blocks on main and on every commit here. Three findings, three
+>   different verdicts -- reproduced, pre-existing, and absent -- from one report, which is the
+>   argument for measuring each separately rather than crediting or dismissing a report whole.
+>   **The guard blocked two of this round's own commands, and one block was a real reading**: a
+>   field marker written in a source line was read as a field and its path refused. That is the
+>   pre-existing false block this header already records, met in the wild by its own author. The
+>   other was my own nested quoting eating an ANSI-C run before bash ever saw it, which printed
+>   nonsense a reader could have taken for a bash fact: **an instrument's own quoting is part of
+>   the instrument**, now the third form of that lesson on this file.
 >   **One false block left standing, deliberately.** A `=@` marker written inside a `#`
 >   comment is still read, so a publish that the shell would never perform is refused. It is
 >   PRE-EXISTING (main refuses it identically) and fails CLOSED, and the obvious fix —
