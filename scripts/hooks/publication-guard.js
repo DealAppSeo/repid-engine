@@ -576,8 +576,28 @@ const PUBLISHING_SUBCOMMANDS = {
   // stops being a guess. Four shapes -- both flag spellings on `merge`, the long one on
   // `revert`, and an inline `--body` -- exited 0 having scanned nothing, PRE-EXISTING and
   // identical on main.
-  pr: ['create', 'edit', 'comment', 'review', 'merge', 'revert'],
-  issue: ['create', 'edit', 'comment'],
+  // VERBS THAT PUBLISH INLINE TEXT ONLY, which the earlier enumeration could not see
+  // [MEASURED 2027-01-01, gh 2.89.0]. That pass asked which subcommands take a content
+  // FILE flag, and found `merge` and `revert`. `close` and `reopen` take `-c, --comment`
+  // and no file at all, so they fell outside the question rather than outside the answer:
+  // asking the binary is only as good as what you ask it. Enumerating every noun and verb
+  // for ANY publishable-content flag also turned up `project item-create` and
+  // `item-edit`, which no report has named.
+  //
+  // These need no new READER: the text is in the command, which is scanned once the gate
+  // arms. The gate was the whole gap -- exit 0 having scanned nothing, PRE-EXISTING and
+  // identical on main.
+  //
+  // DELIBERATELY EXCLUDED, both found by the same enumeration and both pinned as controls:
+  // `gh secret set -b` stores an ENCRYPTED secret, and refusing it would block the correct
+  // remedy for a leaked key -- the cry-wolf failure at its worst. `gh variable set -b`
+  // writes repository configuration readable only with write access, not a publication.
+  // `--comment` on `gh pr review` is a review MODE and carries no text (the body is in
+  // `--body`), which is why the flag is not read as content anywhere: the same spelling is
+  // content on one verb and a mode on another, as `-a` already is across nouns.
+  pr: ['create', 'edit', 'comment', 'review', 'merge', 'revert', 'close', 'reopen'],
+  issue: ['create', 'edit', 'comment', 'close', 'reopen'],
+  project: ['item-create', 'item-edit'],
   // `edit` rewrites the notes of a PUBLISHED release; `upload` adds asset FILES to one.
   // Both were absent while `create` was present — the same sibling-shaped hole this
   // file's header already records twice (release assets unopened beside release notes
@@ -740,6 +760,7 @@ function tokenize(cmd) {
    */
   const inner = new Set();
   let depth = 0;
+  let inBacktick = false;
   // Where each output token STARTS in `cmd`. Only the flag-token reader uses it, to skip
   // a token that lies inside a comment -- a word bash never passes to any command.
   const starts = [];
@@ -752,7 +773,7 @@ function tokenize(cmd) {
       }
       continue;
     }
-    if (depth > 0) inner.add(out.length);
+    if (depth > 0 || inBacktick) inner.add(out.length);
     out.push(t);
     starts.push(m.index);
     // bash runs the interior of an UNQUOTED substitution as its own command too, and that
@@ -760,7 +781,14 @@ function tokenize(cmd) {
     // lifts or marks it. Accumulate the nesting each word opens and closes, and mark every
     // token that falls inside one. Clamped at 0, because an ordinary subshell wrapper
     // closes a paren this walk never saw open.
-    depth = Math.max(0, depth + shellWord(t).substDelta);
+    const w = shellWord(t);
+    depth = Math.max(0, depth + w.substDelta);
+    // Paired, so an odd count flips the state and an even one leaves it. The previous
+    // commit carried the dollar-paren form across tokens and said in its own message that
+    // backticks were left to the positional rule: this repo's house defect, one commit on,
+    // in the fix that named it. An operator inside a backtick substitution ends the INNER
+    // command exactly as it does inside the other spelling.
+    if (w.backticks % 2 === 1) inBacktick = !inBacktick;
   }
   out.inner = inner;
   out.starts = starts;
@@ -1261,6 +1289,12 @@ function shellWord(token) {
   // A word reports its own opens and closes; the running depth, and its clamp, belong to the
   // caller that accumulates them.
   let substDelta = 0;
+  // Bare backticks in this word. A backtick substitution PAIRS rather than nests, so the
+  // caller tracks parity, not depth -- counting it as a depth would make two of them read
+  // as nested and leave the state stuck open. Only `q === null` counts, to match how the
+  // dollar-paren form is counted: inside double quotes the tokenizer already lifts and
+  // marks the interior, and inside single quotes bash substitutes nothing.
+  let backticks = 0;
   let q = null;
   // Whether the word's FIRST character was bare -- neither quoted nor escaped. A `;` is
   // syntax; `\;` and `';'` are the argument `;`, and bash hands both to the command.
@@ -1398,6 +1432,7 @@ function shellWord(token) {
         && /[A-Za-z0-9_{$!?*@#-]/.test(token[i + 1] ?? '')) hasSubst = true;
     if (q === null && ch === '$' && token[i + 1] === '(') substDelta += 1;
     else if (q === null && ch === ')') substDelta -= 1;
+    if (q === null && ch === '`') backticks += 1;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
     if (bareStart === null) bareStart = true;
     literal += ch;
@@ -1425,6 +1460,7 @@ function shellWord(token) {
     // `--body "$(date)"`, and the header reserves that decision.
     expands: hasSubst,
     substDelta,
+    backticks,
   };
 }
 

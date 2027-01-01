@@ -1305,6 +1305,44 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   -- checking the shell is what separates a gap from invalid usage, for the fourth time on
 >   this file. Pinned as a control.
 >   Red-first 6 of 9 new assertions; the other 3 are controls. 461 guard tests.
+>   **ASKING THE BINARY IS ONLY AS GOOD AS WHAT YOU ASK IT** [MEASURED 2027-01-01, gh 2.89.0,
+>   filed by review]. The earlier enumeration that found `pr merge` and `pr revert` asked which
+>   subcommands take a content FILE flag. `issue close`, `issue reopen`, `pr close` and
+>   `pr reopen` take `-c, --comment` and no file at all, so they fell outside the QUESTION
+>   rather than outside the answer: the gate never armed, and inline text that is published
+>   permanently was never scanned -- **exit 0 having scanned nothing**, the widest failure here.
+>   **PRE-EXISTING and identical on main.** Enumerating every noun and verb for ANY
+>   publishable-content flag also turned up `project item-create` and `item-edit`, which no
+>   report has named. **The entry that says "enumerate the tool, not the report" was itself an
+>   enumeration of one flag SHAPE** -- the house defect one level up from where it was recorded.
+>   These needed no new reader: inline text is in the command, which is scanned once the gate
+>   arms, so the gate was the whole gap. 3/11 before, 9/11 on the verb table alone.
+>   **TWO FINDINGS OF THE SAME ENUMERATION ARE DELIBERATELY EXCLUDED, AND PINNED AS CONTROLS.**
+>   `gh secret set -b` stores an ENCRYPTED secret; refusing it would block the correct remedy
+>   for a leaked key, which is the cry-wolf failure at its worst. `gh variable set -b` writes
+>   repository configuration, not a publication. And `--comment` on `gh pr review` is a review
+>   MODE carrying no text, so the same spelling is content on one verb and a mode on another --
+>   as `-a` already is across nouns, which is why no flag is read as content by name alone.
+>   **THE HOUSE DEFECT RECURRED INSIDE THE COMMIT THAT NAMED IT, FOR THE FIFTH TIME.** The
+>   previous commit carried substitution depth across tokens for the dollar-paren spelling and
+>   said in its own message that backticks were left to the positional rule. bash runs a
+>   backtick interior as its own command in exactly the same way, so an operator there ends the
+>   INNER command. Backticks **PAIR rather than nest**, so the tokenizer tracks parity; counting
+>   them as a depth would read two as nested and leave the state stuck open, which is why a
+>   closed pair followed by a genuine operator is pinned as a control.
+>   **The two halves of that finding differ in KIND, and only running main says so.** The verb
+>   shape fails open on main too, so it is PRE-EXISTING; the `gh api` shape **BLOCKS on main**,
+>   because main does not scope the invocation at all, so that half is a REGRESSION of this
+>   branch and the **FOURTH** fail-open that same scoping has produced of exactly this shape.
+>   Reporting them as one number would have been wrong in whichever direction it landed.
+>   **AN EXISTING PIN WENT RED, AND THAT IS THE PIN WORKING.** A test asserts the exact set of
+>   nouns in the verb table, so adding `project` failed it. A pin going red says the described
+>   structure MOVED, never that it improved, so it was updated deliberately with the reason
+>   beside it rather than deleted -- the second time on this file that a pin has caught a
+>   change its own author made on purpose.
+>   3/11 on main and on every commit of this branch, 9/11 after the table, 11/11 after both.
+>   Red-first 6 and 3 by mechanism; of the 12 new assertions 9 discriminate and 3 are controls.
+>   473 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

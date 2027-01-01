@@ -2229,11 +2229,17 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
     });
 
     it('the table is a table, so a new subcommand is a row and not a regex', () => {
+      // `project` was added 2027-01-01 when enumerating gh 2.89.0 for ANY publishable-content
+      // flag turned up `project item-create` and `item-edit`, both carrying an inline --body.
+      // This pin went red on that change, which is the pin working: it says the described
+      // structure moved, never that it improved, so it is updated deliberately here rather
+      // than deleted.
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
         'api',
         'gist',
         'issue',
         'pr',
+        'project',
         'release',
       ]);
       expect(guard.PUBLISHING_SUBCOMMANDS['api']).toEqual([]);
@@ -3405,5 +3411,92 @@ describe('a parameter expansion is an expansion, not a name', () => {
     const command = `gh pr create --title "$$(echo a)" ${BODY53} f.md`;
     expect(runIn(plant53('f.md', true), command).code).toBe(2);
     expect(runIn(plant53('f.md', false), command).code).toBe(0);
+  });
+});
+
+describe('verbs that publish inline text only', () => {
+  // Enumerated from gh 2.89.0, not taken from the report. The earlier pass asked which
+  // subcommands take a content FILE flag and found `merge` and `revert`; `close` and `reopen`
+  // take `-c, --comment` and no file at all, so they fell outside the QUESTION rather than
+  // outside the answer. Asking the binary is only as good as what you ask it. The same
+  // enumeration turned up `project item-create` and `item-edit`, which no report has named.
+  //
+  // These need no new reader: the text is in the command, which is scanned once the gate
+  // arms. The gate was the whole gap -- exit 0 having scanned nothing. PRE-EXISTING and
+  // identical on main; 3/11 before, 9/11 with the verb table alone, 11/11 with both halves.
+  const PLANTED54 = `sb_secret_${'Xr3Jd9Fv6Tn2Bq8Mc5Kw1Ls4Hg7Pu0Ye3Ao6Zi9Q'}`;
+
+  it.each([
+    ['issue close', `gh issue close 1 --comment "${PLANTED54}"`],
+    ['issue reopen', `gh issue reopen 1 --comment "${PLANTED54}"`],
+    ['pr close', `gh pr close 1 --comment "${PLANTED54}"`],
+    ['pr reopen, short alias', `gh pr reopen 1 -c "${PLANTED54}"`],
+    ['project item-create', `gh project item-create 1 --body "${PLANTED54}"`],
+    ['project item-edit', `gh project item-edit --id x --body "${PLANTED54}"`],
+  ])('arms the gate so inline text is scanned: %s', (_label, command) => {
+    expect(run(command).code).toBe(2);
+    expect(run(command.replace(PLANTED54, 'nothing of interest')).code).toBe(0);
+  });
+
+  it('CONTROL: storing a secret is not publishing it', () => {
+    // `gh secret set -b` stores an ENCRYPTED secret. Refusing it would block the correct
+    // remedy for a leaked key, which is the cry-wolf failure at its worst -- so this is the
+    // assertion that keeps the verb table from being widened by flag name alone.
+    expect(run(`gh secret set MY_KEY -b "${PLANTED54}"`).code).toBe(0);
+  });
+
+  it('CONTROL: --comment on gh pr review is a MODE, not content', () => {
+    // The same spelling is content on close/reopen and a review mode here, where the text
+    // lives in --body. Pins that the flag is not read as a content flag anywhere.
+    expect(run(`gh pr review 1 --comment --body "nothing of interest"`).code).toBe(0);
+  });
+
+  it('CONTROL: a verb name appearing in a search term still exits 0', () => {
+    expect(run(`gh issue list --search close`).code).toBe(0);
+  });
+});
+
+describe('an operator inside an unquoted BACKTICK substitution', () => {
+  // bash runs a backtick substitution's interior as its own command, exactly as it does the
+  // dollar-paren spelling, so an operator there ends the INNER command. The previous commit
+  // carried that depth across tokens for `$(` and said in its own message that backticks were
+  // left to the positional rule: this repo's house defect, one commit on, inside the fix that
+  // named it.
+  //
+  // Backticks PAIR rather than nest, so the tokenizer tracks parity; counting them as a depth
+  // would read two as nested and leave the state stuck open.
+  //
+  // The two halves were measured separately and they differ in kind. The verb shape fails
+  // open on main too (PRE-EXISTING). The gh api shape BLOCKS on main, because main does not
+  // scope the invocation at all, so that one is a REGRESSION of this branch -- the FOURTH
+  // fail-open that same scoping has produced of exactly this shape.
+  const PLANTED54B = `sb_secret_${'Xr3Jd9Fv6Tn2Bq8Mc5Kw1Ls4Hg7Pu0Ye3Ao6Zi9Q'}`;
+  const BODY54 = `--body${'-'}file`;
+  const FIELD54 = `-${'F'} body=${'@'}f.md`;
+
+  const plant54 = (clean: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-btick-'));
+    writeFileSync(join(r, 'f.md'), clean ? 'nothing of interest\n' : `${PLANTED54B}\n`);
+    return r;
+  };
+
+  it('reads the content flag when the verb follows a backtick substitution', () => {
+    const command = 'gh pr -R `echo o && echo r` create --title t ' + BODY54 + ' f.md';
+    expect(runIn(plant54(false), command).code).toBe(2);
+    expect(runIn(plant54(true), command).code).toBe(0);
+  });
+
+  it('scopes a gh api invocation past an operator inside a backtick substitution', () => {
+    const command = 'gh api repos/o/r/rel --template `echo a && echo b` -X POST ' + FIELD54;
+    expect(runIn(plant54(false), command).code).toBe(2);
+    expect(runIn(plant54(true), command).code).toBe(0);
+  });
+
+  it('CONTROL: a closed backtick pair leaves later operators as real boundaries', () => {
+    // Parity, not depth: after an even number of backticks the state must be OUTSIDE again,
+    // so a genuine operator after the pair still ends the command.
+    const command = 'gh pr create --title `echo t` ' + BODY54 + ' f.md && true';
+    expect(runIn(plant54(false), command).code).toBe(2);
+    expect(runIn(plant54(true), command).code).toBe(0);
   });
 });
