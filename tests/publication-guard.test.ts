@@ -598,6 +598,10 @@ describe('the quote scanners follow bash escaping — MEDIUM from review 2, 2027
     return p;
   };
 
+  // Escape a path for the guard's bash-compatible lexer: backslash AND space, in one
+  // pass so neither can be applied after the other and re-escape its output.
+  const shEscape = (s: string) => s.replace(/([\\ ])/g, '\\$1');
+
   it('reads --body-file after an escaped quote in a title (control beside it)', () => {
     const p = planted();
     expect(run(`gh pr create --title "ordinary" --body-file ${p}`).code).toBe(2);
@@ -626,7 +630,26 @@ describe('the quote scanners follow bash escaping — MEDIUM from review 2, 2027
   it('resolves a path whose space is backslash-escaped', () => {
     const p = join(dir, 'esc space.md');
     writeFileSync(p, `key ${FAKE_JWT}\n`);
-    expect(run(`gh pr create --title t --body-file ${p.replace(/ /g, '\\ ')}`).code).toBe(2);
+    expect(run(`gh pr create --title t --body-file ${shEscape(p)}`).code).toBe(2);
+  });
+
+  it('escapes the backslash too, so a path containing one still resolves', () => {
+    // CodeQL js/incomplete-sanitization, HIGH, on the line above: escaping spaces with a
+    // backslash while leaving backslashes alone is an INCOMPLETE escape. Not theoretical
+    // here -- `esc back\\slash space.md` escaped for spaces alone reads back through the
+    // guard's lexer as `esc back slash space.md`, which does not exist, and the guard then
+    // fails CLOSED on a file it never found.
+    //
+    // So this asserts code 0 on a CLEAN file, not code 2 on a planted one. Under the
+    // incomplete escape the guard still exits 2 -- just for the wrong reason -- so a
+    // "blocked" assertion would have passed either way. That is rule 5 against my own
+    // tests for the third time in this file: only a clean file tells "parsed and scanned"
+    // apart from "could not read".
+    const p = join(dir, 'esc back\\slash space.md');
+    writeFileSync(p, 'nothing secret here\n');
+    const r = run(`gh pr create --title t --body-file ${shEscape(p)}`);
+    expect(r.code).toBe(0);
+    expect(r.stderr).not.toMatch(/could not be read/i);
   });
 
   it('still ignores a flag NAME inside quoted prose (the fix must not undo this)', () => {

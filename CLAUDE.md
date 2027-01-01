@@ -102,6 +102,15 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   not blocked: it is public by design and ships in browser bundles.
 >   **Three controls recognising the old format is not three controls.** They were not
 >   independent — one prefix list and one scanner — and nothing said so out loud.
+>   **CodeQL is the one control on this repo that is NOT gitleaks-shaped, and it paid for
+>   itself on 2027-01-01**: it alone flagged an incomplete backslash escape (HIGH,
+>   `js/incomplete-sanitization`) in this guard's own test helper, which escaped spaces in
+>   a path and left backslashes alone. A path containing one therefore resolved to a file
+>   that does not exist, so the test pinning the escape fix was passing on a fail-CLOSED
+>   read rather than on the parse it claimed to measure — green for the wrong reason, in
+>   the test written to measure exactly that distinction. Neither Strix nor the three
+>   secret controls saw it, because none of them reads code for this class. A second
+>   scanner of a DIFFERENT shape is worth more than a third of the same shape.
 >   **It reads every content source as of 2027-01-01, and read one before.** Recognising
 >   a shape only helps where the guard LOOKS, and it looked at the command text plus
 >   `--body-file` alone. `gh release create --notes-file`, a positional `gh gist create`
