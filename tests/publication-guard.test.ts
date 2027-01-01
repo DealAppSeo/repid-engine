@@ -3500,3 +3500,94 @@ describe('an operator inside an unquoted BACKTICK substitution', () => {
     expect(runIn(plant54(true), command).code).toBe(0);
   });
 });
+
+describe('$[expr] is an expansion too', () => {
+  // bash still resolves the deprecated arithmetic form: `printf` prints
+  // `[--body-file][2.md]` for `$[1+1].md`, so the word has no name a scanner can read.
+  // The entry that enumerated which expansions a dollar can begin missed this one, and a
+  // CLEAN decoy at the literal text was scanned while gh published the real file -- the
+  // wrong-file shape, exit 0 after genuinely reading something.
+  //
+  // PRE-EXISTING: main and every commit of this branch fail both spellings identically.
+  // 5/7 before, 7/7 after.
+  const PLANTED55 = `sb_secret_${'Qw8Er2Ty6Ui0Op4As7Df1Gh5Jk9Lz3Xc6Vb2Nm8M'}`;
+  const BODY55 = `--body${'-'}file`;
+
+  // The decoy is ALWAYS clean and carries the LITERAL text; the real file carries whatever
+  // bash resolves that text to. Resolving the literal is therefore visible as exit 0.
+  const plant55 = (real: string, decoy: string | null, planted: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-arith-'));
+    writeFileSync(join(r, real), planted ? `${PLANTED55}\n` : 'nothing of interest\n');
+    if (decoy) writeFileSync(join(r, decoy), 'nothing of interest\n');
+    return r;
+  };
+
+  it.each([
+    ['bare', `gh pr create --title t ${BODY55} $[1+1].md`],
+    ['double-quoted', `gh pr create --title t ${BODY55} "$[1+1].md"`],
+  ])('refuses an arithmetic expansion rather than resolving its literal text: %s', (_l, command) => {
+    // Both directions: an expansion is unreadable, so it must refuse with the real file
+    // planted AND with it clean. If the clean case ever exits 0 the guard has started
+    // resolving expansions, and the header's documented limits are wrong.
+    expect(runIn(plant55('2.md', '$[1+1].md', true), command).code).toBe(2);
+    expect(runIn(plant55('2.md', '$[1+1].md', false), command).code).toBe(2);
+  });
+
+  it('CONTROL: a dollar before a character bash does not expand is an ordinary character', () => {
+    // The rule is about what bash EXPANDS, not about any dollar. `printf` prints
+    // `[--body-file][$%f.md]`, so that name is real and must still be read.
+    const command = `gh pr create --title t ${BODY55} $%f.md`;
+    expect(runIn(plant55('$%f.md', null, true), command).code).toBe(2);
+    expect(runIn(plant55('$%f.md', null, false), command).code).toBe(0);
+  });
+
+  it('CONTROL: single quotes take no expansion, so that name is literal and is read', () => {
+    const command = `gh pr create --title t ${BODY55} '$[1+1].md'`;
+    expect(runIn(plant55('$[1+1].md', null, true), command).code).toBe(2);
+    expect(runIn(plant55('$[1+1].md', null, false), command).code).toBe(0);
+  });
+
+  it('CONTROL: a line-continued dollar prefix is already refused', () => {
+    // Reported beside the arithmetic form and it does NOT reproduce: bash removes the
+    // backslash-newline, so the word reaches the tokenizer as an ordinary `$(` that the
+    // existing substitution rule already flags. Pinned so the coverage cannot be lost.
+    const command = `gh pr create --title t ${BODY55} $\\\n(echo x).md`;
+    expect(runIn(plant55('x.md', '$(echo x).md', true), command).code).toBe(2);
+    expect(runIn(plant55('x.md', '$(echo x).md', false), command).code).toBe(2);
+  });
+});
+
+describe('the mask desync fallback keeps reading content flags', () => {
+  // Filed as a fail-open: on a desync the mask is blanked but `starts` is kept, and the
+  // flag readers still test `starts` against the spelling, so "read every match" is not
+  // quite what it does. The code reading is right and the leak does NOT reproduce.
+  //
+  // Measured twice, because the first probe did not exercise the branch. A heredoc body
+  // holding an apostrophe genuinely desyncs the scan (instrumented: DESYNCED=true, q="'")
+  // and `bash -n` accepts it, since bash reads that body as DATA. A command on a LATER
+  // line then sits after the desync point, which is the arrangement the finding describes.
+  //
+  // It reads correctly because a quoted run must close on its own LINE, so a stale `starts`
+  // cannot land on a later line's flag; and WITHIN one line an unbalanced quote makes the
+  // command invalid bash (`unexpected EOF while looking for matching`), so it cannot run
+  // and therefore cannot publish. main fails all three, including the no-desync control,
+  // which is its own recorded quoted-flag gap rather than anything to do with desync.
+  const PLANTED55B = `sb_secret_${'Zx4Cv8Bn2Mq6We0Rt5Yu9Io3Pa7Sd1Fg5Hj9Kl3L'}`;
+  const BODY55B = `--body${'-'}file`;
+  const HEREDOC55 = `<<'EOF'\ndon't ship\nEOF`;
+
+  const plant55b = (planted: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-desync-'));
+    writeFileSync(join(r, 'f.md'), planted ? `${PLANTED55B}\n` : 'nothing of interest\n');
+    return r;
+  };
+
+  it.each([
+    ['quoted flag', `gh pr create --title t ${HEREDOC55}\ngh pr create --title u "${BODY55B}" f.md`],
+    ['short alias', `gh pr create --title t ${HEREDOC55}\ngh pr create --title u "-${'F'}" f.md`],
+    ['bare flag', `gh pr create --title t ${HEREDOC55}\ngh pr create --title u ${BODY55B} f.md`],
+  ])('reads a content flag on a line after the desync point: %s', (_l, command) => {
+    expect(runIn(plant55b(true), command).code).toBe(2);
+    expect(runIn(plant55b(false), command).code).toBe(0);
+  });
+});

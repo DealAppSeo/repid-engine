@@ -1428,8 +1428,18 @@ function shellWord(token) {
     //
     // Inside SINGLE quotes bash expands nothing, and that includes an ANSI-C run, so those
     // names stay literal and are still read -- the control that decides this fix.
+    //
+    // `[` IS IN THIS CLASS BECAUSE `$[expr]` IS AN EXPANSION TOO [MEASURED 2027-01-01, gh
+    // 2.89.0 and bash, filed by review]. It is the deprecated arithmetic form and bash
+    // still resolves it -- `printf` prints `[--body-file][2.md]` for `$[1+1].md` -- so the
+    // word has no name a scanner can read. Left out, the literal text was resolved and a
+    // clean decoy of exactly that name was scanned while gh published the real file: the
+    // wrong-file shape, exit 0 after genuinely reading something. The entry above
+    // enumerated the expansions a dollar can begin and missed this one, which is the same
+    // defect it records one spelling along. PRE-EXISTING -- main and every commit of this
+    // branch fail it identically.
     if ((q === null || q === '"') && ch === '$' && i + 1 < token.length
-        && /[A-Za-z0-9_{$!?*@#-]/.test(token[i + 1] ?? '')) hasSubst = true;
+        && /[A-Za-z0-9_{[$!?*@#-]/.test(token[i + 1] ?? '')) hasSubst = true;
     if (q === null && ch === '$' && token[i + 1] === '(') substDelta += 1;
     else if (q === null && ch === ')') substDelta -= 1;
     if (q === null && ch === '`') backticks += 1;

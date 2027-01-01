@@ -1343,6 +1343,44 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   3/11 on main and on every commit of this branch, 9/11 after the table, 11/11 after both.
 >   Red-first 6 and 3 by mechanism; of the 12 new assertions 9 discriminate and 3 are controls.
 >   473 guard tests.
+>   **THE ENUMERATION OF WHAT A DOLLAR CAN BEGIN MISSED ONE SPELLING, WHICH IS THE DEFECT
+>   IT RECORDS ONE LEVEL IN** [MEASURED 2027-01-01, filed by review]. `$[expr]` is bash's
+>   deprecated arithmetic expansion and bash still resolves it -- `printf` prints
+>   `[--body-file][2.md]` for `$[1+1].md` -- so the word has no name a scanner can read. The
+>   commit above widened `shellWord` to flag the PID, named and braced variables and the
+>   special parameters, and its character class left out `[`: the literal text was resolved,
+>   and a CLEAN decoy of exactly that name beside the real file was scanned while gh
+>   published the secret. **Exit 0 after genuinely reading a file: the wrong-file shape, for
+>   the seventh time here.** PRE-EXISTING -- main and every commit of this branch fail both
+>   spellings identically, 5/7 before and 7/7 after. **An enumeration is a list, and a list
+>   of expansions goes stale exactly like a list of flags or of subcommands.** The controls
+>   are what keep the one-character fix honest: a dollar before a character bash does NOT
+>   expand stays an ordinary name and is still read, and a single-quoted `$[1+1].md` is
+>   literal, because the rule is about what bash expands and not about any dollar.
+>   **THE SAME REPORT'S OTHER TWO FINDINGS DO NOT REPRODUCE, AND THE SECOND TOOK TWO PROBES
+>   TO SAY SO HONESTLY.** A line-continued dollar prefix was filed beside the arithmetic
+>   form: bash removes the backslash-newline, so the word arrives as an ordinary `$(` that
+>   the existing substitution rule already flags, in both directions, on every commit here.
+>   Pinned as a control so the coverage cannot be lost quietly.
+>   The desync fallback finding was right about the CODE and wrong about the outcome. On a
+>   desync the mask is blanked but `starts` is kept, and the flag readers still test `starts`
+>   against the spelling -- so "read every match" is not quite what the fallback does. **My
+>   first probe of it measured nothing**: its heredoc case put the flag BEFORE the desync
+>   point, where `starts` is accurate anyway. Instrumenting the branch (`DESYNCED=true`,
+>   `q="'"`) and then reproducing the arrangement the report actually describes -- a command
+>   on a LATER line, after a heredoc body whose apostrophe desyncs the scan, which `bash -n`
+>   accepts because bash reads that body as DATA -- it still reads the flag in all three
+>   spellings. It holds for a reason rather than by luck: a quoted run must close on its own
+>   LINE, so a stale `starts` cannot land on a later line's flag, and WITHIN one line an
+>   unbalanced quote makes the command invalid bash, so it cannot run and cannot publish.
+>   **Checking the shell is what separates a gap from invalid usage, for the fifth time on
+>   this file**, and instrumenting the branch is what separated a refutation from a probe
+>   that never entered it. main fails all three of those, its no-desync CONTROL included,
+>   which is main's own recorded quoted-flag gap and nothing to do with desync -- so
+>   reporting the comparison as "main 1/4, here 4/4" without that control would have credited
+>   this branch for fixing something the probe never tested.
+>   Red-first 2 of 8 new assertions; the other 6 are controls, a count taken rather than
+>   assumed. 481 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
