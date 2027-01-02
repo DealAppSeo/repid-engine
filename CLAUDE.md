@@ -2388,6 +2388,28 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   the single-command positional, which would catch it over-correcting into always taking
 >   the last record. Red-first **4 of 6** new assertions by name; both controls green.
 >   800 guard tests.
+>   **A FIX REACHED A SPELLING ITS OWN TESTS NEVER NAMED, AND NOTHING HELD IT** [MEASURED
+>   2027-01-02, no code change]. bash truncates an ANSI-C string at a NUL, so
+>   `--json$'\0zzz'` reaches the CLI as exactly the flag -- `od` shows six bytes -- with
+>   arbitrary text hidden behind the NUL that no contiguous match would find. The
+>   glued-expansion fix two commits ago widened that lookahead to accept `$`, and ANSI-C
+>   quoting begins with the same character, so all three spellings refuse: **3/3 here, 0/3
+>   on the commit before it and 0/3 on main.** Its own tests covered `$E`, `${E}`,
+>   `$(echo)`, a backtick and `$$`, and named none of these. **Coverage a change reaches
+>   past its own case list is exactly the coverage that disappears quietly** -- this file
+>   records losing it twice -- so it is pinned rather than left as a side effect nobody
+>   knows is load-bearing.
+>   **FOUND BY PROBING WHAT A REVIEWER SAID IT WAS PROBING, FOR THE EIGHTH TIME.** Review
+>   77's status line read "probing ANSI-C NUL-truncated suffixes that may bypass stdin-flag
+>   detection" while its filed list was still review 76's, two commits stale, naming the
+>   shadowing and glued-expansion items this branch had already closed. *A ticker is not a
+>   report, and the shape it names may never reach one.*
+>   The controls are what make the three assertions a measurement: the BARE flag refuses
+>   too, so a guard that simply refused every `--json` would score the same, and a LITERAL
+>   suffix must still be allowed, because bash passes `--jsonzzz`, which the CLI reads as an
+>   unknown flag that takes nothing from standard input -- refusing it would be the
+>   cry-wolf failure. Red-first 3 of 5 new assertions by name; the other 2 are those
+>   controls. 805 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

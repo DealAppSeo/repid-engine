@@ -6033,3 +6033,55 @@ describe('a synthetic unresolved-noun entry must not shadow a real record', () =
     expect(withFile(`${G} gist create f.md`, true)).toBe(2);
   });
 });
+
+describe('a NUL-truncated ANSI-C suffix on a stdin flag', () => {
+  // COVERAGE THE PREVIOUS COMMIT REACHED PAST ITS OWN CASE LIST [MEASURED 2027-01-02].
+  // bash truncates an ANSI-C string at a NUL, so `--json$'\0zzz'` reaches the CLI as
+  // exactly `--json` -- od shows six bytes, `--json` -- with arbitrary text hidden behind
+  // the NUL that no contiguous match would find.
+  //
+  // The glued-expansion fix widened the lookahead to accept `$`, and ANSI-C quoting begins
+  // with that same character, so all three spellings refuse. Its own tests covered `$E`,
+  // `${E}`, `$(echo)`, a backtick and `$$` and named NONE of these. 3/3 here, 0/3 on the
+  // commit before it and 0/3 on main.
+  //
+  // Pinned because coverage a change reaches past its case list is exactly the coverage
+  // that disappears quietly: nothing in the suite held these until now. Found by probing
+  // what a reviewer's status line said it was probing, which is the eighth time that has
+  // paid on this file.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const WF = `${'g'}${'h'} workflow run wf.yml`;
+  const J = `--${'json'}`;
+  const D = '$';
+
+  const withFile = (command: string, plant: boolean): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-nul-'));
+    try {
+      writeFileSync(join(dir, 'wf.yml'), plant ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['an octal NUL', `echo s | ${WF} ${J}${D}'\\0zzz'`],
+    ['a hex NUL', `echo s | ${WF} ${J}${D}'\\x00zzz'`],
+    ['a NUL with a bare suffix', `echo s | ${WF} ${J}${D}'\\0'x`],
+  ])('refuses %s', (_label, command) => {
+    // The stdin refusal holds whatever the file says -- the hook cannot read piped content
+    // at all -- so both directions are 2 here, unlike a content-file reader.
+    expect(withFile(command, true)).toBe(2);
+    expect(withFile(command, false)).toBe(2);
+  });
+
+  it('CONTROL: the bare flag refuses, so these cannot be crediting the suffix', () => {
+    expect(withFile(`echo s | ${WF} ${J}`, true)).toBe(2);
+  });
+
+  it('CONTROL: a literal suffix is not the flag, and must still be allowed', () => {
+    // bash passes `--jsonzzz`, which gh reads as an unknown flag and takes nothing from
+    // standard input, so refusing it would be the cry-wolf failure. Green before and after.
+    expect(withFile(`echo s | ${WF} ${J}zzz`, true)).toBe(0);
+  });
+});
