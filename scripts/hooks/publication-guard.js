@@ -2702,7 +2702,22 @@ function gatherText(cmd) {
     // the real file published. PRE-EXISTING -- main fails the same shapes.
     readFlagTokens([], { short: /^-[A-Za-z]*?a=?(.*)$/, label: 'gist file' });
   }
-  for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
+  // ONE JOB PER (row, RECORD), because a row had to choose ONE record and the scan then
+  // ran to the end of the whole command to cover the rest [MEASURED 2027-01-02]. Taking
+  // every record with a real verb index also SUBSUMES the synthetic-shadowing fix this
+  // replaces: a `verbAt: -1` entry is simply not a job, so it can no longer shadow a
+  // resolvable one, and the four cross-boundary shapes stay closed. See the bounded scan
+  // below -- these two halves only work together, measured separately before shipping.
+  const positionalJobs = [];
+  for (const row of POSITIONAL) {
+    for (const c of named) {
+      if (c.noun === row.noun && c.verb === row.verb && c.verbAt !== -1) {
+        positionalJobs.push({ row, at: c.verbAt });
+      }
+    }
+  }
+  for (const { row, at } of positionalJobs) {
+    const { noun, verb, label, skipFirst, splitLabel } = row;
     // PREFER A RECORD THAT CARRIES A REAL VERB INDEX, because a synthetic one shadowed it
     // [MEASURED 2027-01-02, filed by review 76 against the commit that added them]. The
     // noun+verb expansion fix pushes an entry per verb with `verbAt: -1`, deliberately, so
@@ -2723,11 +2738,6 @@ function gatherText(cmd) {
     // synthetic entry and a real record for the same noun cannot coexist. That structural
     // argument is true and was not the reported arrangement. *Reproduce a reported shape
     // as reported before believing a refutation of it.*
-    const hits = named.filter((c) => c.noun === noun && c.verb === verb);
-    const hit = hits.find((c) => c.verbAt !== -1) ?? hits[0];
-    if (!hit) continue;
-    const at = hit.verbAt; // from the same walk the gate used; see ghSubcommands
-    if (at === -1) continue;
     let skipped = 0;
     // pflag's OPTION TERMINATOR: after a bare `--`, every remaining token is a positional,
     // however it is spelt. MEASURED on gh 2.89.0 -- `gh pr list -- -L abc` answers
@@ -2738,7 +2748,20 @@ function gatherText(cmd) {
     // release upload. PRE-EXISTING -- main and every commit of this branch fail the same
     // five shapes. Found in a reviewer's STATUS LINE rather than in a filed finding.
     let afterMarker = false;
-    for (const t of toks.slice(at + 1)) {
+    // STOP AT THIS COMMAND'S BOUNDARY. The scan ran to the end of the WHOLE command, so a
+    // later, unrelated command's file was resolved and scanned: `gh gist create clean.md
+    // && cat secret.md` publishes nothing secret and was REFUSED, in five spellings
+    // [MEASURED 2027-01-02]. PRE-EXISTING -- main and every commit of this branch refuse
+    // the same five -- and it is the cry-wolf cost this header warns about, met by its own
+    // author fourteen times this session, every one a later command naming a repo file.
+    //
+    // `endsCommandAt` is the predicate the gate and the verb walk already share, so a
+    // quoted or escaped delimiter is an argument and a substitution interior is not this
+    // command's syntax. Bounding ALONE would be a FAIL-OPEN -- the second of two publishes
+    // was only ever read by the over-read -- which is why the job list above is the other
+    // half and neither shipped without it.
+    const spanEnd = toks.findIndex((t, i) => i > at && endsCommandAt(unqToks, toks, i));
+    for (const t of toks.slice(at + 1, spanEnd === -1 ? toks.length : spanEnd)) {
       // UNQUOTE BEFORE COMPARING, exactly as the stdin branch below already does:
       // `"--"`, `'--'` and `\-\-` are all bash's option terminator, and comparing the
       // RAW token missed every one. MEASURED 2027-01-02: the marker went unrecognised,

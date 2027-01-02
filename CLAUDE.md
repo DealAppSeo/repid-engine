@@ -2410,6 +2410,43 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   unknown flag that takes nothing from standard input -- refusing it would be the
 >   cry-wolf failure. Red-first 3 of 5 new assertions by name; the other 2 are those
 >   controls. 805 guard tests.
+>   **THE REPORTED SHAPE DID NOT REPRODUCE, AND ASKING WHY IT DID NOT FOUND THE CRY-WOLF
+>   COST THIS GUARD HAS BEEN PAYING ALL SESSION** [MEASURED 2027-01-02]. Review 78's status
+>   line said it was probing whether positional-hit selection skips an earlier publish. It
+>   does not -- two publishes in one command line score 8/8 on HEAD, on the previous commit
+>   and on main. But the reader takes ONE record per row, so the second publish should not
+>   have been read at all, and it was: the scan ran `toks.slice(at + 1)`, to the end of the
+>   WHOLE command. **Coverage by accident, for the fourth time on this file -- and this
+>   time the accident had a cost on the other side of the ledger.** A publish of a CLEAN
+>   file followed by a command that merely READS a secret file publishes nothing secret and
+>   was **REFUSED in five spellings**. PRE-EXISTING: main and every commit of this branch
+>   refuse the same five. That is the cry-wolf failure this header warns about, and it is
+>   the mechanism behind **every one of the fourteen times the guard refused its own author
+>   this session** -- each was a later command in the same line naming a repo file. Fourteen
+>   measurements of one defect were recorded as anecdotes because nobody asked what they had
+>   in common.
+>   **A NEW ANSWER TO "RUN EACH HALF": ONE HALF ALONE IS A NET HARM.** Bounding the scan at
+>   the command boundary alone gives **0 false blocks and 1 FAIL-OPEN** -- the second of two
+>   publishes was only ever read by the over-read. One job per (row, record) alone gives
+>   **0 fail-opens and all 5 refusals still there**. Together, 0 and 0. So the obvious
+>   single fix trades five refusals for a leak, in the direction this file calls wrong, and
+>   only running it said so. Previous answers were both, neither, one-depends-on-the-other,
+>   strictly disjoint (four times) and one half pure surface area; *a half that makes the
+>   guard worse on its own* is new.
+>   **AND THE JOB LIST SUBSUMES THE PREVIOUS COMMIT'S FIX.** A `verbAt: -1` record is simply
+>   not a job, so a synthetic entry can no longer shadow a resolvable one and the `find`
+>   that chose between them is gone -- round 87's four cross-boundary shapes stay closed,
+>   proved by its own tests staying green rather than by a new probe. **A fix that deletes
+>   the question is better than one that answers it**, which this file has now reached three
+>   commits running.
+>   **MY OWN PROBE READ EXIT 1 ON EVERY CASE AND I NEARLY READ IT AS A CRASH IN THE FIX.**
+>   It takes a guard path in `argv[2]` and I called it without one, so it ran `node
+>   undefined`. **The tell is the clean controls failing too** -- third occurrence of this
+>   exact instrument error on this file, and the third time the controls are what separated
+>   a broken instrument from a broken guard.
+>   Red-first **5 of 8** new assertions by name against the base; the two-publish pair stays
+>   green there and goes red under the bounded-alone variant, which is what makes the
+>   rejection of that variant a measurement. 813 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

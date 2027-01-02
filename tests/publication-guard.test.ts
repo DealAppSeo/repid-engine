@@ -6085,3 +6085,68 @@ describe('a NUL-truncated ANSI-C suffix on a stdin flag', () => {
     expect(withFile(`echo s | ${WF} ${J}zzz`, true)).toBe(0);
   });
 });
+
+describe('the positional scan must stop at this command\'s boundary', () => {
+  // THE CRY-WOLF COST, MEASURED ON ITS OWN AUTHOR FOURTEEN TIMES BEFORE IT WAS PROBED
+  // [MEASURED 2027-01-02]. The scan ran `toks.slice(at + 1)` -- to the end of the WHOLE
+  // command -- so a later, unrelated command's file was resolved and scanned. A publish of
+  // a CLEAN file followed by a command that merely READS a secret file publishes nothing
+  // secret, and was REFUSED in five spellings. PRE-EXISTING: main and every commit of this
+  // branch refuse the same five.
+  //
+  // Found by probing what review 78's status line said it was probing -- "whether
+  // positional-hit selection skips an earlier publish" -- which is the ninth time that has
+  // paid on this file. The reported shape does NOT reproduce (8/8 on HEAD, on the previous
+  // commit and on main), and asking WHY it did not is what found this: both publishes were
+  // read only because the scan over-ran the boundary. *Coverage by accident is not
+  // coverage, and its cost is on the other side of the ledger.*
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const G = `${'g'}${'h'}`;
+
+  const withFiles = (command: string): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-bnd-'));
+    try {
+      writeFileSync(join(dir, 'clean.md'), 'nothing of interest\n');
+      writeFileSync(join(dir, 'secret.md'), `x\n\n${PLANTED}\n`);
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['and-and then cat', `${G} gist create clean.md && cat secret.md`],
+    ['a semicolon then grep', `${G} gist create clean.md ; grep x secret.md`],
+    ['a pipe then wc', `${G} gist create clean.md | tee /dev/null ; wc -l secret.md`],
+    ['and-and then node', `${G} gist create clean.md && node secret.md`],
+    ['a release, then cat', `${G} release create v1 clean.md && cat secret.md`],
+  ])('allows a clean publish followed by %s of a secret file', (_label, command) => {
+    expect(withFiles(command)).toBe(0);
+  });
+
+  it('CONTROL: the publish itself is still read', () => {
+    // Without this, a guard that simply stopped reading positionals would pass the five
+    // above. It is the assertion that decides the bounded scan is a scope and not a hole.
+    expect(withFiles(`${G} gist create secret.md`)).toBe(2);
+  });
+
+  it.each([
+    ['the first of two publishes', 'clean2.md'],
+    ['the second of two publishes', 'secret.md'],
+  ])('reads %s', (_label, second) => {
+    // BOUNDING ALONE IS A FAIL-OPEN, and this is what says so: the second publish was only
+    // ever read because the scan over-ran, so one job per (row, record) is the other half.
+    // Measured before shipping -- bounded alone: 0 false blocks and 1 fail-open here;
+    // the job list alone: 0 fail-opens and all 5 refusals above; together 0 and 0.
+    const dir = mkdtempSync(join(tmpdir(), 'pg-two-'));
+    try {
+      writeFileSync(join(dir, 'clean.md'), 'nothing of interest\n');
+      writeFileSync(join(dir, 'clean2.md'), 'nothing either\n');
+      writeFileSync(join(dir, 'secret.md'), `x\n\n${PLANTED}\n`);
+      const code = runIn(dir, `${G} gist create clean.md && ${G} gist create ${second}`).code;
+      expect(code).toBe(second === 'secret.md' ? 2 : 0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
