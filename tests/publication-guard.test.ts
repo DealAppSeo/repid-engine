@@ -4947,3 +4947,98 @@ describe('gh api: a read is a read and content outranks the method', () => {
     expect(withFile(false, command)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// pflag's SHORT-FLAG RULES REACHED `-F` AND NOT ITS `gist edit` SIBLING, AND THE OPTION
+// TERMINATOR WAS COMPARED RAW [MEASURED 2027-01-02, gh 2.89.0, filed by review].
+//
+// Three one-token defects, two mechanisms, both already solved elsewhere in this file:
+//
+//  * the short `-a` letter run was GREEDY and kept pflag's `=`. Its `-F` sibling was given
+//    the lazy run and the `=?` two hundred lines up; the rule never travelled. So
+//    `-aXaY.md` resolved `Y.md` where gh reads `XaY.md`, and `-a=f.md` resolved `=f.md`.
+//  * the option terminator was compared as the RAW token, so `"--"`, `'--'` and `\-\-`
+//    were not recognised and the dash-skip stepped over the dash-named file -- the exact
+//    anchoring mistake fixed one branch below, in the same loop, in the same commit.
+//
+// PRE-EXISTING for the readers (main fails them identically) and an INCOMPLETE FIX for the
+// terminator: main fails the BARE spelling too, so the commit that added the loop fixed one
+// spelling and left three. The bare control below is what tells those two apart.
+//
+// THE REVIEW'S QUALIFIER WAS LOAD-BEARING. It named the ANSI-C-activated reader, and the
+// plain spelling BLOCKS -- but only because the raw text holds `-a` contiguously for the
+// regex reader, whose separator class already eats the `=`. A hex escape or split runs
+// leave no contiguous literal, the token reader is the only path, and both fail open. A
+// probe of the plain spelling alone would have refuted a real finding, which is why the
+// contiguous spellings below are labelled as blocking by the OTHER reader.
+// ---------------------------------------------------------------------------
+describe("pflag's short-flag rules and the option terminator", () => {
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const GIST_ID = '0123456789abcdef0123456789abcdef';
+  const A = String.fromCharCode(0x61); // the flag letter, so this file holds no live spelling
+
+  // `real` is the file gh publishes; `decoy` is the clean file a mis-parse resolves instead.
+  const withFiles = (real: string, decoy: string | null, planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-pflag-'));
+    writeFileSync(join(dir, real), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+    if (decoy) writeFileSync(join(dir, decoy), 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    // A cluster's value is the WHOLE remainder after the first value-taking letter.
+    ['a greedy letter run', `gh gist edit ${GIST_ID} -${A}XaY.md`, 'XaY.md', 'Y.md'],
+    ['a greedy run behind a cluster', `gh gist edit ${GIST_ID} -d${A}XaY.md`, 'XaY.md', 'Y.md'],
+    // pflag consumes a following `=` as a separator, so the value is what follows it.
+    ['an `=` separator, hex-escaped flag', `gh gist edit ${GIST_ID} $'-\\x61'=k.md`, 'k.md', '=k.md'],
+    ['an `=` separator, split runs', `gh gist edit ${GIST_ID} $'-'$'${A}'=m.md`, 'm.md', '=m.md'],
+  ])('reads the file gh reads, not a decoy, for %s', (_label, command, real, decoy) => {
+    expect(withFiles(real, decoy, true, command)).toBe(2);
+    expect(withFiles(real, decoy, false, command)).toBe(0);
+  });
+
+  it.each([
+    ['double-quoted', `gh gist create "--" -s1.md`, '-s1.md'],
+    ['single-quoted', `gh gist create '--' -s2.md`, '-s2.md'],
+    ['escaped', `gh gist create \\-\\- -s3.md`, '-s3.md'],
+    ['before a release asset', `gh release create v1 "--" -s4.md`, '-s4.md'],
+  ])('recognises the option terminator when it is %s', (_label, command, real) => {
+    expect(withFiles(real, null, true, command)).toBe(2);
+    expect(withFiles(real, null, false, command)).toBe(0);
+  });
+
+  it('CONTROL: the bare terminator still works, which is what makes the above an incomplete fix and not a regression', () => {
+    // main fails THIS too, so the commit that added the loop fixed one spelling of four.
+    expect(withFiles('-s5.md', null, true, `gh gist create -- -s5.md`)).toBe(2);
+    expect(withFiles('-s5.md', null, false, `gh gist create -- -s5.md`)).toBe(0);
+  });
+
+  it.each([
+    ['a space-separated value', `gh gist edit ${GIST_ID} -${A} h.md`, 'h.md'],
+    ['the long spelling', `gh gist edit ${GIST_ID} --add i.md`, 'i.md'],
+    ['an ANSI-C flag with a space-separated value', `gh gist edit ${GIST_ID} $'-${A}' n.md`, 'n.md'],
+  ])('CONTROL: %s is unaffected', (_label, command, real) => {
+    expect(withFiles(real, null, true, command)).toBe(2);
+  });
+
+  it.each([
+    ['the plain spelling', `gh gist edit ${GIST_ID} -${A}=p.md`, 'p.md', '=p.md'],
+    ['a contiguous ANSI-C flag', `gh gist edit ${GIST_ID} $'-${A}'=f.md`, 'f.md', '=f.md'],
+  ])('CONTROL: %s blocks by the REGEX reader, not the one under test', (_label, command, real, decoy) => {
+    // These stay green with the fix reverted: the regex reader's separator class already
+    // eats the `=` wherever the raw text holds the flag contiguously. Labelled rather than
+    // counted, because coverage that depends on a second reader is not coverage -- it
+    // disappears the moment that reader is scoped differently.
+    expect(withFiles(real, decoy, true, command)).toBe(2);
+    expect(withFiles(real, decoy, false, command)).toBe(0);
+  });
+
+  it('CRY-WOLF: a gist READ opens no file beside it', () => {
+    expect(withFiles('j.md', null, true, `gh gist list`)).toBe(0);
+    expect(withFiles('q.md', null, true, `gh gist view ${GIST_ID}`)).toBe(0);
+  });
+});

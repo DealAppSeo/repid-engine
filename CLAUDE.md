@@ -1896,6 +1896,43 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   with the registry suite, full suite 15,352 passed and 0 failures. Of main's tests exactly one
 >   is absent by intent -- its limit-3 row, replaced by the closure version carrying main's four
 >   shapes -- and none of this branch's are.
+>   **THE SHORT-FLAG RULES REACHED `-F` AND NOT ITS `gist edit` SIBLING, AND THE OPTION
+>   TERMINATOR WAS COMPARED RAW** [MEASURED 2027-01-02, gh 2.89.0, filed by review]. Three
+>   one-token defects, and every rule they needed was already written down in this same file.
+>   The short `-a` letter run was GREEDY and kept pflag's `=`: its `-F` sibling was given the
+>   lazy run and the `=?` two hundred lines up, and the rule never travelled, so `-aXaY.md`
+>   resolved `Y.md` where gh reads `XaY.md`. And the option terminator was compared as the RAW
+>   token, so `"--"`, `'--'` and `\-\-` went unrecognised, the dash-skip stepped over the
+>   dash-named file, and a planted key published at **exit 0** in four shapes -- **the same
+>   anchoring mistake fixed one branch below, in the same loop, in the same commit**, whose
+>   comment names it. The house defect for the eighth time, twice in one report.
+>   **The readers are PRE-EXISTING and the terminator is an INCOMPLETE FIX, and one control
+>   tells them apart.** main fails the reader shapes identically; it also fails the BARE
+>   terminator, so the commit that added that loop fixed one spelling of four rather than
+>   breaking three. Both flattering readings were available, and only running main refused them.
+>   **THE REVIEW'S QUALIFIER WAS THE LOAD-BEARING WORD, FOR THE SECOND TIME RUNNING.** It named
+>   the ANSI-C-activated reader. The plain spelling BLOCKS -- but only because the raw text
+>   holds the flag contiguously for the REGEX reader, whose separator class already eats the
+>   `=`. A hex escape or split runs leave no contiguous literal, the token reader is the only
+>   path, and both fail open. **A probe of the plain spelling alone would have refuted a real
+>   finding**, which is exactly how the `-F` half of this same class was nearly dismissed an
+>   hour earlier. Coverage that depends on a second reader getting it right is not coverage,
+>   and the contiguous spellings are pinned as controls saying so rather than counted.
+>   **STRICTLY DISJOINT HALVES, for the third time.** Reader alone: 8/12 and 7/7, every
+>   terminator shape still open. Marker alone: 9/12 and 5/7, every reader shape still open.
+>   Together 12/12 and 7/7. The suite agrees by name -- reverting both turns 8 red, the reader
+>   half leaves 4, the marker half the other 4 -- so neither half covers the other's shapes.
+>   *Run each half: the answer has now been both, neither, one-depends-on-the-other, strictly
+>   disjoint (three times), and one half pure surface area.*
+>   **AND THE SWEEP'S OWN SUMMARY LINE WAS A NEW INSTRUMENT ERROR.** Counting `^>` lines in the
+>   before/after diff printed 12 and reads like twelve regressions; the `>` side is the AFTER
+>   side, so those twelve lines ARE the fixes. The honest reading is the hunks themselves: 70
+>   probes, whole outputs diffed entire, only this round's probe and one temp-directory name.
+>   **A count is not a reading** -- fifth instrument error on this file's sweep, and the first
+>   where the number was not merely misattributed but inverted.
+>   Red-first 8 of 15 new assertions, 4 per half; the other 7 are controls, two of them
+>   labelled as blocking by the regex reader rather than by the reader under test. 670 guard
+>   tests, full suite 15,367 passed and 0 failures.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

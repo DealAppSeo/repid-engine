@@ -2486,8 +2486,14 @@ function gatherText(cmd) {
   // the one the field reader already uses, lookbehind boundary included, so a quoted
   // flag still reaches the quoted-run filter.
   if (named.some((c) => c.noun === 'gist' && c.verb === 'edit')) {
-    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*a`, 'gist file', '[=\\s]*');
-    readFlagTokens([], { short: /^-[A-Za-z]*a(.*)$/, label: 'gist file' });
+    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*?a`, 'gist file', '[=\\s]*');
+    // pflag gives a cluster's value to the FIRST value-taking flag and consumes a
+    // following `=` as a separator, so the letter run is LAZY and the `=` is eaten --
+    // the rule its `-F` sibling was given two hundred lines up, which never reached
+    // here. MEASURED 2027-01-02: greedy cut `-aXaY.md` to `Y.md` (gh reads `XaY.md`)
+    // and kept the `=` of `-a=f.md`, so a clean decoy of that name was scanned while
+    // the real file published. PRE-EXISTING -- main fails the same shapes.
+    readFlagTokens([], { short: /^-[A-Za-z]*?a=?(.*)$/, label: 'gist file' });
   }
   for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
     const hit = named.find((c) => c.noun === noun && c.verb === verb);
@@ -2505,7 +2511,15 @@ function gatherText(cmd) {
     // five shapes. Found in a reviewer's STATUS LINE rather than in a filed finding.
     let afterMarker = false;
     for (const t of toks.slice(at + 1)) {
-      if (!afterMarker && t === '--') {
+      // UNQUOTE BEFORE COMPARING, exactly as the stdin branch below already does:
+      // `"--"`, `'--'` and `\-\-` are all bash's option terminator, and comparing the
+      // RAW token missed every one. MEASURED 2027-01-02: the marker went unrecognised,
+      // the dash-skip then stepped over the dash-named file, and a planted key published
+      // at exit 0 in four shapes. An INCOMPLETE FIX of the commit that added this loop,
+      // not a regression -- main fails the BARE spelling too, which is the control that
+      // tells those apart. Same anchoring mistake as the branch below, in the same loop,
+      // in the same commit: sharing a rule is not sharing its history.
+      if (!afterMarker && unquote(t) === '--') {
         // The marker itself is syntax: not a positional, so it must not consume a skipFirst
         // slot (a release tag) and must not be resolved as a path.
         afterMarker = true;
