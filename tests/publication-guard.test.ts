@@ -5980,3 +5980,56 @@ describe('an expansion glued to a stdin flag', () => {
     expect(withFiles(`echo s | ${'gh'} gist create -f$(echo)x.txt`, true)).toBe(2);
   });
 });
+
+describe('a synthetic unresolved-noun entry must not shadow a real record', () => {
+  // MY OWN REGRESSION, filed by review 76 against the commit that added those entries
+  // [MEASURED 2027-01-02]. The noun+verb expansion fix pushes an entry per verb with
+  // `verbAt: -1`, deliberately, so the positional reader gets no slot. This reader took the
+  // FIRST match and skipped on -1, so a real positional was never opened: the verb search
+  // stops at a shell boundary, so with an unresolved token in the first command and the
+  // real publish in the second, the synthetic entries come first and shadow it.
+  //
+  // An EMPTY expansion leaves the first command as a bare invocation that prints help, so
+  // these are ordinary bash with nothing unusual in them -- printf confirms the second
+  // command's words arrive unchanged. 0/4 on this branch, 4/4 on the commit before the
+  // synthetic entries and 4/4 on main, so a REGRESSION and not a standing gap.
+  //
+  // My first probes reported it as NOT REPRODUCING across twelve shapes, because not one
+  // crossed a command boundary. Without a boundary the verb search from the earlier
+  // position is a SUPERSET of the search from the later one, so a synthetic entry and a
+  // real record for the same noun cannot coexist -- true, and not the reported arrangement.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const G = 'gh';
+
+  const withFile = (command: string, plant: boolean): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-sh87-'));
+    try {
+      writeFileSync(join(dir, 'f.md'), plant ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['and-and', `${G} $(echo) && ${G} gist create f.md`],
+    ['a semicolon', `${G} $(echo) ; ${G} gist create f.md`],
+    ['a pipe', `${G} $(echo) | ${G} gist create f.md`],
+    ['and-and, release asset', `${G} $(echo) && ${G} release create v1 f.md`],
+  ])('reads the real positional past %s', (_label, command) => {
+    expect(withFile(command, true)).toBe(2);
+    expect(withFile(command, false)).toBe(0);
+  });
+
+  it('CONTROL: two resolvable commands were never affected', () => {
+    // Green on every version, so labelled rather than counted: with no unresolved token
+    // there is no synthetic entry to shadow anything.
+    expect(withFile(`${G} pr list && ${G} gist create f.md`, true)).toBe(2);
+  });
+
+  it('CONTROL: the single-command positional still reads', () => {
+    // The assertion that would catch the fix over-correcting into always taking the last
+    // record rather than the first resolvable one.
+    expect(withFile(`${G} gist create f.md`, true)).toBe(2);
+  });
+});

@@ -2361,6 +2361,33 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   and a control pins that, so the fix cannot decay into a blanket prefix match.
 >   Red-first **6 of 8** new assertions by name -- the five shapes and the cost; both
 >   controls green. 794 guard tests.
+>   **A SYNTHETIC RECORD SHADOWED A REAL ONE, AND I NEARLY FILED A REFUTATION FROM TWELVE
+>   SHAPES THAT COULD NOT SHOW IT** [MEASURED 2027-01-02, filed by review 76 against the
+>   commit that added those entries]. Two commits ago the noun+verb expansion fix pushed an
+>   entry per verb with `verbAt: -1`, deliberately, so the positional reader would get no
+>   slot. That reader takes the FIRST match and skips on -1 -- and the verb search stops at a
+>   shell boundary, so with an unresolved token in the first command and the real publish in
+>   the second, the synthetic entries come first and shadow it: the asset was never opened
+>   and a planted key published at **exit 0** in four spellings. An EMPTY expansion leaves
+>   that first command as a bare invocation printing help, so these are ordinary bash.
+>   **A REGRESSION of this branch, and only running the earlier commits says so**: the commit
+>   before the synthetic entries blocks all four, and so does main. 0/4 here, 4/4 after.
+>   **MY FIRST TWO PROBES SAID IT DID NOT REPRODUCE, ACROSS TWELVE SHAPES, AND THEY WERE
+>   RIGHT ABOUT A DIFFERENT ARRANGEMENT.** Not one crossed a command boundary. Without one
+>   the verb search from the earlier position is a SUPERSET of the search from the later one,
+>   so a synthetic entry and a real record for the same noun cannot coexist -- a structural
+>   argument that is true, reusable, and not what was reported. *Reproduce a reported shape
+>   AS REPORTED before believing a refutation of it*, for the sixth time on this file, and
+>   the second where the missing ingredient was the one I had not thought to vary.
+>   **Reading the mechanism is what turned the verdict.** `named.find` plus a `continue` on
+>   -1 is exactly the shadowing the review described, visible in four lines of the reader;
+>   the probes only failed to arrange it. *Take the mechanism from the reviewer and the
+>   arrangement from the code, not from your own case list.*
+>   The fix prefers a record carrying a real verb index and falls back to the first, so the
+>   deliberate no-slot behaviour is kept where there IS no resolvable record. A control pins
+>   the single-command positional, which would catch it over-correcting into always taking
+>   the last record. Red-first **4 of 6** new assertions by name; both controls green.
+>   800 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

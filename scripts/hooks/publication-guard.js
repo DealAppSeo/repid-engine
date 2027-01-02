@@ -2703,7 +2703,28 @@ function gatherText(cmd) {
     readFlagTokens([], { short: /^-[A-Za-z]*?a=?(.*)$/, label: 'gist file' });
   }
   for (const { noun, verb, label, skipFirst, splitLabel } of POSITIONAL) {
-    const hit = named.find((c) => c.noun === noun && c.verb === verb);
+    // PREFER A RECORD THAT CARRIES A REAL VERB INDEX, because a synthetic one shadowed it
+    // [MEASURED 2027-01-02, filed by review 76 against the commit that added them]. The
+    // noun+verb expansion fix pushes an entry per verb with `verbAt: -1`, deliberately, so
+    // this reader gets no slot. Taking the FIRST match then skipped a real positional: the
+    // verb search stops at a shell boundary, so in `gh $(echo) && gh gist create <file>`
+    // -- ordinary bash, and an EMPTY expansion leaves the first command as a bare `gh`,
+    // which prints help -- the unresolved token yields synthetic entries for every noun,
+    // the real record from the SECOND command is pushed after them, and `find` returned
+    // the synthetic one. `verbAt === -1` then `continue`d and the asset was never opened:
+    // a planted key published at exit 0 in four spellings.
+    //
+    // A REGRESSION of this branch, and only running the earlier commits says so: the
+    // commit before the synthetic entries blocks all four, and so does main.
+    //
+    // My own first probes reported this as NOT REPRODUCING across twelve shapes, because
+    // not one of them crossed a command boundary -- and without a boundary the verb search
+    // from the earlier position is a SUPERSET of the search from the later one, so a
+    // synthetic entry and a real record for the same noun cannot coexist. That structural
+    // argument is true and was not the reported arrangement. *Reproduce a reported shape
+    // as reported before believing a refutation of it.*
+    const hits = named.filter((c) => c.noun === noun && c.verb === verb);
+    const hit = hits.find((c) => c.verbAt !== -1) ?? hits[0];
     if (!hit) continue;
     const at = hit.verbAt; // from the same walk the gate used; see ghSubcommands
     if (at === -1) continue;
