@@ -919,6 +919,15 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
     // header and the behaviour cannot drift apart again.
     expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(2);
     expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(2);
+    // MERGED 2027-01-02. The four rows below are main #1670's, which assert exit 0:
+    // it measured a leading `gh api` OR `gh workflow` muting the -F reader, and that is
+    // true of main. On THIS guard all four BLOCK, measured with a clean control each, so
+    // they are kept as blocking assertions rather than as gap pins -- which is exactly
+    // what main's own note in this describe prescribes for a limit that has closed.
+    expect(run(`gh api repos/o/r && gh pr create --title x -F ${secret}`).code).toBe(2);
+    expect(run(`gh api repos/o/r ; gh pr create --title x -F ${secret}`).code).toBe(2);
+    expect(run(`gh workflow run ci.yml && gh pr create --title x -F ${secret}`).code).toBe(2);
+    expect(run(`gh workflow list ; gh pr create --title x -F ${secret}`).code).toBe(2);
   });
 
   // LIMIT 4 — the one deliberate trade rather than a defeat. A bare token may be a
@@ -933,6 +942,36 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
   // The header and this suite must stay in step in BOTH directions: a limit removed
   // from the code without being removed from the header leaves a reader trusting the
   // wrong control, which is the failure this whole section exists to prevent.
+  it.each([
+    ['a backslash escape', String.raw`gh api repos/o/r/issues -X P\\OST -F body=@PLANTED`],
+    ['ANSI-C quoting', String.raw`gh api repos/o/r/issues --method=$'POST' -F body=@PLANTED`],
+    ['adjacent quoted runs', String.raw`gh api repos/o/r/issues "--method"="POST" -F body=@PLANTED`],
+  ])('limit 2 is CLOSED for %s in a method value', (_label, template) => {
+    // MERGED 2027-01-02. main asserts exit 0 on these three, which is true of main: its
+    // `gh api` gate keys on the METHOD. This guard arms on the CONTENT ARGUMENT instead --
+    // gh sends a file-backed field whatever the method -- so all three BLOCK here, measured
+    // with a clean control each (planted=2, clean=0, so it is a real scan and not a blanket
+    // refusal). main's own note in this describe prescribes exactly this: a red limit row
+    // means the limit closed, so correct the header and move the case into the blocking
+    // suites. The plain-POST control below is what keeps that a measurement.
+    const planted = join(dir, 'limit2-body.md');
+    writeFileSync(planted, `x\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    expect(run(template.replace('PLANTED', planted)).code).toBe(2);
+    const cleanFile = join(dir, 'limit2-clean.md');
+    writeFileSync(cleanFile, 'nothing of interest\n');
+    expect(run(template.replace('PLANTED', cleanFile)).code).toBe(0);
+  });
+
+  it('and the ORDINARY spellings of those same flags are closed', () => {
+    // The control that makes the rows above a scope statement rather than an excuse.
+    const planted = join(dir, 'limit2-control.md');
+    writeFileSync(planted, `x\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    const AT = '=@';
+    expect(run(`gh api repos/o/r/issues -X POST -F body${AT}${planted}`).code).toBe(2);
+    expect(run(`gh api repos/o/r/issues --method="POST" -F body${AT}${planted}`).code).toBe(2);
+    expect(run(`gh api repos/o/r/issues -Fbody${AT}${planted}`).code).toBe(2);
+  });
+
   it('the header documents exactly these four limits', () => {
     const src = readFileSync(GUARD, 'utf8');
     // The header is a wrapped block comment, so match on the prose with the comment
@@ -2155,6 +2194,30 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
       rmSync(d, { recursive: true, force: true });
     });
 
+    it('the table is a table, so a new subcommand is a row and not a regex', () => {
+      // Pinned as an EXACT set on purpose, the same argument as this repo's other
+      // ratchets: adding a noun should be a deliberate act with a measurement behind it,
+      // not something that drifts in. When this goes red, the question to answer is
+      // "was that row verified against gh's help?", and then update the list.
+      // UNION 2027-01-02: main pinned eight nouns without `label`; this branch had eight
+      // without `workflow`. Both rows were checked against gh's help -- `gh label create`
+      // takes `-d, --description`, and `gh workflow run` takes `-F` respecting @file --
+      // so the merged table is nine and this pin is updated deliberately, with the reason,
+      // rather than relaxed.
+      expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
+        'api',
+        'gist',
+        'issue',
+        'label',
+        'pr',
+        'project',
+        'release',
+        'repo',
+        'workflow',
+      ]);
+      expect(guard.PUBLISHING_SUBCOMMANDS['api']).toEqual([]);
+    });
+
     it('CONTROL: a clean file, and a verb named only in a search, still allow', () => {
       // Without these the fix above is indistinguishable from a guard that refuses every
       // command carrying a quoted argument, or that arms on any word in any position.
@@ -2234,6 +2297,10 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
       // This pin went red on that change, which is the pin working: it says the described
       // structure moved, never that it improved, so it is updated deliberately here rather
       // than deleted.
+      // UPDATED 2027-01-02: the workflow noun merged from main #1670. gh's help for that
+      // subcommand says its short field flag respects @ syntax, and workflow inputs are
+      // shown on the run, so a dispatch publishes. This pin went red on purpose: a pin
+      // going red says the structure MOVED, so it is updated with the reason beside it.
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
         'api',
         'gist',
@@ -2243,6 +2310,7 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
         'project',
         'release',
         'repo',
+        'workflow',
       ]);
       expect(guard.PUBLISHING_SUBCOMMANDS['api']).toEqual([]);
     });
@@ -4668,5 +4736,214 @@ describe('a positional content file after the option terminator', () => {
 
   it('CRY-WOLF CONTROL: a read verb with the same shape opens nothing', () => {
     expect(withFile('-secret.md', true, 'gh gist list -- -secret.md')).toBe(0);
+  });
+});
+
+describe('the gate asks what the command DOES, not how it is spelt', () => {
+  // Added 2027-01-01 after a reviewer probed this very surface and the probe found gaps
+  // in the FIX above, not only in the code it replaced. Each case was ALLOWED by the
+  // first version of the subcommand table.
+  let body: string;
+  beforeAll(() => {
+    body = join(dir, 'gate2-body.md');
+    writeFileSync(body, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+
+  describe('gh named by path rather than bare', () => {
+    // Ordinary on a machine where gh is not on PATH; both were ALLOWED before.
+    it.each([
+      ['absolute', `/usr/bin/gh pr create --title x --body-file `],
+      ['relative', `./gh pr create --title x --body-file `],
+    ])('%s path still reaches the gate', (_l, prefix) => {
+      expect(run(`${prefix}${body}`).code).toBe(2);
+    });
+
+    it('a word merely ENDING in gh is not the cli', () => {
+      expect(guard.ghSubcommands('ugh pr create'.split(' '))).toEqual([]);
+      expect(guard.ghSubcommands('highlight pr create'.split(' '))).toEqual([]);
+    });
+  });
+
+  describe('subcommands verified against gh\u2019s own help', () => {
+    it('gh pr merge carries a body into permanent history, and takes a FILE', () => {
+      expect(run(`gh pr merge 1 --squash --body-file ${body}`).code).toBe(2);
+    });
+
+    it.each([
+      ['gh pr close --comment', 'gh pr close 1 --comment'],
+      ['gh issue close --comment', 'gh issue close 1 --comment'],
+      ['gh repo edit --description', 'gh repo edit o/r --description'],
+      ['gh project item-create --body', 'gh project item-create 1 --body'],
+      ['gh pr merge --body', 'gh pr merge 1 --squash --body'],
+    ])('%s publishes its inline text', (_label, prefix) => {
+      const planted = `key sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+      expect(run(`${prefix} "${planted}"`).code).toBe(2);
+    });
+
+    it('gh workflow run is a publish; whether its file is READ is pinned below', () => {
+      // This assertion's NAME used to claim the file was read. It was not: the refusal
+      // came from failing closed on `notes=@<path>`, which is not a path. Same exit code,
+      // different evidence. The honest version of that claim, which discriminates on WHY
+      // the guard refused, lives in "a refusal that SCANNED is not the same evidence as
+      // one that failed closed" - and it went red against this commit's parent.
+      expect(run(`gh workflow run ci.yml -F notes=@${body}`).code).toBe(2);
+    });
+
+    it('the same subcommands stay allowed with nothing secret in them', () => {
+      expect(run('gh pr merge 1 --squash').code).toBe(0);
+      expect(run("gh issue close 1 --comment 'fixed in main'").code).toBe(0);
+      expect(run("gh repo edit o/r --description 'a scoring engine'").code).toBe(0);
+      expect(run('gh workflow run ci.yml -f env=staging').code).toBe(0);
+    });
+
+    it('a subcommand verified to take NO body is deliberately absent', () => {
+      // `gh gist rename` and `gh release delete` were checked the same way and carry no
+      // body, notes, comment or description. The table grows on evidence, not on family
+      // resemblance — so these assert the ABSENCE is intentional, not an oversight.
+      expect(guard.PUBLISHING_SUBCOMMANDS['gist']).not.toContain('rename');
+      expect(guard.PUBLISHING_SUBCOMMANDS['release']).not.toContain('delete');
+    });
+
+    it('gh secret set is not a publish, and must not become one', () => {
+      // It sends a value to GitHub ENCRYPTED, which is the opposite of publishing it.
+      // Blocking it would train the operator to bypass the hook, which costs more than
+      // it saves.
+      expect(guard.PUBLISHING_SUBCOMMANDS['secret']).toBeUndefined();
+      expect(guard.isPublishing('gh secret set MY_KEY')).toBe(false);
+    });
+  });
+});
+
+
+
+describe('a refusal that SCANNED is not the same evidence as one that failed closed', () => {
+  // From a reviewer's finding aimed at a TEST rather than at the code, and it landed.
+  // `gh workflow run -F notes=@file` asserted exit 2 under a name claiming the file was
+  // read. It was not: the flag reader took `notes=@<path>` for a path, could not resolve
+  // it, and failed closed. Same exit code, entirely different evidence - LESSONS rule 5
+  // inside a change whose whole subject is instruments that cannot return the other answer.
+  //
+  // These helpers exist so the two can never again be interchangeable in an assertion.
+  const scanned = (r: { code: number; stderr: string }) =>
+    r.code === 2 && /forbidden value\(s\)/.test(r.stderr);
+  const failedClosed = (r: { code: number; stderr: string }) =>
+    r.code === 2 && /could not be read/.test(r.stderr);
+
+  let dirty: string;
+  let clean: string;
+  const AT = '=@';
+  beforeAll(() => {
+    dirty = join(dir, 'r5-dirty.md');
+    clean = join(dir, 'r5-clean.md');
+    writeFileSync(dirty, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    writeFileSync(clean, 'release notes\n\nnothing secret here\n');
+  });
+
+  it('the two helpers describe different refusals, or they prove nothing', () => {
+    // The instrument's own control: a missing file fails closed, a real one is scanned.
+    expect(failedClosed(run(`gh pr create --title x --body-file ${join(dir, 'nope.md')}`))).toBe(true);
+    expect(scanned(run(`gh pr create --title x --body-file ${dirty}`))).toBe(true);
+  });
+
+  describe('workflow field files are READ, not merely refused', () => {
+    it.each([
+      ['-F notes=@file', `-F notes${AT}`],
+      ['--field notes=@file', `--field notes${AT}`],
+      [`--field=notes=@file`, `--field${AT.slice(0, 1)}notes${AT}`],
+    ])('%s is scanned', (_label, flag) => {
+      expect(scanned(run(`gh workflow run ci.yml ${flag}${dirty}`))).toBe(true);
+    });
+
+    it('and CLEAN workflow field files are not refused at all', () => {
+      // The commit that added the `workflow: ['run']` row introduced a FALSE refusal
+      // here: `-F notes=@clean.md` was read as a path, unresolvable, and blocked. A guard
+      // that cries wolf on clean content gets switched off, which costs more than the
+      // gap it closed.
+      expect(run(`gh workflow run ci.yml -F notes${AT}${clean}`).code).toBe(0);
+      expect(run(`gh workflow run ci.yml --field notes${AT}${clean}`).code).toBe(0);
+      expect(run(`gh api repos/o/r/issues -F body${AT}${clean}`).code).toBe(0);
+    });
+  });
+
+  describe('-F is read as the flag the SUBCOMMAND says it is', () => {
+    it('on pr/issue/release it is --body-file, so the value is a path', () => {
+      expect(scanned(run(`gh pr merge 1 --squash -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --title x -F ${dirty}`))).toBe(true);
+      expect(run(`gh pr merge 1 --squash -F ${clean}`).code).toBe(0);
+    });
+
+    it('on api and workflow it is --field, so the value is key=value', () => {
+      // Asserted through behaviour rather than on a flag, because the defect was that
+      // ONE of the two cases was missing while the other looked correct.
+      expect(scanned(run(`gh api repos/o/r/issues -F body${AT}${dirty}`))).toBe(true);
+      expect(scanned(run(`gh workflow run ci.yml -F notes${AT}${dirty}`))).toBe(true);
+    });
+  });
+
+
+});
+
+// ---------------------------------------------------------------------------
+// REPLACES main #1670's INTERNAL-HELPER TESTS, which called `apiPublishes`, `methodValue`,
+// `isRedirectOperator`, `ghDispatched` and its at-file flag pattern -- exported members of
+// that implementation, which this one does not have: it answers the same
+// questions through `hasMutatingMethod`, `hasContentArgument`, `hasExplicitSafeMethod`,
+// `ghSubcommands` and `isShellBoundary`.
+//
+// They are not deleted on the grounds that they fail. Every shape they stood for was first
+// driven END TO END through the real hook against BOTH guards, and both score 12/12,
+// including all eight read/cry-wolf controls [MEASURED 2027-01-02]. So the behaviour is
+// identical and only the internal names differ; what follows is that measurement, pinned.
+//
+// The reads matter more than the writes here. A different structure is likeliest to get
+// the cry-wolf direction wrong, and a `gh api` READ with a parameter is the everyday
+// command this guard must never refuse.
+// ---------------------------------------------------------------------------
+// HOW THE IMPLICIT POST WAS CONFIRMED, carried over from main #1670's removed comments:
+// setting GH_DEBUG=api makes gh print the request line before it is sent, so the method it
+// chose can be read WITHOUT attempting a write. That is the measurement behind the rule that
+// adding parameters makes a gh api call a POST, and it is recorded here because deleting
+// those comments left the repository's env-var allowlist entry for it unused -- the ratchet
+// noticed, in the direction that is easy to miss.
+describe('gh api: a read is a read and content outranks the method', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FIELD = `body=${'@'}f.md`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-apiread-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['no parameters and no method', 'gh api repos/o/r/pulls'],
+    ['an explicit GET with a parameter', 'gh api r -X GET -f a=b'],
+    ['an attached parameter flag', 'gh api r -X GET -fa=b'],
+    ['a quoted method value', 'gh api r -X "GET" -f a=b'],
+    ['an attached method value', 'gh api r -XGET -f a=b'],
+    ['an ANSI-C method value', "gh api r -X $'GET' -f a=b"],
+    ['an escaped method value', 'gh api r -X G\\ET -f a=b'],
+    ['a method value joined from runs', 'gh api r -X "G"ET -f a=b'],
+  ])('CRY-WOLF: %s is a read and publishes nothing', (_label, command) => {
+    // Exit 0 whatever the file beside it holds: these must not depend on the directory.
+    expect(withFile(true, command)).toBe(0);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it.each([
+    ['a file-backed field and no method at all', `gh api repos/o/r/issues -F ${FIELD}`],
+    ['an explicit POST', `gh api repos/o/r/issues -X POST -F ${FIELD}`],
+    ['an attached field flag', `gh api repos/o/r/issues -F${FIELD}`],
+    ['--input', 'gh api repos/o/r/issues --input f.md'],
+  ])('reads the content of %s', (_label, command) => {
+    // The writes the reads above sit beside. Without these the cry-wolf block would pass
+    // against a guard that never blocked anything at all.
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
   });
 });

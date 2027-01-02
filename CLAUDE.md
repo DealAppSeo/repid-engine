@@ -151,6 +151,22 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   only controls if the path you are reading passes through the mechanism you are
 >   testing**; `gh -Q x/y pr create` answering "unknown shorthand flag" is what settled
 >   it.
+>   **Then probing the FIX found twelve more, making twenty-eight [MEASURED the same
+>   day].** Three `gh api` shapes with parameters and NO method flag — gh defaults to
+>   POST there, which its own help states and its own worked example uses, so the new
+>   gate missed the commonest write shape by keying on the method FLAG; two where gh is
+>   named by path (`/usr/bin/gh`, `./gh`); and seven subcommands carrying a body,
+>   comment or description, among them `gh pr merge`, which takes a FILE and writes into
+>   permanent history. **A structural fix is not a finished fix** — replacing the regexes
+>   with a table is what made these one-line rows instead of twelve more regexes, but
+>   writing the better structure is the moment you are least inclined to look again, and
+>   the worst of the twelve was the same mistake committed *inside* the fix for it.
+>   The table grows on EVIDENCE: every row was checked against gh's help for a body flag,
+>   and `gh gist rename`, `gh release delete` and `gh secret set` are deliberately absent
+>   with tests asserting the absence, so it reads as a decision. **And the first probe
+>   mis-labelled four of its own rows** as bypasses by feeding them clean text — with
+>   nothing secret there is nothing to block, so exit 0 was right. A crude probe label
+>   invents findings as readily as it hides them.
 >   **What it does NOT see is now four measured, pinned limits, not a vague caveat.**
 >   The old wording here — "content named nowhere in the command, which is the shape of
 >   the hook, not a to-do" — was true and far too comfortable: it implied the only gap
@@ -1840,6 +1856,46 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Red-first 5 of 10 new assertions; the other 5 are controls. Sweep: 84 probes before and
 >   after, whole outputs diffed entire, only this round's hunk and zero lines worse. 618 guard
 >   tests.
+>   **THE FOURTH MERGE, AND THE FIRST WHERE EACH SIDE HELD SOMETHING THE OTHER NEEDED**
+>   [MEASURED 2027-01-02]. #1670 landed on main with twelve more gate gaps while this branch was
+>   fixing readers. Built from BOTH gap lists, as this file's own rule requires after the merge
+>   that was nearly resolved the wrong way round: on **main's own twelve**, plus its three
+>   deliberate absences as controls, this branch scored **15/15 and main 13/15** -- main fails
+>   `gh pr revert --body-file` and `gh label create -d`, two shapes its entry claims. The other
+>   direction: main fails **19 of this branch's 68 probes**, roughly a hundred fail-opens. So the
+>   guard resolved to this branch -- and main still held **one shape nothing here covered**:
+>   `gh workflow run -F notes=@file`, which gh's own help says respects @ syntax, with inputs
+>   shown on the run. Two spellings, both fail-open here, both blocked by main.
+>   **ADDING THE TABLE ROW CLOSED NOTHING, which is the one-end-wired shape caught by re-running
+>   the probe rather than by assuming.** The field reader sat behind an `isApi` gate, so the
+>   noun armed the gate and no reader opened the file. The gate now asks which commands read a
+>   field's `@file` -- `api` and `workflow` -- instead of which command is `api`.
+>   **TWO OF MAIN'S DOCUMENTED LIMITS ARE CLOSED HERE, and its own note says what to do about
+>   it.** Limit 3 (a chained `gh api` muting the `-F` reader) and limit 2 (three method-value
+>   spellings) are pinned on main as exit-0 gap rows; measured on the merged guard all seven and
+>   all three BLOCK, each with a clean control at 0, because this gate arms on the CONTENT
+>   ARGUMENT rather than on the method. main's describe says in so many words that a red row
+>   there means a limit closed and the header should be corrected rather than the assertion, so
+>   they are kept as blocking assertions with the measurement beside them.
+>   **MAIN'S INTERNAL-HELPER TESTS WERE REPLACED, NOT DELETED.** Twenty-two assertions called
+>   `apiPublishes`, `methodValue`, `isRedirectOperator`, `ghDispatched` and its at-file flag
+>   pattern, which this implementation does not have. Every shape they stood for was first driven
+>   END TO END through the real hook against both guards -- **12/12 each, including all eight
+>   read/cry-wolf controls** -- and that measurement is now the pinned replacement. A test of an
+>   implementation's internals cannot cross to another implementation; the behaviour can, and
+>   checking that first is the difference between replacing coverage and losing it.
+>   **AND DELETING THEM BROKE THE ENV-VAR RATCHET IN THE DIRECTION NOBODY WATCHES.** Those
+>   comments were the only users of an allowlist entry, so removing them left it unused and the
+>   checker said so -- it fails BOTH ways, which is the whole point of a ratchet. The method it
+>   recorded is worth keeping and is carried into the replacement: setting that variable makes gh
+>   print the request line before sending, so the method it chose can be read WITHOUT attempting
+>   a write. That is the measurement behind "parameters make a `gh api` call a POST". A second
+>   complaint was my own: a constant named in a new comment reads as a variable name.
+>   **The merged file was checked, not the diff.** 68 probes against the merged guard: three
+>   short of full marks, all three documented refusals, **zero fail-opens**; 655 guard tests, 669
+>   with the registry suite, full suite 15,352 passed and 0 failures. Of main's tests exactly one
+>   is absent by intent -- its limit-3 row, replaced by the closure version carrying main's four
+>   shapes -- and none of this branch's are.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

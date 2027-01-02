@@ -3,6 +3,7 @@ import { Router, Request, Response } from 'express';
 import rateLimit, { ipKeyGenerator } from 'express-rate-limit';
 import { trustedClientIp } from '../middleware/client-ip';
 import { routeRequest, RouteRequest, RouteDecision, resolveTier1Key, keylessProviders, resolveAdapterKey, envKeyedTier1, resolvePin, PinRefusedError, tier1ChainNames, tier0aChainNames, slmChainNames } from '../providers/router';
+import { spendAs } from '../egress/spend-guard';
 import { resolveFamilyOrUnverified } from './v1/openai-compat';
 import { hasValidEnvApiKey } from '../middleware/env-api-key';
 import { budgetLimitFrom, createSharedBudget } from '../middleware/shared-budget';
@@ -551,14 +552,14 @@ llmRouter.post('/v1/llm/complete', llmLimiter, async (req: Request, res: Respons
       }
       const startTime = Date.now();
       try {
-        const result = await adapter.complete({
+        const result = await spendAs(typeof resolvedAgentId === 'string' ? resolvedAgentId : 'AI requests to the engine', () => adapter.complete({
           prompt,
           maxTokens: approval?.max_tokens ?? max_tokens,
           temperature,
           apiKey,
           // Only when a pin was honoured, so an unpinned adapter call is exactly what it was.
           ...(approval ? { model: approval.model } : pinnedModel ? { model: pinnedModel } : {})
-        });
+        }), adapter.tier !== 0 && Boolean((user_paid_keys as Record<string, string> | undefined)?.[adapter.name]));
 
         // Cost stays on the REQUESTED id (`result.model`), as before: a served dated snapshot
         // (gpt-4o-mini-2024-07-18) has no pricing row and would price at 0, and caps read this.

@@ -10,6 +10,9 @@ jest.mock('../src/hal/ground-truth-gate', () => ({
   checkGroundTruth: jest.fn(async () => ({ verdict: 'no_match', corroborating: [], contradicting: [], reason: 'mocked', degraded: false })),
 }));
 
+const mockRecord = jest.fn(async (..._a: unknown[]) => undefined);
+jest.mock('../src/cache/provider-health', () => ({ recordProviderCall: (...a: unknown[]) => mockRecord(...a) }));
+
 import { auditFamilyIndependence, buildFactCheckProvidersWith, factCheck, type FactCheckProviderCfg } from '../src/hal/fact-check';
 import { isResting, noteResult, resetResting, restMsAfter } from '../src/hal/free-first';
 
@@ -117,9 +120,16 @@ describe('a check', () => {
   it('spent for the day: the next check does not ask those two again, and says so', async () => {
     down = { 'openai/gpt-oss-20b': { status: 429, text: DAY_LIMIT }, 'hal/gpt-oss-120b': { status: 429, text: DAY_LIMIT } };
     const ps = build({ HAL_FREE_FIRST: 'true' });
+    const counted = () => mockRecord.mock.calls.map((c) => c[0]).filter((n) => n === 'groq' || n === 'groq-120b').sort();
+    mockRecord.mockClear();
     await check(ps);
+    expect(counted()).toEqual(['groq', 'groq-120b']); // asked and refused: two failed calls
     calls = [];
+    mockRecord.mockClear();
     const r = await check(ps);
+    expect(counted()).toEqual([]); // not asked: no call to count
+    expect(r.provider_health!.attempted).toBe(6); // but still two missing voters, so the quorum stays partial
+    expect(r.quorum).toBe('partial');
     expect(askedModels()).not.toContain('openai/gpt-oss-20b');
     expect(askedModels()).not.toContain('hal/gpt-oss-120b');
     expect(r.provider_health!.failed.find((f) => f.name === 'groq')!.error).toMatch(/not asked/);

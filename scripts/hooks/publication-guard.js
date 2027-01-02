@@ -624,6 +624,13 @@ const PUBLISHING_SUBCOMMANDS = {
   // structure, not the entry, is what keeps being wrong.
   release: ['create', 'edit', 'upload'],
   gist: ['create', 'edit'],
+  // `gh workflow run` takes `-F key=value` "respecting @ syntax" and `--json` from stdin
+  // [read from gh 2.89.0's help], so a dispatch can carry a file's contents to GitHub.
+  // MERGED 2027-01-02 from main's #1670, which is the only shape of its twelve this branch
+  // did not already cover: measured, main blocks `-F notes=@f.md` and `--field notes=@f.md`
+  // here and this branch failed BOTH open. The union matrix is what found it -- the other
+  // direction of the same check showed main failing 19 of this branch's 66 probes.
+  workflow: ['run'],
   api: [],
 };
 
@@ -1814,7 +1821,14 @@ function gatherText(cmd) {
   //
   // Prose is still safe: a mention inside a quoted value stays ONE token, which cannot
   // end in `gh`, so it never matches.
-  const isApi = ghSubcommands(tokenize(cmd).map(unquote)).some((c) => c.noun === 'api');
+  // Which commands read a FIELD's `@file`, not which command is `api`. gh's help for
+  // `gh workflow run` says its `-F, --field` respects @ syntax "(see gh help api)", and
+  // workflow inputs are shown on the run, so on a public repository they are published.
+  // MERGED 2027-01-02: adding the table row alone did NOT close those two shapes, because
+  // the field reader sat behind this gate -- the one-end-wired shape this file records,
+  // caught here by re-running the probe after the row rather than by assuming.
+  const AT_FILE_FIELDS = new Set(['api', 'workflow']);
+  const isApi = ghSubcommands(tokenize(cmd).map(unquote)).some((c) => AT_FILE_FIELDS.has(c.noun));
 
   // A flag INSIDE a quoted run is prose, not a flag. MERGED 2027-01-01 from the parallel
   // fix for this same report: matching the raw command meant that merely WRITING about a
