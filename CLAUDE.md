@@ -696,16 +696,38 @@ Verify before touching: `SELECT pg_get_functiondef('compute_tier(integer)'::regp
 ### Table rules (CLAUDE-RULE-5)
 - Canonical agent table: repid_agents (NOT agent_repid — that is stale)
 - Canonical score table: repid_score_events
-- repid_standings view reads from agent_repid — this is a known bug, do not propagate it.
-  **"Known bug" understates it [MEASURED 2026-09-03]:** `agent_repid` has been frozen
-  since early June, the score disagrees with the canonical table on EVERY agent name
-  present in both — not most, all — and the view covers well under half the agents that
-  exist. It is not a lagging leaderboard; it is a uniformly incorrect one. Nothing in
-  `repid-engine/src` reads either table (only a warning comment names the view), but
-  that is a negative finding about THIS repo, not the database: the view is still there
-  for any other consumer, and a negative finding decays silently because someone can add
-  the reader without touching this file. Re-run before repeating. Dropping or repointing
-  the view is DDL against a shared database with consumers this repo cannot enumerate.
+- repid_standings is PUBLICLY READABLE and serves a roster frozen on 2026-06-06.
+  **Half of what this entry used to say is now FALSE, and the false half is the part a
+  reader acts on [MEASURED 2027-01-02].** It read: *"the score disagrees with the
+  canonical table on EVERY agent name present in both — not most, all … it is not a
+  lagging leaderboard; it is a uniformly incorrect one."* Measured against prod:
+  **0 score disagreements and 0 tier disagreements.** Somebody repaired it — the view now
+  carries a `canon` CTE over `repid_agents` and returns
+  `COALESCE(c.current_repid, ar.repid_score)`, ordering by the canonical score. Scores
+  and tiers are CORRECT. A session trusting this entry would have chased a fixed bug and
+  walked past the live one. **Run `pg_get_viewdef` before repeating anything here** — the
+  rule two sections up, which this entry itself invokes, and which the session that found
+  this had to be reminded of by its own quotation of it.
+  **What IS still wrong, and it is worse than "under half":** the row set still comes from
+  `FROM agent_repid`, so the view shows **87 of 245 agents — 182 invisible (74%)** — and
+  every challenge, accuracy, vindication and `last_activity` figure on it is frozen at
+  **2026-06-06**, while `repid_agents` was written 2027-01-01. So a public leaderboard
+  shows a third of the fleet and reports nobody active since June.
+  **The old entry called its own reader hypothetical — "the view is still there for any
+  other consumer" — and named the decay: "someone can add the reader without touching
+  this file."** The reader was already there and is not hypothetical: `anon` holds SELECT
+  on this view, so it answers the public REST API with a key that ships in browser
+  bundles. Confirmed by reading it with a publishable key, not inferred from a grant.
+  Repointing it so all 245 appear is drafted but NOT applied —
+  `migrations/2027-01-02_repid_standings_full_roster_DRAFT.sql`. It is DDL against a
+  shared database with consumers this repo cannot enumerate, AND it changes what a public
+  endpoint returns, so it is a product decision, not a cleanup. The trade, measured:
+  **+182 agents appear** with every challenge stat NULL (they have no frozen row), and
+  **24 rows currently on the leaderboard DISAPPEAR** — frozen names with no canonical
+  agent behind them. 87 = 63 matched + 24 orphans. Deciding that 74% invisible is worse
+  than 182 NULLs and 24 removals is a judgement about the product, which is why the file
+  is drafted and not applied. Nothing in `repid-engine/src` reads either relation at
+  runtime — only generated types in `src/types/database.types.ts`.
 - trinity_tasks.id is BIGINT not UUID
 - NEVER assume column names — read schema first or ask
 
