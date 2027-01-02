@@ -59,6 +59,16 @@
  *   RUN_INTEGRATION=1 SUPABASE_URL=... SUPABASE_SECRET_KEY=... \
  *     npx jest --config jest.config.js tests/public-access-drift.test.ts
  *
+ * DO NOT add this file to the test list in `.github/workflows/t12-supervisor-synthetic.yml`
+ * [MEASURED 2027-01-02]. That job names 16 files by hand — `public-access-baseline.test.ts`
+ * among them — and gates on `numPendingTests === 0`, so ONE skipped test fails the whole
+ * job. This file's live arm skips by design wherever `RUN_INTEGRATION=1` is absent, which is
+ * everywhere in CI, so adding it next to its sibling would turn that job red immediately.
+ * The note is here because the two filenames invite exactly that edit, and the failure would
+ * look like a broken test rather than a misplaced one. (It would at least fail LOUDLY — the
+ * safe direction — unlike the hand-maintained jest `roots` list this repo already learned
+ * from. Same shape, one level over: prefer a discovery rule to a list.)
+ *
  * ════════════════════════════════════════════════════════════════════════════════
  * RECORDED STATE [MEASURED 2027-01-02 against production]
  * ════════════════════════════════════════════════════════════════════════════════
