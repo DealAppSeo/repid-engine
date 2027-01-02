@@ -1521,6 +1521,7 @@ function shellWord(token) {
   // caller that accumulates them.
   let substDelta = 0;
   let arithDelta = 0;
+  let arithOpenAt = -1;
   // Bare backticks in this word. A backtick substitution PAIRS rather than nests, so the
   // caller tracks parity, not depth -- counting it as a depth would make two of them read
   // as nested and leave the state stuck open. Only `q === null` counts, to match how the
@@ -1702,12 +1703,21 @@ function shellWord(token) {
         && /[A-Za-z0-9_{[$!?*@#-]/.test(after)) hasSubst = true;
     if (q === null && ch === '$' && after === '(') substDelta += 1;
     else if (q === null && ch === ')') substDelta -= 1;
-    // `$[` opens bash's deprecated ARITHMETIC expansion, which only `]` closes, and the
-    // operators inside it are arithmetic rather than shell syntax. Same shape as the
-    // substitution frame above, so it is accumulated the same way rather than given a rule
-    // of its own -- two rules answering one question is this file's house defect.
-    if (q === null && ch === '$' && after === '[') arithDelta += 1;
-    else if (q === null && ch === ']') arithDelta -= 1;
+    // `$[` opens bash's deprecated ARITHMETIC expansion, and the operators inside it are
+    // arithmetic rather than shell syntax. Same shape as the substitution frame above, so it
+    // is accumulated the same way rather than given a rule of its own -- two rules answering
+    // one question is this file's house defect. Unlike `$(`, brackets NEST inside it.
+    if (q === null && ch === '$' && after === '[') {
+      arithDelta += 1;
+      arithOpenAt = skipContinuations(token, i + 1);
+    } else if (q === null && ch === '[' && i !== arithOpenAt && arithDelta > 0) {
+      // INSIDE an arithmetic expansion a `[` opens an ARRAY SUBSCRIPT, whose `]` closes the
+      // subscript and not the expansion: `$[a[0] | 1]` is ONE expansion and its `|` is
+      // arithmetic. Counting every `]` as a closer ended the frame a token early, so the
+      // operator was read as shell syntax and the gh api invocation was cut before its write
+      // flags [MEASURED 2027-01-02]. The `[` that `$[` itself consumed is not a subscript.
+      arithDelta += 1;
+    } else if (q === null && ch === ']' && arithDelta > 0) arithDelta -= 1;
     if (q === null && ch === '`') backticks += 1;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
     if (bareStart === null) bareStart = true;

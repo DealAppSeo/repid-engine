@@ -2074,6 +2074,68 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   an older probe's `workflow run --json` line flipping from allow to refuse -- coverage
 >   reaching past its own case list. Red-first 8 of 16 new assertions, by name; the other 8 are
 >   controls. 712 guard tests, full suite 15,409 passed and 0 failures.
+>   **A BRACKET INSIDE AN ARITHMETIC EXPANSION OPENS A SUBSCRIPT, AND THE FRAME THEN CLOSED A
+>   TOKEN EARLY** [MEASURED 2027-01-02, filed by review 69 against the commit that added the
+>   frame]. bash resolves `$[...]` before gh runs, and a `[` INSIDE it opens an ARRAY SUBSCRIPT whose
+>   `]` closes the subscript and not the expansion -- `printf` prints `[--title][1][B]` for
+>   `$[a[0] | 1]`, and every spelling below is valid bash. Counting every `]` as a closer ended
+>   the frame one token early, so the operator after it was read as shell syntax, the `gh api`
+>   invocation was cut before its method and its field file, and a planted key published at
+>   **exit 0** in eight shapes. **INCOMPLETE FIX, not a regression, and only running the earlier
+>   commits says so**: the commit before the frame scores 7/18, the frame commit 10/18, this
+>   18/18 -- monotonic, so the frame closed the unsubscripted shapes and left the subscripted
+>   ones. Both flattering readings were available.
+>   **AND NEITHER SIDE IS BETTER, FOR THE FOURTH TIME ON THIS FILE.** main scores 15/18, failing
+>   the three shapes where the verb walk stops at the operator so the gate never arms and no
+>   reader runs -- which this branch blocks -- while this base fails the five where the
+>   invocation is cut, which main blocks only because it does not scope the invocation at all:
+>   the **SEVENTH** fail-open that one scoping has produced. The two failure sets do not overlap
+>   by a single case, so the union is the only resolution, which is this file's own merge rule.
+>   **THE OBVIOUS SECOND HALF WAS MEASURED AS PURE SURFACE AREA AND REVERTED BEFORE SHIPPING,
+>   WHICH IS THE REUSABLE PART.** The frame spans tokens in the spaced-out spelling
+>   (`$[ a[0] | 1 ]`, valid bash), so the incoming depth looked necessary and was threaded into
+>   the walk. Alone it moves **nothing** -- 10/18, exactly the unfixed score -- and beside the
+>   nesting rule it adds nothing either, because gating the DECREMENT on depth already stops a
+>   continuation token closing the frame wrongly. **Widening the probe to the spaced-out shapes,
+>   the only inputs that transformation touches, is what proved it** -- so for once the
+>   transformation/input lesson was paid in the probe instead of a round later in the tests. Over
+>   -detecting there is free: a frame left open only widens what the gate reads, and a six-case
+>   cry-wolf probe allows 6/6 with it and without it. Second time a half has been reverted as
+>   surface area here, and the first time the distinguishing input was written before deciding.
+>   **AN EIGHTH FALSE CLAIM IN MY OWN PR BODY, THIS TIME A ROW OF THE HEADLINE SCORE TABLE**
+>   [MEASURED 2027-01-02, filed by the Grok reviewer, not by me]. The table said this branch
+>   exits 2 on an unreadable gist path, and the prose beside it called that an opposite call from
+>   the closed duplicate -- fail-open there, fail-closed here. Measured with a DIRECTORY in place
+>   of the file, which `readFileSync` refuses even for root: **both exit 0, and so does main.**
+>   The row asserted a fail-CLOSED behaviour the branch does not have, inside the table that is
+>   the argument for the branch. The `want` column stays 2 because the header promises fail
+>   -CLOSED, and that promise holds for the body flag -- 2 whether its path is unreadable or
+>   absent -- and not for the gist positional, which is KNOWN LIMIT 4.
+>   **MY FIRST PROBE OF IT MEASURED NOTHING, BECAUSE THIS SESSION RUNS AS ROOT.** It made the
+>   path unreadable with `chmod 000`, which root reads anyway, so exit 0 meant a clean READ
+>   rather than a skip -- and the neighbouring body-flag row read 0 for that same bogus reason,
+>   which would have been reported as the guard's whole fail-CLOSED promise collapsing. Only the
+>   planted/clean pair beside each case separated them. **Ask what the instrument can actually
+>   withhold from you**: as root, file permissions are not an instrument at all, and a directory
+>   is. Eight bodies now, **seven of the eight caught by a bot rather than by me.**
+>   **And `gh pr create --template` is excluded with its reason written down rather than simply
+>   overlooked.** It takes a FILE and no enumeration here has ever asked for it, because the
+>   question was always which flags read a content FILE, matched on a `-file` suffix or a
+>   body/notes/comment spelling -- the question-narrower-than-the-answer shape, for the fourth
+>   time. gh's own help says the body comes from an interactive PROMPT unless the body or fill
+>   flags are given, and the template flag only seeds that prompt's editor, so a person sees the
+>   text before it is submitted, unlike the body flag, which publishes unattended. **NOT CHECKED
+>   end to end**: `--dry-run` warns it "may still push git changes", so the publishing half was
+>   never driven from this session and this rests on the help text, which this file has already
+>   caught being wrong once about `--input`. Pinned as a control so the decision is visible and
+>   reversible rather than invisible.
+>   The guard refused its own author for the TENTH time this session, on a heredoc that spelt the
+>   content flags literally; reworded, never loosened (rule 9), and counted because the cry-wolf
+>   cost is only honest when it is counted on oneself.
+>   Sweep: every probe run before and after, whole outputs diffed entire, with this round's probe
+>   confirmed present in the before-file. Red-first **8 of 18** new assertions, by name and
+>   matching the probe's eight fail-open shapes exactly; the other 10 are controls and pins.
+>   730 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

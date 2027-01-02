@@ -5437,3 +5437,93 @@ describe('a flag that means the content is on standard input', () => {
     expect(withFile('w.md', false, `gh workflow run wf.yml -f k=v`)).toBe(0);
   });
 });
+
+describe('an array subscript inside an arithmetic expansion', () => {
+  const PLANTED = `sb_secret_${'Mw4Xr8Tz2Qy6Vb0Nk5Jd9Hf3Ls7Pc1Ag5Ze9Ru3T'}`;
+  const FLAG = `--body${'-'}file`;
+  const AT = '@';
+  const withFile = (name: string, planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-arithsub-'));
+    writeFileSync(join(dir, name), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // bash resolves `$[...]` before gh runs, and a `[` INSIDE it opens an ARRAY SUBSCRIPT whose
+  // `]` closes the subscript and not the expansion. MEASURED with printf, every shape here
+  // valid bash: printf '[%s]' --title "$[a[0] | 1]" B  ->  [--title][1][B]. Counting every
+  // `]` as a closer ended the frame one token early, so the operator was read as shell syntax
+  // and the `gh api` invocation was cut before its method and its field file.
+  it.each([
+    ['a pipe', `$[a[0] | 1]`],
+    ['an and', `$[a[0] && 1]`],
+    ['an or', `$[a[0] || 1]`],
+    ['an ampersand', `$[a[0] & 1]`],
+    ['a braced subscript', `$[${'${a[0]}'} | 1]`],
+    ['a spaced-out frame', `$[ a[0] | 1 ]`],
+    ['an operator inside the subscript', `$[ a[0 | 1] | 2 ]`],
+    ['two subscripts in one token', `$[a[0] + a[1] | 1]`],
+  ])('BLOCKS a gh api field file after %s in a subscripted expansion', (_label, expansion) => {
+    const command = `gh api repos/o/r --template ${expansion} -X POST -F body=${AT}f.md`;
+    expect(withFile('f.md', true, command)).toBe(2);
+    expect(withFile('f.md', false, command)).toBe(0);
+  });
+
+  // COVERAGE THIS BRANCH HAS AND MAIN DOES NOT, pinned so a later merge cannot lose it
+  // quietly: main reads the operator as a boundary in the verb walk, so its gate never arms
+  // and no reader runs at all. These pass before and after the subscript fix, so they are
+  // pins rather than measurements of it.
+  it.each([
+    ['a verb after a subscripted pipe', `gh pr $[a[0] | 1] create ${FLAG} f.md`],
+    ['a verb after a subscripted and', `gh pr $[a[0] && 1] create ${FLAG} f.md`],
+    ['a positional after one', `gh gist $[a[0] | 1] create f.md`],
+  ])('BLOCKS %s (main fails this)', (_label, command) => {
+    expect(withFile('f.md', true, command)).toBe(2);
+    expect(withFile('f.md', false, command)).toBe(0);
+  });
+
+  it('CONTROL: an unsubscripted frame still scopes its operator', () => {
+    // The previous round's shape. It passes with or without this fix, so it measures the
+    // earlier commit and not this one.
+    const command = `gh api repos/o/r --template $[1 | 2] -X POST -F body=${AT}f.md`;
+    expect(withFile('f.md', true, command)).toBe(2);
+  });
+
+  it('CONTROL: a `]` in a filename opens no frame', () => {
+    // The clamp and the depth test both have to leave an ordinary name alone.
+    expect(withFile('f].md', true, `gh gist create f].md`)).toBe(2);
+    expect(withFile('f].md', false, `gh gist create f].md`)).toBe(0);
+  });
+
+  it('CONTROL: a genuine `;` still scopes the first invocation', () => {
+    // The assertion that decides the design: if a frame were ever left open, every later
+    // boundary would be ignored and the invocation would never be scoped.
+    const command = `gh api repos/o/r -X POST -F body=${AT}f.md ; echo done`;
+    expect(withFile('f.md', true, command)).toBe(2);
+    expect(withFile('f.md', false, command)).toBe(0);
+  });
+
+  it.each([
+    ['a read after an open frame', `gh api repos/o/r --template $[ 1 | 2 ] ; gh pr list`, 'f.md'],
+    ['a verb-named file beside a read', `gh pr list --search create $[ 1 ]`, 'create'],
+    ['a gist-named file beside a read', `gh gist list $[ 1 | 2 ]`, 'list'],
+  ])('CONTROL: %s is not refused', (_label, command, name) => {
+    // The cry-wolf direction. Over-detecting is free at the GATE and not free once a reader
+    // resolves a path, so an unclosed frame must not turn an ordinary read into a refusal.
+    expect(withFile(name, false, command)).toBe(0);
+  });
+
+  it('CONTROL: gh pr create --template is deliberately not read', () => {
+    // MEASURED 2027-01-02 and EXCLUDED with the reason, not overlooked. gh's own help says the
+    // body comes from an interactive PROMPT unless --body/--body-file/--fill is given, and
+    // `-T, --template` only seeds that prompt's editor -- a person sees the text before it is
+    // submitted, unlike --body-file, which publishes unattended. NOT CHECKED end to end: gh
+    // pr create --dry-run warns it "may still push git changes", so the publishing half was
+    // never driven from this session, and this rests on the help text alone. If --template is
+    // ever shown to publish without a prompt, this control is what says the decision changed.
+    expect(withFile('f.md', true, `gh pr create --title t --template f.md`)).toBe(0);
+  });
+});
