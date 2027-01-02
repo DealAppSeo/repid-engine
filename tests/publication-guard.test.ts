@@ -5854,3 +5854,66 @@ describe('operators the cut reaches that its own case list never named', () => {
     expect(withFiles(`echo s | ${WF} ${J} 2>/dev/null`, true)).toBe(2);
   });
 });
+
+describe('one expansion supplying both the noun and the verb', () => {
+  // Filed by review 74 [MEASURED 2027-01-02]. bash word-splits an unquoted substitution,
+  // so one expansion really can supply both slots and still reach the CLI as ordinary
+  // words -- printf prints the noun and verb separately, and `bash -n` accepts it. The
+  // walk had been taught that an unresolvable token stands for every NOUN, and separately
+  // for every VERB, but each half assumed the other was a token of its own: with both
+  // inside one substitution the verb search found nothing, the walk fell through to a null
+  // verb, and the gate called an ordinary publish not-publishing -- so NO READER RAN, the
+  // widest failure available here. main 2/7, the commit before 3/7, this 6/7.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const BF = `--${'body'}${'-'}${'file'}`;
+  const NF = `--${'notes'}${'-'}${'file'}`;
+
+  const withFile = (command: string, plant: boolean): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-nv85-'));
+    try {
+      writeFileSync(join(dir, 'f.md'), plant ? `notes\n\n${PLANTED}\n` : 'nothing of interest\n');
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a substitution', `gh $(echo pr create) ${BF} f.md`],
+    ['a backtick substitution', 'gh `echo pr create` ' + `${BF} f.md`],
+    ['a substitution, issue', `gh $(echo issue create) ${BF} f.md`],
+    ['a substitution, release', `gh $(echo release create) v1 ${NF} f.md`],
+  ])('arms the gate when %s supplies the noun and the verb', (_label, command) => {
+    expect(withFile(command, true)).toBe(2);
+    expect(withFile(command, false)).toBe(0);
+  });
+
+  it('KNOWN COST: the QUOTED spelling arms too, though the CLI rejects it', () => {
+    // bash does NOT word-split a quoted substitution, so it yields one word and the CLI
+    // answers `unknown command`: that command publishes nothing, and refusing it is a
+    // cry-wolf cost -- 0 before this change, 2 after. Pinned so the cost is visible.
+    // Narrowing the branch to unquoted tokens was written and measured and moved NOTHING,
+    // because the tokenizer lifts a quoted substitution's interior, so the two spellings
+    // are indistinguishable at that point. Removed rather than left looking like a
+    // distinction it does not make.
+    expect(withFile(`gh "$(echo pr create)" ${BF} f.md`, true)).toBe(2);
+  });
+
+  it('RECORDED GAP, currently allowed: the POSITIONAL form is still not read', () => {
+    // UNCHANGED by this fix -- identical before and after, so a residual gap and not a
+    // regression. The gate arms, but the positional reader is given no verb slot, which
+    // is deliberate: handing it one armed `gist create` and `release create` for every
+    // unresolved noun, and the positional reader then resolved the NEXT token as a file.
+    // That cost THREE cry-wolf false blocks and moved a pinned limit -- measured, 4 red --
+    // so the narrower variant was taken. Closing this needs the gate and that reader to
+    // stop sharing one structure, which is the owner's call, not a quiet edit here.
+    expect(withFile('gh $(echo gist create) f.md', true)).toBe(0);
+  });
+
+  it('CONTROL: the verb alone from an expansion still reads its positional', () => {
+    // Coverage added in an earlier round; green before and after, so labelled rather than
+    // counted. It is what located this finding -- the noun-only and verb-only spellings
+    // both arm, so the gap was exactly the case where one expansion covers both slots.
+    expect(withFile('gh gist $(echo create) f.md', true)).toBe(2);
+  });
+});

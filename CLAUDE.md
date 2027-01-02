@@ -2302,6 +2302,40 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   these four -- with both controls green. The guard refused its own author a **thirteenth**
 >   time, the prose class again: a heredoc spelling these commands armed the gate and a reader
 >   resolved a repo file holding real values. Reworded, never loosened. 779 guard tests.
+>   **TWO HALVES THAT EACH ASSUMED THE OTHER WAS A TOKEN OF ITS OWN** [MEASURED 2027-01-02,
+>   filed by review 74]. bash word-splits an unquoted substitution, so ONE expansion can
+>   supply BOTH the noun and the verb and still reach the CLI as ordinary words -- `printf`
+>   prints them separately and `bash -n` accepts it. An earlier round taught this walk that an
+>   unresolvable token stands for every NOUN, and separately for every VERB; with both inside
+>   one substitution the verb search found nothing, the walk fell through to a null verb, and
+>   the gate called an ordinary publish not-publishing, so **NO READER RAN AT ALL** -- the
+>   widest failure available here. PRE-EXISTING: main 2/7, every commit of this branch 3/7,
+>   this 6/7 with 0 fail-opens.
+>   **THE NOUN-ONLY AND VERB-ONLY SPELLINGS BOTH ARM, AND THAT IS WHAT LOCATED IT.** Neither
+>   half was missing; the gap was exactly the case no half covered. *Ask which COMBINATION is
+>   uncovered, not which rule is absent* -- reading either rule alone says the shape is handled.
+>   **MY FIRST FIX MOVED NOTHING AND MY SECOND COST THREE FALSE BLOCKS.** The first read the
+>   verb token's cut word: 3/7 before and after, because the token it wants is inside the
+>   substitution and never reaches that comparison -- reverted rather than left looking like
+>   coverage. The second pushed every verb of every unresolved noun with a real verb INDEX,
+>   which handed the POSITIONAL reader a slot: it then resolved the next token as a file, and
+>   **four tests went red -- three cry-wolf controls and a pinned LIMIT**. One value's
+>   difference (`verbAt: -1`) arms the gate and gives that reader nothing: **786 passed, 0
+>   failures**, same 6/7. *Over-detecting is free at the GATE and is not free in a reader that
+>   acts on it* -- this file's own rule, and the second round running that it decided a fix.
+>   **The residual is recorded rather than quietly closed.** A POSITIONAL publish whose noun
+>   and verb both come from one expansion is still not read -- identical before and after, so
+>   a standing gap and not a regression -- because closing it means giving that reader the
+>   slot that cost the three false blocks. Pinned as a GAP, not a pass.
+>   **And one KNOWN COST is pinned instead of hidden:** the QUOTED spelling arms too, though
+>   bash keeps it one word and the CLI answers `unknown command`, so that command publishes
+>   nothing and refusing it is cry-wolf -- 0 before, 2 after. Narrowing the branch to unquoted
+>   tokens was written and MEASURED and moved nothing, because the tokenizer lifts a quoted
+>   substitution's interior, so the two spellings are indistinguishable at that point. Removed
+>   as surface area rather than kept as a distinction it does not make.
+>   Red-first **5 of 7** new assertions by name -- the four shapes and the cost, which moved in
+>   one direction and so discriminates; the gap pin and the control stay green. The guard
+>   refused its own author a **fourteenth** time, prose again. 786 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

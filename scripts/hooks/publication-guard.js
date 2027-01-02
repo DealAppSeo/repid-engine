@@ -1184,6 +1184,48 @@ function ghSubcommands(toks, raw = toks) {
       }
     }
     if (found > 0) continue;
+    // ONE EXPANSION CAN SUPPLY BOTH THE NOUN AND THE VERB, AND THEN NO VERB TOKEN IS LEFT
+    // TO FIND [MEASURED 2027-01-02, filed by review 74]. bash word-splits an unquoted
+    // substitution, so `gh $(echo pr create) <flag> <file>` reaches the CLI as the ordinary
+    // words `[gh][pr][create][...]` -- printf prints exactly that, and `bash -n` accepts it.
+    // The entry above taught this walk that an unresolvable token stands for every NOUN, and
+    // separately for every VERB, but each half assumed the OTHER half was a token of its
+    // own: with both inside one substitution the verb search found nothing, the walk fell
+    // through to `verb: null`, and the gate called an ordinary publish not-publishing -- so
+    // NO READER RAN AT ALL, the widest failure available here. PRE-EXISTING: main fails all
+    // four spellings, and so does every commit of this branch.
+    //
+    // Measured, not assumed: `gh $(echo pr) create ...` and `gh pr $(echo create) ...` both
+    // ARM, which is what located this -- the gap is exactly the case where one expansion
+    // covers both slots. A first attempt read the verb token's cut word instead and moved
+    // NOTHING (3/7 before and after); it was reverted rather than left looking like
+    // coverage, because the token it wanted is inside the substitution and never reaches
+    // this comparison.
+    //
+    // So where the noun itself is unresolved, every verb of that noun is a candidate too.
+    // Over-detecting is free HERE and nowhere else: arming only means the readers run, and
+    // a command carrying no content flag then reads nothing and allows. The QUOTED spelling
+    // is NOT this shape and must not arm on it -- bash keeps it one word and the CLI answers
+    // `unknown command "pr create"`, so it cannot publish; a control pins that it stays 0.
+    // KNOWN COST, MEASURED RATHER THAN ARGUED AWAY: the QUOTED spelling arms here too, and
+    // bash does not word-split a quoted substitution, so it yields ONE word that the CLI
+    // rejects with `unknown command`. That command publishes nothing, so refusing it is a
+    // cry-wolf cost -- 0 before this change, 2 after -- and a test pins it so the cost is
+    // visible rather than implied.
+    //
+    // Narrowing the branch to unquoted tokens was WRITTEN AND MEASURED, and it moved
+    // NOTHING: the tokenizer lifts a quoted substitution's interior, so by this point the
+    // two spellings are indistinguishable here and `bareStart` reads the lifted word either
+    // way. It was removed rather than left looking like a distinction it does not make --
+    // an addition no assertion can tell apart is surface area. Telling them apart would
+    // mean carrying the lift's own quoting through to this walk, which is a change to the
+    // tokenizer and its consumers, not to this branch.
+    if (isUnresolved(raw[i] ?? toks[i])) {
+      for (const verb of verbs) {
+        out.push({ noun: nounName, verb, nounAt: i, verbAt: -1 });
+      }
+      continue;
+    }
     // verbAt travels with the verb so the positional reader cannot look it up again and
     // disagree -- the mistake this file already made twice, once with a regex beside a
     // token walk and once with two spellings of the same token list.
