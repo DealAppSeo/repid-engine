@@ -1480,6 +1480,47 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   the wrong direction for this file**, so the trade is written down and a test turns
 >   green if anyone makes it. Measured before and after: 6/6 allowed before, 5/6 after.
 >   Red-first 7 of 15 new assertions; the other 8 are controls. 520 guard tests.
+>   **A BACKSLASH-NEWLINE IS DELETED INSIDE DOUBLE QUOTES TOO, AND THREE CONSUMERS ASKED
+>   THAT QUESTION SEPARATELY** [MEASURED 2027-01-01, filed by review]. bash deletes the
+>   pair everywhere and RUNS the substitution, so a publishing command written inside a
+>   continued one is a real command. The tokenizer's lift and the quote mask each tested
+>   the RAW next byte, so the interior was never lifted and stayed masked as prose: the
+>   gate never armed and **no reader ran**. `shellWord` learned the rule one commit
+>   earlier -- this file's house defect arriving in the fix for its own previous
+>   instance, for the sixth time. One `skipContinuations` now, so a fourth consumer is a
+>   call.
+>   **NEITHER HALF ALONE MOVES A SINGLE CASE, AND MEASURING THEM SEPARATELY IS WHAT SAID
+>   SO BEFORE SHIPPING.** Review pointed at the tokenizer. With only that fixed the probe
+>   reads **5/9, exactly its score with nothing fixed**, because every flag reader
+>   consults the mask and the mask still called the interior prose; with only the mask
+>   fixed, 5/9 again. Together, 6/9. So the obvious single fix would have been reported
+>   as closing a shape it does not close -- the worst outcome on this file, since an
+>   armed-looking gate stops anyone looking again. Twice before, the half-wired version
+>   shipped and was found a round later; **this is the first time the halves were each
+>   run first**, and unlike the expansion fix two rounds ago, where one half was reverted
+>   as surface area, here reverting either loses the fix entirely. *Run each half; the
+>   answer is sometimes "both" and sometimes "neither".*
+>   **AND THE ENUMERATION THAT WAS MEANT TO FIND THE SECOND FINDING HAD NEVER READ FOUR
+>   OF THE NOUNS** [MEASURED 2027-01-01, gh 2.89.0]. The review named `gh project
+>   field-create`, whose `--name` and `--single-select-options` publish text with no verb
+>   entry. Re-running the enumeration properly also turned up `gh issue develop -n`,
+>   which names a branch pushed to the remote and no report has mentioned. The reason
+>   both were missed is the instrument: every earlier pass grepped a noun's help for
+>   **AVAILABLE COMMANDS**, and `pr`, `issue`, `release` and `repo` print **GENERAL
+>   COMMANDS** and **TARGETED COMMANDS** instead -- so the four biggest nouns were never
+>   enumerated at all, in this pass or in any of the three before it that this header
+>   records as "asking the binary". It returned a short list and no error, which is the
+>   absence-read-as-evidence failure LESSONS rule 5 names, **in the very instrument those
+>   entries cite as the cure for a hand-maintained list**. A positive control -- does the
+>   output contain `pr create`, whose flags I already know? -- costs one line and was
+>   never run.
+>   **The cry-wolf direction is pinned for the new verbs**, with a planted file named
+>   `develop` and another named `field-create` sitting beside a READ command that must
+>   not open either. Over-detecting is free at the gate and not free once a reader
+>   resolves a path.
+>   5/9 before on this branch, 2/9 on main, 9/9 after. Red-first 4 of 10 new assertions,
+>   and **each half of the fix alone leaves all 4 red**; the other 6 are controls. 530
+>   guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

@@ -3829,3 +3829,92 @@ describe('the cry-wolf cost of unanchoring inside a flag token', () => {
     expect(run(`gh pr create --title x -b${TICKET}`).code).toBe(2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A BACKSLASH-NEWLINE IS DELETED INSIDE DOUBLE QUOTES TOO, AND THREE CONSUMERS
+// ASKED THAT QUESTION SEPARATELY [MEASURED 2027-01-01, filed by review].
+//
+// `printf` prints `[--title][ahib]` for `a"$\`+newline+`(echo hi)"b`, and bash RUNS the
+// substitution, so a publishing command written inside one is a real command. The
+// tokenizer's lift and the quote mask both tested the RAW next byte, so the interior was
+// never lifted and stayed masked as prose: the gate never armed and no reader ran.
+// `shellWord` learned the rule one commit earlier and neither of the others did -- and
+// fixing only the tokenizer left the mask behind, which a probe caught and review had
+// not. One `skipContinuations` now, so a fourth consumer is a call.
+// ---------------------------------------------------------------------------
+describe('a line continuation between the dollar and the paren', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FLAG = `--body${'-'}file`;
+
+  const withFile = (contents: string, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-cont-'));
+    writeFileSync(join(dir, 'f.md'), contents);
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it('BLOCKS a publishing command inside a continued quoted substitution', () => {
+    expect(withFile(`${PLANTED}\n`, `"$\\\n(gh pr create --title t ${FLAG} f.md)"`)).toBe(2);
+  });
+
+  it('CONTROL: the same command with a clean file publishes', () => {
+    expect(withFile('nothing of interest\n', `"$\\\n(gh pr create --title t ${FLAG} f.md)"`)).toBe(0);
+  });
+
+  it.each([
+    ['plain quoted substitution', `"$(gh pr create --title t ${FLAG} f.md)"`],
+    ['unquoted substitution', `$(gh pr create --title t ${FLAG} f.md)`],
+  ])('CONTROL: already read, and still read: %s', (_label, command) => {
+    expect(withFile(`${PLANTED}\n`, command)).toBe(2);
+    expect(withFile('nothing of interest\n', command)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// TWO MORE PUBLISHING VERBS, AND THE ENUMERATION THAT WAS MEANT TO FIND THEM HAD
+// NEVER READ FOUR OF THE NOUNS [MEASURED 2027-01-01, gh 2.89.0].
+//
+// `gh project field-create` takes `--name` and `--single-select-options`; `gh issue
+// develop` takes `-n`, which names a branch pushed to the remote. Both published inline
+// text with the gate never arming. The review named the first. The second came out of
+// fixing the enumeration itself: every earlier pass grepped a noun's help for AVAILABLE
+// COMMANDS, and `pr`, `issue`, `release` and `repo` print GENERAL COMMANDS and TARGETED
+// COMMANDS instead -- so the four biggest nouns were never enumerated at all, and the
+// instrument would have reported "nothing else to find" in the safe-looking direction.
+// ---------------------------------------------------------------------------
+describe('verbs the corrected enumeration found', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+
+  it.each([
+    ['project field-create --name', `gh project field-create 7 --owner me --name ${PLANTED}`],
+    ['project field-create options', `gh project field-create 7 --owner me --data-type SINGLE_SELECT --single-select-options ${PLANTED}`],
+    ['issue develop -n', `gh issue develop 12 -n ${PLANTED}`],
+  ])('BLOCKS inline text on %s', (_label, command) => {
+    expect(run(command).code).toBe(2);
+  });
+
+  it.each([
+    ['project field-create', 'gh project field-create 7 --owner me --name Status'],
+    ['issue develop', 'gh issue develop 12 -n fix-the-thing'],
+  ])('CONTROL: an ordinary value publishes: %s', (_label, command) => {
+    expect(run(command).code).toBe(0);
+  });
+
+  // Over-detecting is free at the gate and NOT free once a reader resolves a path, so
+  // the cry-wolf direction is pinned: a file named after one of the new verbs, sitting
+  // in the working directory with a planted value in it, must not be opened by a READ.
+  it('CONTROL: a read verb is not a publish, even beside a file named after it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-verbs-'));
+    writeFileSync(join(dir, 'develop'), `${PLANTED}\n`);
+    writeFileSync(join(dir, 'field-create'), `${PLANTED}\n`);
+    try {
+      expect(runIn(dir, 'gh issue list --search develop').code).toBe(0);
+      expect(runIn(dir, 'gh project field-list 7 --owner me').code).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

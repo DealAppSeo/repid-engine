@@ -596,7 +596,7 @@ const PUBLISHING_SUBCOMMANDS = {
   // `--body`), which is why the flag is not read as content anywhere: the same spelling is
   // content on one verb and a mode on another, as `-a` already is across nouns.
   pr: ['create', 'edit', 'comment', 'review', 'merge', 'revert', 'close', 'reopen'],
-  issue: ['create', 'edit', 'comment', 'close', 'reopen'],
+  issue: ['create', 'edit', 'comment', 'close', 'reopen', 'develop'],
   // THE QUESTION WAS NARROWER THAN THE ANSWER FOR THE THIRD TIME [MEASURED 2027-01-01,
   // gh 2.89.0, filed by review]. The first pass asked which subcommands take a content
   // FILE flag; the second asked for the comment/body/notes/message spellings. Neither
@@ -614,7 +614,7 @@ const PUBLISHING_SUBCOMMANDS = {
   // `project gh` is NOT a verb: it appeared in the enumeration because the noun's help
   // text names the tool, and `gh project gh --help` just prints that help. Checking the
   // binary is what kept a parse artifact of my own script out of this table.
-  project: ['item-create', 'item-edit', 'create', 'edit', 'copy'],
+  project: ['item-create', 'item-edit', 'field-create', 'create', 'edit', 'copy'],
   label: ['create', 'edit'],
   repo: ['create', 'edit'],
   // `edit` rewrites the notes of a PUBLISHED release; `upload` adds asset FILES to one.
@@ -765,6 +765,46 @@ const TOKEN_RE = /(?:"(?:\\[\s\S]|[^"\\\n])*"|'[^'\n]*'|\\[\s\S]|[^\s"']|['"])+/
  * cannot see: the command is right there in the text. Expanding it also lets the
  * positional reader open a substituted path it could not reach before.
  */
+/**
+ * A token with every backslash-newline removed, plus a map back to the raw offsets.
+ *
+ * bash deletes that pair EVERYWHERE, double quotes included -- `printf` prints
+ * `[--title][ahib]` for `a"$\`+newline+`(echo hi)"b`, and it RUNS the substitution. The
+ * caller below tests raw bytes for the substitution marker, so a continuation between
+ * the dollar and the paren hid one: the interior was never lifted, the gate never armed,
+ * and nothing was scanned at all [MEASURED 2027-01-01, filed by review].
+ *
+ * `shellWord` learned this rule one commit earlier and this consumer did not, which is
+ * this repo's house defect arriving in the fix for its own previous instance. The map is
+ * what keeps `starts` honest: the comment mask is indexed against the RAW command, so an
+ * offset taken from the stripped copy would point at the wrong character.
+ */
+/**
+ * The index of the first character at or after `i` that bash keeps -- it deletes every
+ * backslash-newline pair, so a lookahead that reads the raw next byte is asking a
+ * question about the text rather than about the command.
+ *
+ * THREE consumers ask it: `shellWord`'s dollar lookaheads, the tokenizer's lift of a
+ * quoted substitution, and the quote mask's own. Each was written separately and each
+ * was wrong in turn -- so it is one function now, and a fourth is a call.
+ */
+function skipContinuations(s, i) {
+  let j = i;
+  while (s[j] === '\\' && s[j + 1] === '\n') j += 2;
+  return j;
+}
+
+function stripContinuations(s) {
+  let text = '';
+  const at = [];
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === '\\' && s[i + 1] === '\n') { i += 1; continue; }
+    at.push(i);
+    text += s[i];
+  }
+  return { text, at };
+}
+
 function tokenize(cmd) {
   const out = [];
   /**
@@ -793,10 +833,11 @@ function tokenize(cmd) {
   const starts = [];
   for (const m of cmd.matchAll(TOKEN_RE)) {
     const t = m[0];
-    if (t.startsWith('"') && /\$\(|`/.test(t)) {
-      for (const inn of t.slice(1, -1).matchAll(TOKEN_RE)) {
+    const joined = stripContinuations(t);
+    if (joined.text.startsWith('"') && /\$\(|`/.test(joined.text)) {
+      for (const inn of joined.text.slice(1, -1).matchAll(TOKEN_RE)) {
         inner.add(out.push(inn[0]) - 1);
-        starts.push(m.index + 1 + inn.index);
+        starts.push(m.index + (joined.at[1 + inn.index] ?? 1 + inn.index));
       }
       continue;
     }
@@ -1478,11 +1519,7 @@ function shellWord(token) {
     // resolve that literal at all, so it fails CLOSED, while the continuation handling
     // added here made the name resolvable. 7/10 before on every commit of this branch,
     // against main's 9/10; 10/10 after.
-    const after = (() => {
-      let j = i + 1;
-      while (token[j] === '\\' && token[j + 1] === '\n') j += 2;
-      return token[j] ?? '';
-    })();
+    const after = token[skipContinuations(token, i + 1)] ?? '';
     if ((q === null || q === '"') && ch === '$'
         && /[A-Za-z0-9_{[$!?*@#-]/.test(after)) hasSubst = true;
     if (q === null && ch === '$' && after === '(') substDelta += 1;
@@ -1761,10 +1798,16 @@ function gatherText(cmd) {
       // blind spot for free -- it counted parens without knowing about quotes, so a `)`
       // inside an inner quoted argument ended the substitution early. Here the closing
       // delimiter is only recognised while no inner quote is open, which is bash's rule.
-      if (q === '"' && ch === '$' && cmd[i + 1] === '(') {
-        mask[i] = 1; mask[i + 1] = 1;
+      // The paren may be a continuation away: bash deletes the pair, so this IS `$(`.
+      // Without this the interior stayed masked as prose, every flag reader skipped it,
+      // and a publishing command written inside one published unscanned. The tokenizer
+      // had the same raw-byte test, and fixing only that one left this reader behind --
+      // the half-wired shape this file records, caught by a probe rather than by review.
+      if (q === '"' && ch === '$' && cmd[skipContinuations(cmd, i + 1)] === '(') {
+        const open = skipContinuations(cmd, i + 1);
+        for (let k = i; k <= open; k += 1) mask[k] = 1;
         subs.push({ restore: q, kind: 'paren', depth: 1 });
-        q = null; i += 1; continue;
+        q = null; i = open; continue;
       }
       if (q === '"' && ch === '`') {
         mask[i] = 1;
