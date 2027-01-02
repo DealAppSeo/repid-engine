@@ -2364,14 +2364,18 @@ function gatherText(cmd) {
     //
     // Two things this flag needs that the long ones do not, which is why `sep` exists
     // rather than a fourth copy. Its separator is OPTIONAL (`-Ffile` is one token to
-    // pflag, and shorthands cluster with the value going to the last: `-dF file`). And
+    // pflag, and shorthands cluster with the value going to the FIRST value-taking flag,
+    // so the letter run is LAZY: measured on gh 2.89.0, `-L1L2`, `-dL1L2` and `-L=1L2`
+    // all report `invalid argument "1L2"`, which is the whole remainder after that flag
+    // and shows `=` consumed as a separator. A greedy run cut at the LAST matching letter,
+    // so `-FaFb.md` resolved `b.md` and the `=` spelling resolved `=x.md`). And
     // its boundary is a LOOKBEHIND, so `m.index` lands on the flag itself and the
     // quoted-run filter inside the reader can tell an argument from prose -- which also
     // removes a false block this reader had, since a flag written inside a title was
     // read as a real one before.
-    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*F`, '-F', '[=\\s]*', /^[A-Za-z0-9_.[\]-]+=/);
+    readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*?F`, '-F', '[=\\s]*', /^[A-Za-z0-9_.[\]-]+=/);
     readFlagTokens([], {
-      short: /^-[A-Za-z]*F(.*)$/,
+      short: /^-[A-Za-z]*?F=?(.*)$/,
       label: '-F',
       skip: /^[A-Za-z0-9_.[\]-]+=/,
     });

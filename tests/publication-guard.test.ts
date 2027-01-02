@@ -4515,3 +4515,90 @@ describe('a word mixing quoted and unquoted substitutions', () => {
     expect(withFile(true, `${API} "$(echo a)" && echo done`)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// THE SHORT CONTENT FLAG CUT ITS VALUE AT THE LAST LETTER AND KEPT pflag's SEPARATOR
+// [MEASURED 2027-01-01, gh 2.89.0, filed by review]. pflag gives a cluster's value to the
+// FIRST value-taking flag in it and consumes a following `=` as a separator: `-L1L2`,
+// `-dL1L2` and `-L=1L2` all report `invalid argument "1L2"`, with `-L=3` reaching the API
+// as the control that flag parsing succeeded.
+//
+// The guard's letter run was GREEDY in both readers, so it cut at the LAST matching letter:
+// `-FaFb.md` resolved `b.md` where gh reads `aFb.md`. And the token reader kept the `=`, so
+// `-F=x.md` resolved `=x.md` where gh reads `x.md`.
+//
+// Every planted case has a CLEAN DECOY at the name the guard would resolve instead, so a
+// block proves it read the right file rather than failing closed on an absent name.
+//
+// PRE-EXISTING: main and every commit of this branch score 6/12 on this probe, so neither
+// half is a regression of the commit the review named. The two halves are STRICTLY
+// DISJOINT -- lazy alone 10/12, the `=` alone 8/12, together 12/12.
+// ---------------------------------------------------------------------------
+describe('a short content flag whose value is attached', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const DASH_F = `-${'F'}`;
+  const PR = 'gh pr create --title t';
+
+  const withFiles = (
+    real: string,
+    decoy: string | null,
+    planted: boolean,
+    command: string,
+  ) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-shortflag-'));
+    writeFileSync(join(dir, real), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    if (decoy) writeFileSync(join(dir, decoy), 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['an attached value holding the flag letter', `${PR} ${DASH_F}aFb.md`, 'aFb.md', 'b.md'],
+    ['a clustered attached value', `${PR} -dFaFb.md`, 'aFb.md', 'b.md'],
+    ['two further flag letters', `${PR} ${DASH_F}aFbFc.md`, 'aFbFc.md', 'c.md'],
+    // The ANSI-C spellings are where the TOKEN reader is the only path, because the regex
+    // reader sees no contiguous flag. bash gives [-F=x.md] and [-FaFb.md] for all of these.
+    ['an ANSI-C flag with an = separator', `${PR} $'\\x2dF'=x.md`, 'x.md', '=x.md'],
+    ['an ANSI-C flag split across runs', `${PR} $'\\x2d'$'F'=x.md`, 'x.md', '=x.md'],
+    ['an ANSI-C flag with an attached value', `${PR} $'\\x2dF'aFb.md`, 'aFb.md', 'b.md'],
+  ])('reads the file gh reads, not a decoy, with %s', (_label, command, real, decoy) => {
+    expect(withFiles(real, decoy, true, command)).toBe(2);
+    expect(withFiles(real, decoy, false, command)).toBe(0);
+  });
+
+  it.each([
+    ['a plain = separator', `${PR} ${DASH_F}=x.md`, 'x.md', '=x.md'],
+    ['a clustered = separator', `${PR} -dF=x.md`, 'x.md', '=x.md'],
+  ])('CONTROL: %s blocks by the regex reader even while the token reader misread it', (
+    _label,
+    command,
+    real,
+    decoy,
+  ) => {
+    // These two blocked BEFORE the fix as well -- not because the token reader was right,
+    // but because the regex reader's own separator class already ate the `=` and resolved
+    // the real file. Coverage that depends on a second reader getting it right is not
+    // coverage, which is why the token reader was fixed even though these stayed green.
+    expect(withFiles(real, decoy, true, command)).toBe(2);
+    expect(withFiles(real, decoy, false, command)).toBe(0);
+  });
+
+  it.each([
+    ['attached', `${PR} ${DASH_F}x.md`],
+    ['separate', `${PR} ${DASH_F} x.md`],
+    ['clustered and separate', `${PR} -dF x.md`],
+  ])('CONTROL: the ordinary %s spelling still reads the file', (_label, command) => {
+    expect(withFiles('x.md', null, true, command)).toBe(2);
+    expect(withFiles('x.md', null, false, command)).toBe(0);
+  });
+
+  it('CRY-WOLF CONTROL: a gh api field assignment is not a path', () => {
+    // `-F key=value` on gh api is a field, so nothing is opened and a file sitting beside it
+    // holding the value must not be read. If the lazy run ever started arming on field
+    // assignments, this turns red.
+    expect(withFiles('x.md', null, true, `gh api repos/o/r/x ${DASH_F} key=value`)).toBe(0);
+  });
+});

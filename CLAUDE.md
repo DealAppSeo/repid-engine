@@ -1777,6 +1777,39 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   wrong control was an invalid-bash case; this one is valid bash whose CONSEQUENCE I got
 >   wrong. **A control is the one assertion whose own correctness nothing else checks**, and
 >   running it is what caught both.
+>   **THE SHORT CONTENT FLAG CUT ITS VALUE AT THE LAST LETTER, AND KEPT pflag's SEPARATOR**
+>   [MEASURED 2027-01-01, gh 2.89.0, filed by review]. pflag gives a cluster's value to the
+>   FIRST value-taking flag in it and consumes a following `=` as a separator: `-L1L2`,
+>   `-dL1L2` and `-L=1L2` all report `invalid argument "1L2"`, with `-L=3` reaching the API as
+>   the control that flag parsing succeeded. The guard's letter run was GREEDY in BOTH readers,
+>   so it cut at the LAST matching letter -- `-FaFb.md` resolved `b.md` where gh reads
+>   `aFb.md` -- and the token reader kept the `=`, so `-F=x.md` resolved `=x.md`. With a clean
+>   decoy at each of those names, **6 of 12 shapes published a planted key at exit 0 after
+>   genuinely reading a file**: the wrong-file shape, for the tenth time here. **PRE-EXISTING**
+>   -- main and every commit of this branch score 6/12 -- so neither half is a regression of
+>   the commit the review named, which was the flattering reading available in the other
+>   direction.
+>   **THE FINDING'S OWN QUALIFIER WAS THE LOAD-BEARING WORD, AND MY FIRST PROBE DROPPED IT.**
+>   It said the *ANSI-C-activated* short reader misreads `-F=value`; I probed the plain
+>   spelling, found it BLOCKS, and nearly filed that half as not reproducing. It blocks because
+>   the REGEX reader's separator class already eats the `=` and resolves the real file -- so
+>   the plain spelling is **coverage depending on a second reader getting it right**, which
+>   this file already says is not coverage. In the ANSI-C spellings there is no contiguous flag
+>   for that reader to match, the token reader is the only path, and the decoy is scanned.
+>   **Reproduce a reported shape AS REPORTED, qualifiers included** -- fifth time on this file,
+>   and the first where the dropped word was the one naming the only reader that runs.
+>   **THE TWO HALVES ARE STRICTLY DISJOINT, which is the second time that answer has come up.**
+>   Lazy alone 10/12, leaving both `=` shapes; the `=` alone 8/12, leaving all four greedy
+>   shapes; together 12/12. Reverting the whole fix turns 6 tests red by name, the lazy half
+>   alone leaves 2 red and the `=` half alone 4 -- the suite and the probe agreeing about which
+>   half covers what. *Run each half: the answer has now been both, neither, one-depends-on-the-
+>   other, strictly disjoint (twice), and one half pure surface area.*
+>   The cry-wolf direction is pinned: `gh api <path> -F key=value` is a FIELD, not a path, so a
+>   file beside it holding the value must still exit 0. Red-first 6 of 12 new assertions; the
+>   other 6 are controls, two of them labelled as blocking by the regex reader rather than by
+>   the reader under test. Sweep: 83 probes before and after, whole outputs diffed entire, only
+>   this round's hunk, and this round's probe confirmed present in the before-file. 608 guard
+>   tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
