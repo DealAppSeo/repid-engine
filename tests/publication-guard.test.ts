@@ -4079,3 +4079,81 @@ describe('an inline secret joined from adjacent runs', () => {
     expect(run(`gh pr create --title t ${FLAG} ${Q}${PLANTED}${Q}`).code).toBe(2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// THE QUOTE MASK'S OWN DOLLAR LOOKAHEADS, AND THEN THE TOKENIZER ONE WALK OUT
+// [MEASURED 2027-01-01; the mask half filed by review, the tokenizer half found
+// while probing it].
+//
+// bash deletes a backslash-newline before anything else, so a dollar, a continuation and a
+// quoted run is still ANSI-C or locale quoting, and a dollar, a continuation and a brace is
+// still a parameter expansion. The mask is a SEPARATE WALK from `shellWord`, which learned
+// that rule one commit earlier, so its two dollar lookaheads still read the raw byte: the
+// ANSI-C run closed at an escaped quote, the `#` after it was read as a comment, and a real
+// content flag further along the line was masked away.
+//
+// FOURTH cost out of the comment mask, and main fails these as FALSE BLOCKS instead -- so
+// this branch had traded main's cry-wolf refusal for a leak, which is the trade nobody
+// chooses because nobody asks which characters the two disagree about.
+//
+// The remaining shape was NOT the mask. `gatherText` read the file correctly while
+// `isPublishing` refused to arm, and that asymmetry located `TOKEN_RE`: an ANSI-C run
+// processes backslash escapes and a plain single-quoted one does not, and the walk knew
+// only the second, so the word split at the escaped quote, a bare `#` became its own token,
+// and the `gh api` invocation was cut before its method and field file. A REGRESSION of
+// this branch -- main blocks it -- and the fifth fail-open from that invocation scoping.
+// 3/7 before, 6/7 with the mask halves, 7/7 with the tokenizer too.
+// ---------------------------------------------------------------------------
+describe('a line continuation before a dollar-quoted run', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FLAG = `--body${'-'}file`;
+  const SQ = String.fromCharCode(39);
+  const NL = '\\\n';
+  const FIELD = `-F body=${'@'}f.md`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-maskcont-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['ANSI-C quoting holding an escaped quote and a hash',
+      `gh pr create --title $${NL}${SQ}a\\${SQ} # b${SQ} ${FLAG} f.md`],
+    ['a braced expansion holding a hash',
+      `gh pr create --title $${NL}{X:- # } ${FLAG} f.md`],
+    ['the same ANSI-C run before a short body-file flag',
+      `gh issue create --title $${NL}${SQ}a\\${SQ} # b${SQ} -F f.md`],
+  ])('reads the content flag after %s', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it.each([
+    ['continued', `gh api repos/o/r/issues --title $${NL}${SQ}a\\${SQ} # b${SQ} -X POST ${FIELD}`],
+    ['contiguous', `gh api repos/o/r/issues --title $${SQ}a\\${SQ} # b${SQ} -X POST ${FIELD}`],
+  ])('arms the gh api gate past a %s ANSI-C run holding a hash', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  // CONTROLS. Without these a blanket "never mask a hash" would score the same.
+  it('CONTROL: a genuine comment still hides the flag after it', () => {
+    // bash passes no content flag at all here, so the guard must not read the file.
+    expect(withFile(true, `gh pr create --title t # ${FLAG} f.md`)).toBe(0);
+  });
+
+  it('CONTROL: a PLAIN single-quoted run really does close at a backslash', () => {
+    // `'a\'` ends the run, so ` # b'` is a real comment and bash passes no content flag.
+    expect(withFile(true, `gh pr create --title ${SQ}a\\${SQ} # b${SQ} ${FLAG} f.md`)).toBe(0);
+  });
+
+  it('CONTROL: the same shapes without a continuation already worked', () => {
+    expect(withFile(true, `gh pr create --title $${SQ}a\\${SQ} # b${SQ} ${FLAG} f.md`)).toBe(2);
+    expect(withFile(true, `gh pr create --title ${'${X:- # }'} ${FLAG} f.md`)).toBe(2);
+  });
+});

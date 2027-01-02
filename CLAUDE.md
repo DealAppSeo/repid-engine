@@ -1590,6 +1590,47 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   first probe run instead of after a push, because every case now carries a clean control
 >   by default. A derived list is not the same shape as the list it derives from.
 >   Red-first 6 of 9 new assertions; the other 3 are controls. 547 guard tests.
+>   **THE MASK'S OWN DOLLAR LOOKAHEADS, AND THEN THE TOKENIZER ONE WALK OUT** [MEASURED
+>   2027-01-01; the mask half filed by review, the tokenizer half found while probing it].
+>   bash deletes a backslash-newline before anything else, so a dollar, a continuation and a
+>   quoted run is still ANSI-C or locale quoting, and a dollar, a continuation and a brace is
+>   still a parameter expansion. The mask is a SEPARATE WALK from `shellWord`, which learned
+>   that rule one commit earlier, so its two dollar lookaheads still read the raw byte: the
+>   ANSI-C run closed at an ESCAPED quote, the `#` after it was read as a comment, and a real
+>   content flag further along the line was masked away. **FOURTH cost out of the comment
+>   mask**, and main fails these as FALSE BLOCKS instead -- so this branch had traded main's
+>   cry-wolf refusal for a leak, the trade nobody chooses because nobody asks which
+>   characters the two disagree about.
+>   **THE REMAINING SHAPE WAS NOT THE MASK, AND AN ASYMMETRY IS WHAT SAID SO.**
+>   `gatherText` read the file correctly while `isPublishing` refused to arm -- so the mask
+>   was right and a consumer upstream of it was wrong. `TOKEN_RE` knew that a DOUBLE-quoted
+>   run processes backslash escapes and that a plain single-quoted one does not, and had no
+>   alternative for ANSI-C, which processes them too. The word therefore split at the escaped
+>   quote, a bare `#` became its own token, `isShellBoundary` read it as a comment, and the
+>   `gh api` invocation was cut before its method and its field file: **the gate said NOT
+>   publishing and no reader ran at all**, the widest failure available here. A REGRESSION of
+>   this branch -- main blocks it -- and the **FIFTH** fail-open that one invocation scoping
+>   has produced of exactly this shape. **Ask which CONSUMER disagrees with which, not only
+>   which rule is missing**: two of them reading the same command differently is what points
+>   at the walk they share.
+>   **THE FIX WAS TWO TOKENS AND THE SECOND WAS INVISIBLE WITHOUT A RE-MEASUREMENT.** Adding
+>   the ANSI-C alternative closed the contiguous spelling and left the continued one, because
+>   the new alternative wanted `$'` adjacent and bash deletes the pair first; a regex cannot
+>   call `skipContinuations`, so the pair is in the pattern. **Running the probe again after
+>   a fix that "obviously" worked is what caught it** -- it had moved 6/7 to 6/7, the same
+>   score by a different failure.
+>   **AND MY OWN FIRST PROBE REPORTED HALF THE REPORT AS ABSENT.** Its braced case used an
+>   expansion with NO space before its `#`, where no comment can open whatever the mask does,
+>   so it measured the untouched path and scored that half green -- this file's own
+>   transformation/input lesson, met in my own instrument, now the fourth time. Its other case
+>   used `-F` on `gh pr create`, which the BINARY says is the short `--body-file`, not a
+>   field: a path containing `=` there is the documented KNOWN COST and nothing to do with
+>   this finding. Checking the binary separated a gap from a limit for the sixth time.
+>   3/7 before on this branch, 6/7 with the mask halves, 7/7 with the tokenizer; main 6/7
+>   with one false block. Red-first 5 of 10 new assertions, of which 2 need the tokenizer
+>   half alone; the other 5 are controls -- among them a PLAIN single-quoted run, which
+>   really does close at a backslash, so a blanket "never mask a hash" would turn it red.
+>   555 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

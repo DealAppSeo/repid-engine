@@ -748,7 +748,19 @@ const HEX64_HINT =
 // carrying a line continuation was SPLIT IN TWO here -- upstream of shellWord, which is why
 // teaching that walk the rule was not enough on its own [MEASURED 2027-01-01]. bash deletes
 // the pair before word splitting, so `no\<newline>tes.md` is the single word `notes.md`.
-const TOKEN_RE = /(?:"(?:\\[\s\S]|[^"\\\n])*"|'[^'\n]*'|\\[\s\S]|[^\s"']|['"])+/g;
+// AN ANSI-C RUN PROCESSES BACKSLASH ESCAPES AND A PLAIN SINGLE-QUOTED ONE DOES NOT, AND
+// THIS WALK KNEW ONLY THE SECOND [MEASURED 2027-01-01]. bash keeps an ANSI-C run open past
+// an escaped quote, so a dollar-quoted value holding one is a single word -- `printf`
+// prints `[--title][a' # b][-X][POST]`. Without the first alternative below the word split
+// at that quote, a bare `#` became its own token, `isShellBoundary` read it as a comment,
+// and the `gh api` invocation was cut before its method and its field file: the gate said
+// NOT publishing and no reader ran at all. A REGRESSION of this branch -- main blocks it,
+// because main does not scope the invocation -- and the FIFTH fail-open that scoping has
+// produced of this shape. Found while probing a mask finding whose own fix was already in:
+// `gatherText` read the file correctly while `isPublishing` refused to arm, which is how
+// the walk rather than the mask was located. The plain single-quoted alternative is kept
+// as it was, because there a backslash really is literal and the run really does close.
+const TOKEN_RE = /(?:\$(?:\\\n)*'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"|'[^'\n]*'|\\[\s\S]|[^\s"']|['"])+/g;
 
 /**
  * A DOUBLE-quoted run holding a command substitution is not a literal string: bash RUNS
@@ -1891,9 +1903,19 @@ function gatherText(cmd) {
       // ANSI-C one: every time, from modelling the spelling in front of the author rather
       // than what bash consumes.
       if (ch === '$' && cmd[i + 1] === '$') { i += 1; continue; }
-      if (ch === '$' && (cmd[i + 1] === "'" || cmd[i + 1] === '"')) {
-        mask[i] = 1;
-        i += 1;
+      // FOURTH COST OUT OF THIS ONE FEATURE, and the quote may be a CONTINUATION away
+      // [MEASURED 2027-01-01, filed by review]. bash deletes a backslash-newline before
+      // anything else, so a dollar, a continuation and a quoted run is still ANSI-C or
+      // locale quoting: `printf` prints the same word with the pair and without it. The
+      // raw-byte lookahead met the backslash, the run was never opened as ANSI-C, so it
+      // closed at an ESCAPED quote, the `#` after it was read as a comment, and a real
+      // content flag further along the line was masked away -- a planted key published at
+      // exit 0. `shellWord` learned this rule one commit ago and the mask is a separate
+      // walk: WHICH REPRESENTATION each consumer reads, for the fifth time on this file.
+      const quoteAt = skipContinuations(cmd, i + 1);
+      if (ch === '$' && (cmd[quoteAt] === "'" || cmd[quoteAt] === '"')) {
+        for (let k = i; k <= quoteAt; k += 1) mask[k] = 1;
+        i = quoteAt;
         q = cmd[i];
         ansiQ = q === "'";
         mask[i] = 1;
@@ -1929,7 +1951,13 @@ function gatherText(cmd) {
       // anyway. Depth, not a flag, because `${x:-${y}}` nests. The interior is left
       // UNMASKED on purpose: bash expands it, so a content flag written there is read as
       // real, which is the fail-CLOSED direction this guard documents.
-      if (q === null && ch === '$' && cmd[i + 1] === '{') { braceDepth += 1; i += 1; continue; }
+      // Also a continuation away, and measured separately: the first probe of this used a
+      // braced expansion with no space before its `#`, where no comment can open whatever
+      // the mask does, so it reported the shape as absent. It is not.
+      if (q === null && ch === '$') {
+        const braceAt = skipContinuations(cmd, i + 1);
+        if (cmd[braceAt] === '{') { braceDepth += 1; i = braceAt; continue; }
+      }
       if (q === null && braceDepth > 0 && ch === '}') { braceDepth -= 1; continue; }
       if (ch === '#' && braceDepth === 0
           && (i === 0 || (i !== afterEsc && / |\t|\n|[;&]/.test(cmd[i - 1])))) {
