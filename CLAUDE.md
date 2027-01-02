@@ -1751,6 +1751,32 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   answered without re-probing.
 >   Red-first 5 of 11 new assertions; the other 6 are controls. Sweep: 81 probes before and
 >   after, whole outputs diffed entire, only this round's hunk. 588 guard tests.
+>   **A FINDING CLOSED BY A SIDE EFFECT, ONE ROUND BEFORE IT WAS FILED -- AND THE COMMIT IT
+>   WAS FILED AGAINST IS THE ONE THAT CLOSED IT** [MEASURED 2027-01-01]. Review 60 reported
+>   that the quoted-substitution lift skips the `depth`/`inBacktick` bookkeeping, so a word
+>   MIXING a quoted and an unquoted substitution loses the unquoted one's contribution and a
+>   later operator cuts the `gh api` invocation before its write flags. **The skip is real** --
+>   the lift branch does `continue` before that accumulation -- and the consequence is not.
+>   Measured across the branch: `6215f4b`, which predates `quotedRuns` ENTIRELY, fails the same
+>   two shapes, so generalising the lift did not make the skip reachable, contrary to the
+>   filing; and `a5e1c38`, the expansion-arming commit, scores **8/8**. Review 60 ran on
+>   `a5e1c38`. **A report names the commit it ran against, and on a branch that moves every few
+>   minutes that commit has often already closed the shape** -- this file records re-measuring
+>   before crediting a finding, and this is the first time the answer was "your own subject
+>   closed it".
+>   **NO CODE CHANGED THIS ROUND, AND THE SHAPES ARE PINNED ANYWAY.** A fix that closes
+>   something as a side effect is exactly the coverage that disappears quietly: nothing in the
+>   suite held these until now, and the entry that says so two rounds up -- where an unscored
+>   probe line flipped on its own -- is the same lesson from the other direction. Of the 8 new
+>   assertions **2 discriminate** against `3bc4259` by name, the third mixed shape passes even
+>   there, and 6 are controls. 596 guard tests.
+>   **AND MY OWN CONTROL CARRIED A WRONG EXPECTATION FOR THE SECOND ROUND RUNNING.** It put a
+>   real `&&` boundary before a second `gh api` that carries a file-backed field, and expected
+>   exit 0 -- but gh sends such a field whatever the method, so that command publishes and
+>   refusing it is correct. main allows it, having no content gate at all. The previous round's
+>   wrong control was an invalid-bash case; this one is valid bash whose CONSEQUENCE I got
+>   wrong. **A control is the one assertion whose own correctness nothing else checks**, and
+>   running it is what caught both.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

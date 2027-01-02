@@ -4446,3 +4446,72 @@ describe('an ANSI-C escaped quote before a quoted gh substitution', () => {
     expect(withFile(true, `echo ${WORD} "$(date)"`)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// REVIEW 60's NEW FINDING IS ALREADY CLOSED, AND IT WAS NEVER A REGRESSION OF THE LIFT
+// [MEASURED 2027-01-01]. It said the quoted-substitution lift skips the `depth`/`inBacktick`
+// bookkeeping, so a word MIXING a quoted and an unquoted substitution loses the unquoted
+// one's contribution and a later operator cuts the `gh api` invocation before its write
+// flags.
+//
+// The skip is real — the lift branch does `continue` before that accumulation. The
+// CONSEQUENCE is not: measured across the branch, `6215f4b`, which predates `quotedRuns`
+// entirely, fails the same two shapes, so generalising the lift did not make the skip
+// reachable. And the expansion-arming commit `a5e1c38` scores 8/8 — it closed both, one
+// round BEFORE this was filed, and review 60 ran on that very commit.
+//
+// bash: `gh api <path> "$(echo a)"$(echo b && echo c) -X POST -F <field>` arrives as one
+// invocation with its write flags, so the field file must be read.
+//
+// Pinned because nothing else holds it: a fix that closes a shape as a side effect is
+// exactly the coverage that disappears quietly.
+// ---------------------------------------------------------------------------
+describe('a word mixing quoted and unquoted substitutions', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const BT = String.fromCharCode(96);
+  const FIELD = `body=${'@'}f.md`;
+  const API = 'gh api repos/o/r/issues';
+  const W = `-X POST -F ${FIELD}`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-mixsub-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['quoted then unquoted', `${API} "$(echo a)"$(echo b && echo c) ${W}`],
+    ['quoted then backtick', `${API} "$(echo a)"${BT}echo b && echo c${BT} ${W}`],
+    ['unquoted then quoted', `${API} $(echo b && echo c)"$(echo a)" ${W}`],
+  ])('keeps the invocation whole with %s', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it.each([
+    ['an unquoted substitution alone', `${API} $(echo b && echo c) ${W}`],
+    ['a quoted substitution alone', `${API} "$(echo a)" ${W}`],
+    ['no substitution at all', `${API} plain ${W}`],
+  ])('CONTROL: still reads the field with %s', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it('a second command after a real boundary is itself read', () => {
+    // Written first as a control expecting exit 0, and that expectation was WRONG: gh sends
+    // a file-backed field whatever the method, so the command after the boundary publishes
+    // f.md. Blocking is correct, and main allows it, having no content gate at all.
+    expect(withFile(true, `${API} "$(echo a)" && gh api repos/o/r/x -F ${FIELD}`)).toBe(2);
+    expect(withFile(false, `${API} "$(echo a)" && gh api repos/o/r/x -F ${FIELD}`)).toBe(0);
+  });
+
+  it('CONTROL: a real boundary still cuts when nothing after it publishes', () => {
+    // The control the one above was meant to be. If the invocation scope ever stops cutting,
+    // this turns red.
+    expect(withFile(true, `${API} "$(echo a)" && echo done`)).toBe(0);
+  });
+});
