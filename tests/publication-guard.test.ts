@@ -1538,6 +1538,26 @@ describe('a refusal that SCANNED is not the same evidence as one that failed clo
       expect(guard.ghDispatched('gh workflow run ci.yml -F notes=@f'.split(' '))?.noun).toBe('workflow');
     });
 
+    it('a redirection operand named like a subcommand is still scanned', () => {
+      // The SECOND regression this resolver produced, found by review 4. A redirect
+      // operand is a filename the shell consumes before gh runs, so a file called `api`
+      // or `workflow` sitting between `gh` and the real verb is not the subcommand.
+      // main scans all of these.
+      expect(scanned(run(`gh < api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh > workflow pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh 2> api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh >> workflow pr create --title x -F ${dirty}`))).toBe(true);
+    });
+
+    it('a TRAILING redirect was never the defect, and is the control that shows it', () => {
+      // My own first probe of that finding used a trailing redirect, which `pr` already
+      // shadows, and so reported "not reproduced". These rows pass on BOTH sides: they
+      // are here to stop the next reader re-testing the easy placement and clearing the
+      // shape instead of the defect.
+      expect(scanned(run(`gh pr create --title x -F ${dirty} > api`))).toBe(true);
+      expect(scanned(run(`gh pr create --title x -F ${dirty} 2> workflow`))).toBe(true);
+    });
+
     it('a repo name before the verb still cannot hide the verb from the GATE', () => {
       // The reason ghSubcommands reads every pair. Narrowing the dispatch reader must not
       // narrow this: the gate still sees `pr create` behind `--repo gist`.

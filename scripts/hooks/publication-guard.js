@@ -656,10 +656,20 @@ function ghDispatched(toks) {
   return (
     cands.find((c) => {
       const prev = c.nounAt > 0 ? toks[c.nounAt - 1] : '';
+      if (typeof prev !== 'string') return true;
       // A bare `-flag value` consumes the next token, so a noun-shaped value there is a
       // value, not the subcommand: `--title workflow`, `--base api`, `-R api`. An
       // `=`-joined flag (`--title=workflow`) is one token and never reaches here.
-      return !(typeof prev === 'string' && prev.startsWith('-'));
+      if (prev.startsWith('-')) return false;
+      // A REDIRECTION operand is a filename the shell consumes before gh ever runs, so a
+      // file called `api` or `workflow` is not a subcommand either. `gh < api pr create
+      // --title x -F secret.md` was ALLOWED by the first draft of this resolver and is
+      // SCANNED on main [MEASURED 2027-01-02] — a regression, and the second one this
+      // resolver has produced. Found by a reviewer; my own first probe of the same
+      // finding used a TRAILING redirect, which `pr` already shadows, and so reported
+      // "not reproduced". A probe that tests the easy placement of a shape clears the
+      // shape, not the defect.
+      return !/^\d*(?:<|>|>>|<<|<<<)&?$/.test(prev);
     }) ?? null
   );
 }
