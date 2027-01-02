@@ -2481,7 +2481,22 @@ function gatherText(cmd) {
     const at = hit.verbAt; // from the same walk the gate used; see ghSubcommands
     if (at === -1) continue;
     let skipped = 0;
+    // pflag's OPTION TERMINATOR: after a bare `--`, every remaining token is a positional,
+    // however it is spelt. MEASURED on gh 2.89.0 -- `gh pr list -- -L abc` answers
+    // `unknown arguments ["-L" "abc"]`, where the same command without `--` answers
+    // `invalid argument "abc" for "-L"`. So a file whose name begins with `-` is passed
+    // exactly this way, and the dash-skip below was reading it as a flag and stepping over
+    // it: a planted key published at exit 0 for gist create, gist edit, release create and
+    // release upload. PRE-EXISTING -- main and every commit of this branch fail the same
+    // five shapes. Found in a reviewer's STATUS LINE rather than in a filed finding.
+    let afterMarker = false;
     for (const t of toks.slice(at + 1)) {
+      if (!afterMarker && t === '--') {
+        // The marker itself is syntax: not a positional, so it must not consume a skipFirst
+        // slot (a release tag) and must not be resolved as a path.
+        afterMarker = true;
+        continue;
+      }
       // A bare `-` is not a flag here: it is gh's stdin spelling, handled by readInto.
       // UNQUOTE BEFORE COMPARING [MEASURED 2027-01-01]. This read the RAW token, so
       // `"-"` and `'-'` -- ordinary quoting of gh's documented stdin spelling -- were
@@ -2500,7 +2515,7 @@ function gatherText(cmd) {
         readInto(label, '-');
         continue;
       }
-      if (t.startsWith('-')) continue;
+      if (!afterMarker && t.startsWith('-')) continue;
       if (skipped < skipFirst) {
         skipped += 1; // the release tag
         continue;

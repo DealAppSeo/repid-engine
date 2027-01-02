@@ -1810,6 +1810,36 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   the reader under test. Sweep: 83 probes before and after, whole outputs diffed entire, only
 >   this round's hunk, and this round's probe confirmed present in the before-file. 608 guard
 >   tests.
+>   **pflag's OPTION TERMINATOR WAS READ AS A FLAG, AND SO WAS THE FILE AFTER IT** [MEASURED
+>   2027-01-01, gh 2.89.0]. After a bare `--` every remaining token is a positional however it
+>   is spelt: `gh pr list -- -L abc` answers `unknown arguments ["-L" "abc"]`, where the same
+>   command without `--` answers `invalid argument "abc" for "-L"`. A file whose name begins
+>   with `-` is legal and `--` is the documented way to pass one, so for `gh gist create` and
+>   `gh release create` that token IS the file. The positional reader skipped every token
+>   starting with `-`, so it was never opened: a planted key published at **exit 0** in five
+>   shapes -- gist create, gist edit, release create, release upload. **PRE-EXISTING**: main
+>   and every commit of this branch score 5/10.
+>   **IT CAME FROM A REVIEWER'S STATUS LINE, NOT FROM A FINDING, FOR THE SECOND TIME.** The
+>   line said it was checking "bypasses involving equals and option marker"; the equals half
+>   arrived as a filed finding an hour earlier and the marker half never did. Nothing here had
+>   ever probed `--` in 84 probes. The `gist edit --add` gap was found the same way, and the
+>   lesson is the same one level out: **what a reviewer is PROBING is worth probing yourself**,
+>   because its status lines name shapes its report may never reach.
+>   **NEITHER HALF ALONE MOVES A SINGLE CASE, and measuring said so before shipping.**
+>   Consuming the marker without guarding the dash-skip leaves 5/10 -- the marker was already
+>   being skipped as a flag, so consuming it changes nothing visible. Guarding the dash-skip
+>   without consuming the marker leaves 5/10 -- the flag is never set. Together 10/10. That is
+>   the second time this file has met the both-or-neither answer, after the backslash-newline
+>   round, and the second time each half was run BEFORE shipping rather than after.
+>   **ONE CASE BLOCKS BY LUCK AND IS LABELLED RATHER THAN COUNTED.** A QUOTED dash name blocked
+>   before this fix too, because the dash-skip tested the RAW token and `'-secret.md'` begins
+>   with a quote. Coverage by rule and coverage by luck score the same, so the test says which
+>   it is -- otherwise a later change to that comparison would silently take it away. The
+>   release control is the one that decides the fix's shape: the marker must not consume the
+>   TAG's `skipFirst` slot, or the asset is skipped and the case exits 0.
+>   Red-first 5 of 10 new assertions; the other 5 are controls. Sweep: 84 probes before and
+>   after, whole outputs diffed entire, only this round's hunk and zero lines worse. 618 guard
+>   tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

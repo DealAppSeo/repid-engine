@@ -4602,3 +4602,71 @@ describe('a short content flag whose value is attached', () => {
     expect(withFiles('x.md', null, true, `gh api repos/o/r/x ${DASH_F} key=value`)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// pflag's OPTION TERMINATOR WAS READ AS A FLAG, AND SO WAS THE FILE AFTER IT
+// [MEASURED 2027-01-01, gh 2.89.0]. After a bare `--`, every remaining token is a
+// positional however it is spelt: `gh pr list -- -L abc` answers
+// `unknown arguments ["-L" "abc"]`, where the same command without `--` answers
+// `invalid argument "abc" for "-L"`. A file whose name begins with `-` is legal and `--`
+// is the documented way to pass one, so for `gh gist create` and `gh release create` that
+// token IS the file.
+//
+// The positional reader skipped every token starting with `-`, so such a file was never
+// opened: a planted key published at exit 0 in five shapes. PRE-EXISTING -- main and every
+// commit of this branch score 5/10 on the probe.
+//
+// NOT from a filed finding: from a reviewer's STATUS LINE naming "equals and option
+// marker". Nothing here had ever probed `--`.
+//
+// NEITHER HALF ALONE MOVES A SINGLE CASE, measured: consuming the marker without guarding
+// the dash-skip leaves 5/10 (the marker was already being skipped as a flag), and guarding
+// the dash-skip without consuming the marker leaves 5/10 (the flag is never set).
+// ---------------------------------------------------------------------------
+describe('a positional content file after the option terminator', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+
+  const withFile = (name: string, planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-optmarker-'));
+    writeFileSync(join(dir, name), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a gist file named with a leading dash', 'gh gist create -- -secret.md', '-secret.md'],
+    ['a gist file named with two dashes', 'gh gist create -- --secret.md', '--secret.md'],
+    ['a gist edit after its id', 'gh gist edit abc123 -- -secret.md', '-secret.md'],
+    ['a release asset', 'gh release create v1 -- -secret.md', '-secret.md'],
+    ['a release upload', 'gh release upload v1 -- -secret.md', '-secret.md'],
+  ])('reads %s', (_label, command, name) => {
+    expect(withFile(name, true, command)).toBe(2);
+    expect(withFile(name, false, command)).toBe(0);
+  });
+
+  it('CONTROL: a QUOTED dash name blocked before this fix too, for another reason', () => {
+    // The dash-skip tested the RAW token, so `'-secret.md'` begins with a quote and was
+    // never skipped. That is coverage by luck rather than by rule, and it is why this case
+    // cannot measure the marker fix -- it is labelled rather than left looking like one.
+    expect(withFile('-secret.md', true, "gh gist create -- '-secret.md'")).toBe(2);
+    expect(withFile('-secret.md', false, "gh gist create -- '-secret.md'")).toBe(0);
+  });
+
+  it.each([
+    ['an ordinary name after the marker', 'gh gist create -- secret.md'],
+    ['no marker at all', 'gh gist create secret.md'],
+    ['a release asset after the marker', 'gh release create v1 -- secret.md'],
+  ])('CONTROL: still reads %s', (_label, command) => {
+    // The marker must not consume the release TAG's skipFirst slot, which the third case
+    // pins: if it did, the asset would be skipped and this would exit 0.
+    expect(withFile('secret.md', true, command)).toBe(2);
+    expect(withFile('secret.md', false, command)).toBe(0);
+  });
+
+  it('CRY-WOLF CONTROL: a read verb with the same shape opens nothing', () => {
+    expect(withFile('-secret.md', true, 'gh gist list -- -secret.md')).toBe(0);
+  });
+});
