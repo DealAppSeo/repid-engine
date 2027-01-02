@@ -2136,6 +2136,50 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   confirmed present in the before-file. Red-first **8 of 18** new assertions, by name and
 >   matching the probe's eight fail-open shapes exactly; the other 10 are controls and pins.
 >   730 guard tests.
+>   **THE READER ADDED TO FIX THE LAST GAP READ THE RAW ARRAY TWICE, WITH THE DECODED ONE TWO
+>   LINES ABOVE IT** [MEASURED 2027-01-02, gh 2.89.0, filed by review 70 against the commit that
+>   added it]. The stdin-flag refusal tested `toks` and then `rawTokens`, which in that function
+>   are both `tokenize(cmd)` -- the same RAW array twice -- while `unqToks`, the decoded one, is
+>   built two lines above the loop. So an escaped spelling, a flag split across quoted runs and
+>   an attached short value all published piped content at **exit 0**, in five shapes. **This
+>   file's house defect for the ninth time, and the third time inside the fix for its own
+>   previous instance**; the rule about which REPRESENTATION a consumer reads was already
+>   written down four entries up.
+>   **THE QUOTED SPELLINGS BLOCKED BY ACCIDENT, AND ONE HALF OF THE FIX IS WHAT PROVED IT.** The
+>   review named quoted, escaped and attached; measured, all four quoted spellings REFUSE on the
+>   reported commit, so that third of the finding does not reproduce -- but they refuse because
+>   the old pattern's lookbehind class admits a quote CHARACTER, not because anything was
+>   decoded. Applying only the boundary half, which anchors the short run at the token's start,
+>   turns the quoted short flag RED while fixing the two attached shapes: **a half that makes a
+>   passing case worse on its own**, which is a new answer after both, neither,
+>   one-depends-on-the-other, strictly disjoint and pure surface area. Coverage by accident is
+>   not coverage, and the moment the character class changed it vanished -- so the tests for the
+>   quoted group say out loud that one of the four is a measurement and three are pins.
+>   **And a spelling the review did NOT name was real**: runs split mid-flag. Measuring the
+>   reported list alone would have left it, for the same reason a matrix built from a report
+>   measures the report.
+>   **INCOMPLETE FIX, not a regression, and the earlier commits say so**: main and the commit
+>   before the reader score 3/18, the reader commit 13/18, this 18/18 -- monotonic, so round 76
+>   took it from 3 to 13 and left five shapes.
+>   **THE CRY-WOLF COUNT WAS IDENTICAL BEFORE AND AFTER, AND CHECKING THEY WERE THE SAME THREE
+>   IS WHAT MADE THAT A MEASUREMENT.** Both read 5/8 allowed, which could as easily have been
+>   three old refusals swapped for three new ones. They are the same three, so the widened test
+>   adds none -- and all three belong to THIS BRANCH, because main has no stdin reader and
+>   allows 8/8. Round 76 bought its refusal at that price and did not say so. One of the three
+>   is now fixed by a rule this file already had: after a bare `--` every remaining token is a
+>   positional however it is spelt, so a file literally named `-f` is a filename and not the
+>   flag, and the positional reader has known that for several commits. Not applying it one
+>   reader along is the house defect again, in the same round that names it. 6/8 after.
+>   **The remaining two are recorded as a KNOWN COST rather than hidden.** pflag gives a
+>   cluster's value to the first value-taking flag in it, so in `gh gist create -d -f f.md` the
+>   `-f` is the DESCRIPTION's value and the filename flag is never set: nothing is read from
+>   stdin and refusing is a cry-wolf failure. Telling that from a real flag needs a table of
+>   which short flags take values, which this reader does not have, and a test pins both
+>   spellings so that if they ever start allowing, someone has added that table.
+>   Sweep: every probe run before and after, whole outputs diffed entire, with this round's
+>   probe confirmed present in the before-file. Red-first **6 of 23** new assertions; the other
+>   17 are controls, pins and the two known costs, a count taken rather than assumed.
+>   752 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

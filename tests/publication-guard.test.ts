@@ -5527,3 +5527,85 @@ describe('an array subscript inside an arithmetic expansion', () => {
     expect(withFile('f.md', true, `gh pr create --title t --template f.md`)).toBe(0);
   });
 });
+
+describe('a stdin flag spelt in any of the ways bash allows', () => {
+  const PLANTED = `sb_secret_${'Kp3Nv7Qz1Wd5Hy9Br4Tm8Xj2Lc6Fs0Ga4Ze8Uo2P'}`;
+  const withFiles = (command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-stdinspell-'));
+    writeFileSync(join(dir, 'f.md'), 'nothing of interest\n');
+    writeFileSync(join(dir, 'wf.yml'), 'on: push\n');
+    writeFileSync(join(dir, '-f'), 'nothing of interest\n');
+    writeFileSync(join(dir, 'planted.md'), `x\n\n${PLANTED}\n`);
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // These flags mean THE CONTENT IS ON STDIN, which this hook cannot read, so the wanted
+  // outcome is a refusal whatever is on disk. The first version of this reader consulted the
+  // RAW token array twice -- `toks` and `rawTokens` are both tokenize(cmd) in that function --
+  // while `unqToks`, the decoded one, is built two lines above it. MEASURED 2027-01-02: an
+  // escaped, split-run or attached spelling published piped content at exit 0.
+  it.each([
+    ['escaped dashes', `echo x | gh workflow run wf.yml \\-\\-json`],
+    ['runs split mid-flag', `echo x | gh workflow run wf.yml --js"on"`],
+    ['an escaped letter', `echo x | gh workflow run wf.yml --js\\on`],
+    ['an attached short value', `echo x | gh gist create -fname.txt`],
+    ['a clustered attached value', `echo x | gh gist create -pfname.txt`],
+  ])('REFUSES a stdin flag written with %s', (_label, command) => {
+    expect(withFiles(command)).toBe(2);
+  });
+
+  it('allows a file literally named -f after the option terminator', () => {
+    // After a bare `--` every remaining token is a positional however it is spelt, so this is
+    // a filename and not the flag. A measured FALSE BLOCK of this branch before the fix --
+    // main allows it, having no stdin reader at all.
+    expect(withFiles(`gh gist create -- -f`)).toBe(0);
+  });
+
+  it.each([
+    ['bare', `echo x | gh workflow run wf.yml --json`],
+    ['double-quoted', `echo x | gh workflow run wf.yml "--json"`],
+    ['single-quoted', `echo x | gh workflow run wf.yml '--json'`],
+    ['ANSI-C quoted', `echo x | gh workflow run wf.yml $'--json'`],
+    ['a bare short flag', `echo x | gh gist create -f name.txt`],
+    ['a clustered short flag', `echo x | gh gist create -pf name.txt`],
+    ['a quoted short flag', `echo x | gh gist create "-f" name.txt`],
+    ['the long spelling', `echo x | gh gist create --filename name.txt`],
+    ['the long spelling with =', `echo x | gh gist create --filename=name.txt`],
+  ])('CONTROL: a %s stdin flag is still refused', (_label, command) => {
+    // The four QUOTED rows passed before the fix too -- but by accident, because the old
+    // pattern's lookbehind class admitted a quote character rather than because anything was
+    // decoded. Reverting the decode turns the quoted short flag red while leaving the other
+    // three green, so this group is a mixture of measurement and pin, which is why it says so.
+    expect(withFiles(command)).toBe(2);
+  });
+
+  it.each([
+    ['a description value that looks like the flag', `gh gist create -d -f f.md`],
+    ['the long description spelling', `gh gist create --desc -f f.md`],
+  ])('KNOWN COST: %s is refused', (_label, command) => {
+    // pflag gives a cluster's value to the first value-taking flag in it, so `-f` here is the
+    // DESCRIPTION's value and --filename is never set: nothing is read from stdin and
+    // refusing is a cry-wolf failure. Telling this from a real flag needs a table of which
+    // short flags take values, which this reader does not have. PRE-EXISTING on this branch
+    // and absent on main, which has no stdin reader; recorded rather than hidden, so if it
+    // ever starts allowing, someone has added that table and this test should say so.
+    expect(withFiles(command)).toBe(2);
+  });
+
+  it.each([
+    ['an ordinary description', `gh gist create -d feature f.md`],
+    ['a public gist', `gh gist create -p f.md`],
+    ['a workflow run with fields', `gh workflow run wf.yml -f k=v`],
+    ['a pr body file', `gh pr create --title t -F f.md`],
+    ['a plain gist', `gh gist create f.md`],
+    ['a pr list asking for json output', `gh pr list --json number`],
+  ])('CONTROL: %s is not refused', (_label, command) => {
+    // `--json` on `gh pr list` is an OUTPUT flag, and that row never reaches this reader at
+    // all: the gate allows it first. It pins the gate, not the scope.
+    expect(withFiles(command)).toBe(0);
+  });
+});

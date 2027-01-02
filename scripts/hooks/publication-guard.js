@@ -2595,9 +2595,24 @@ function gatherText(cmd) {
   ]) {
     if (!named.some((c) => c.noun === noun && c.verb === verb)) continue;
     const long = new RegExp(`(?<=^|[\\s"'])--${flag}(?=$|[=\\s"'])`);
-    const short = flag === 'filename' ? /(?<=^|[\s"'])-[A-Za-z]*?f(?=$|[=\s"'])/ : null;
-    const hit = toks.some((t, i) => long.test(t) || long.test(rawTokens[i] ?? t)
-      || (short !== null && (short.test(t) || short.test(rawTokens[i] ?? t))));
+    // THE DECODED WORD, NOT THE RAW ONE. `toks` and `rawTokens` are both tokenize(cmd) here,
+    // so the first version of this loop read the raw array twice and never saw `unqToks`,
+    // built two lines above -- this file's house defect, in the reader added to fix the last
+    // one. Quoted spellings matched only because the lookbehind class admits a quote, which
+    // is coverage by accident and disappears the moment that class changes. A short flag's
+    // letter run is not a token boundary either: `-fNAME` and `-pfNAME` are ordinary pflag,
+    // which gives a cluster's value to the first value-taking flag in it [MEASURED
+    // 2027-01-02, gh 2.89.0]. Escaped, split-run and attached spellings all published piped
+    // content at exit 0 before this.
+    const short = flag === 'filename' ? /^-[A-Za-z]*f/ : null;
+    // After a bare `--` every remaining token is a POSITIONAL however it is spelt, so a file
+    // literally named `-f` is a filename and not this flag. The positional reader already
+    // carries that rule; not applying it here is the same house defect one reader along, and
+    // it was a measured FALSE BLOCK that main does not have.
+    const end = unqToks.findIndex((u) => u === '--');
+    const upto = end === -1 ? unqToks.length : end;
+    const hit = unqToks.slice(0, upto).some((u, i) => long.test(u) || long.test(toks[i] ?? u)
+      || (short !== null && short.test(u)));
     if (hit) notes.push(`${label} come from standard input, which this hook cannot read`);
   }
 
