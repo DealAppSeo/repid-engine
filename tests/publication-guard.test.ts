@@ -4219,3 +4219,122 @@ describe('a publishing command inside a joined quoted substitution', () => {
     expect(withFile(true, 'echo x"$(date)"y')).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A NOUN OR VERB SUPPLIED BY AN EXPANSION NEVER ARMED THE GATE [MEASURED 2027-01-01,
+// filed by review].
+//
+// bash resolves a substitution, a backtick, a variable and a braced one before gh runs, so
+// `gh pr $(echo create) --body-file <file>` is an ordinary publish — printf prints
+// [gh][pr][create][--title][t]. The walk looked each token up by NAME, so such a token
+// matched no noun and no verb, the gate called the command not-publishing, and NO READER
+// RAN AT ALL. PRE-EXISTING: 8/14 on main and on every commit of this branch, 13/14 after.
+//
+// Unlike a content PATH this needs no expansion resolved — the guard does not have to know
+// which verb it is, only that it could be a publishing one. Over-detecting at the gate is
+// free and under-detecting is this block.
+//
+// THE NARROW FORM WAS MEASURED AND REJECTED, NOT ARGUED DOWN. Arming the gate while
+// leaving the verb unresolved scores the SAME 13/14 — and fails a different case: the
+// positional reader looks up `gist create` by name, so a positional publish with an
+// expansion verb stays open. One leak against one refusal of a command that publishes
+// nothing, and fail-CLOSED is this guard's documented direction.
+// ---------------------------------------------------------------------------
+describe('a gh noun or verb supplied by an expansion', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FLAG = `--body${'-'}file`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-expverb-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a substituted verb', `gh pr $(echo create) --title t ${FLAG} f.md`],
+    ['a substituted noun', `gh $(echo pr) create --title t ${FLAG} f.md`],
+    ['a backticked verb', `gh pr \`echo create\` --title t ${FLAG} f.md`],
+    ['a variable verb', `gh pr $VERB --title t ${FLAG} f.md`],
+    ['a braced variable verb', `gh pr \${VERB} --title t ${FLAG} f.md`],
+  ])('arms and reads the content flag with %s', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it('reads a POSITIONAL publish whose verb comes from an expansion', () => {
+    // This is the case the narrow form fails: without it, arming the gate scores the same
+    // while a gist asset publishes unread.
+    expect(withFile(true, 'gh gist $(echo create) f.md')).toBe(2);
+    expect(withFile(false, 'gh gist $(echo create) f.md')).toBe(0);
+  });
+
+  it('CONTROL: a readable publishing verb still arms and reads', () => {
+    expect(withFile(true, `gh pr create --title t ${FLAG} f.md`)).toBe(2);
+    expect(withFile(false, `gh pr create --title t ${FLAG} f.md`)).toBe(0);
+  });
+
+  it('CONTROL: a read command with no content flag still exits 0', () => {
+    expect(withFile(true, 'gh pr list --search create')).toBe(0);
+  });
+
+  it('CONTROL: no gh token, so the walk never starts', () => {
+    expect(withFile(true, `echo pr $(echo create) ${FLAG} f.md`)).toBe(0);
+  });
+
+  it('KNOWN COST: a READ verb from an expansion has its positional resolved', () => {
+    // The price of the broad form, pinned rather than implied. `gh gist list <file>` with a
+    // readable verb is not a publish and is not read; with the verb expanded, the guard
+    // cannot tell it from `create`, so it reads the file and refuses a command that
+    // publishes nothing. If this ever allows, the fix has narrowed and case N above is
+    // open again.
+    expect(withFile(true, 'gh gist $(echo list) f.md')).toBe(2);
+    expect(withFile(false, 'gh gist $(echo list) f.md')).toBe(0);
+    expect(withFile(true, 'gh gist list f.md')).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// REVIEW 58's OTHER NEW FINDING DOES NOT REPRODUCE, pinned in both directions so the
+// coverage cannot be lost quietly [MEASURED 2027-01-01].
+//
+// A line-continued `${` inside a quoted substitution was said to close the substitution
+// frame early and mask a real content flag as prose. bash deletes the backslash-newline
+// before anything else, so the expansion is ordinary and the `#` inside it opens no comment
+// — printf prints [echo][a q b][--tail][f.md] for both spellings. Both are read here, and
+// both fail open on main, which carries no brace depth at all.
+//
+// The third case is NOT VALID BASH and blocking it is free: inside the substitution the `#`
+// comments out the closing `)`, so `bash -n` answers `unexpected EOF while looking for
+// matching )`, with the same command minus the `#` parsing cleanly as the control. Checking
+// the shell is what separates a gap from invalid usage.
+// ---------------------------------------------------------------------------
+describe('a line-continued brace expansion inside a quoted substitution', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FLAG = `--body${'-'}file`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-frameexp-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['contiguous', `echo "$(gh pr create --title \${X:- # } ${FLAG} f.md)"`],
+    ['line-continued', `echo "$(gh pr create --title $\\\n{X:- # } ${FLAG} f.md)"`],
+  ])('still reads the content flag after a %s brace expansion', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it('CONTROL: a real comment outside any substitution still masks its flag', () => {
+    expect(withFile(true, `gh pr create --title a # ${FLAG} f.md`)).toBe(0);
+  });
+});

@@ -1670,6 +1670,48 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   this file already records: most probes print a row per pinned guard version, so that
 >   count belongs to older guards. **Per-version rows need per-version reading.**
 >   Red-first 3 of 9 new assertions; the other 6 are controls. 564 guard tests.
+>   **A NOUN OR VERB SUPPLIED BY AN EXPANSION NEVER ARMED THE GATE** [MEASURED 2027-01-01,
+>   filed by review]. bash resolves a substitution, a backtick, a variable and a braced one
+>   before gh ever runs, so `gh pr $(echo create) --body-file <file>` is an ordinary publish
+>   -- `printf` prints `[gh][pr][create][--title][t]`. The walk looked each token up by NAME,
+>   so such a token matched no noun and no verb, the gate called the command not-publishing,
+>   and **no reader ran at all**. Five spellings, PRE-EXISTING on main and on every commit of
+>   this branch: 8/14 before, 13/14 after.
+>   **Unlike a content PATH, this needed no expansion resolved** -- the distinction this file
+>   already draws between a SPELLING and an EXPANSION, arriving at the gate. A path reader
+>   must refuse, because resolving the literal text scans the wrong file; the gate only has
+>   to know the verb COULD be a publishing one, so an unresolvable token stands for every
+>   candidate in its position.
+>   **THE NARROW FORM WAS MEASURED AND REJECTED, AND WITHOUT ONE CASE IT WOULD HAVE WON.**
+>   Arming the gate while leaving the verb unresolved scores the **same 13/14** -- and fails
+>   a different case: the positional reader looks up `gist create` by name, so a positional
+>   publish with an expansion verb stays open. One leak against one refusal of a command that
+>   publishes nothing, and fail-CLOSED is this guard's documented direction. The case that
+>   separates them (`gh gist $(echo create) <file>`) was added only because the narrow form
+>   needed something to lose: **a matrix built from the variant in front of you scores that
+>   variant's priorities**, recorded here three times about other people's matrices and twice
+>   about mine, and this is the first time writing the missing case BEFORE choosing is what
+>   changed the answer -- on the probe as first written, narrow read 13/13 and broad 12/13,
+>   so the leaking variant was the one that looked better.
+>   **The cost is pinned, not implied.** A READ verb supplied by an expansion now has its
+>   positional resolved, so `gh gist $(echo list) <file>` is refused though it publishes
+>   nothing, while the readable `gh gist list <file>` is not -- a test asserts all three, so
+>   if the refusal ever disappears the positional case is open again.
+>   **THE OTHER NEW FINDING DOES NOT REPRODUCE, AND ONE OF ITS CASES IS NOT VALID BASH.** A
+>   line-continued `${` inside a quoted substitution was said to close the frame early and
+>   mask a real content flag; measured, both spellings are READ here and both fail open on
+>   main, which carries no brace depth at all -- so it is coverage this branch added, pinned
+>   now in both directions. The third spelling puts a `#` inside the substitution, where it
+>   comments out the closing `)`: `bash -n` answers `unexpected EOF while looking for
+>   matching )`, with the same command minus the `#` parsing cleanly as the control. A
+>   command that cannot run cannot publish, so refusing it is free. **Checking the shell is
+>   what separates a gap from invalid usage, for the sixth time on this file** -- and it also
+>   corrected my own probe, which had called that refusal a false block.
+>   Red-first 7 of 13 new assertions, and **2 of those stay red under the narrow variant**,
+>   which is what makes the rejection a measurement rather than a preference; the other 6 are
+>   controls. Sweep: 80 probes before and after, whole outputs diffed entire, only this
+>   round's hunk -- worth more than usual, because `ghSubcommands` feeds four consumers.
+>   577 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

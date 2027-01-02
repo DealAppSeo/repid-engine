@@ -1007,6 +1007,25 @@ const GH_TOKEN = /(?:^|[(`;&|])(?:.*[/\\])?gh(?:\.exe)?$/i;
 const bareBinary = (t) => t.replace(/\$(?=['"])/g, '').replace(/^['"]+/, '').replace(/[)`'"]+$/, '');
 const isGhToken = (t) => GH_TOKEN.test(t) || GH_TOKEN.test(bareBinary(t));
 
+/**
+ * Whether a token's value does not exist until bash runs it: a command substitution, a
+ * backtick, a variable, a braced expansion, the special parameters, arithmetic. The rule is
+ * `shellWord`'s, so the four consumers of that walk cannot disagree about it.
+ */
+function isUnresolved(token) {
+  return shellWord(token).expands;
+}
+
+/**
+ * The publishing nouns a token could be. A name matches itself; an unresolvable expansion
+ * could be any of them, and saying so arms the gate rather than letting the command through
+ * unread. Everything else is not a noun.
+ */
+function nounCandidates(tok, rawTok) {
+  if (Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, tok)) return [tok];
+  return isUnresolved(rawTok ?? tok) ? Object.keys(PUBLISHING_SUBCOMMANDS) : [];
+}
+
 function ghSubcommands(toks, raw = toks) {
   const out = [];
   // WHICH SPELLING THE MATCHER IS HANDED, for the third time on this file [MEASURED
@@ -1019,7 +1038,23 @@ function ghSubcommands(toks, raw = toks) {
   const ghAt = toks.findIndex((t, i) => isGhToken(t) || isGhToken(raw[i] ?? t));
   if (ghAt === -1) return out;
   for (let i = ghAt + 1; i < toks.length; i += 1) {
-    if (!Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, toks[i])) continue;
+    // A NOUN OR VERB SUPPLIED BY AN EXPANSION NEVER ARMED THE GATE [MEASURED 2027-01-01,
+    // filed by review]. bash resolves a substitution, a variable, a braced one and the
+    // special parameters before gh ever runs, so `gh pr $(echo create) --body-file <file>`
+    // is an ordinary publish -- printf prints [gh][pr][create][--title][t]. The walk looked
+    // each token up by NAME, so such a token matched no noun and no verb, the gate called
+    // the command not-publishing, and NO READER RAN AT ALL: the widest failure available
+    // here. Five spellings, PRE-EXISTING on main and on every commit of this branch.
+    //
+    // Unlike a content PATH, this needs no expansion resolved. The guard cannot know which
+    // verb it is, but it does not have to: over-detecting at the gate is free, because
+    // arming only means the readers run, and under-detecting is this entry. So an
+    // unresolvable token stands for EVERY candidate in its position -- the fail-CLOSED
+    // direction, where a path reader instead refuses (`shellPath` returns null on
+    // `expands`) because resolving the literal text would scan the wrong file.
+    const nounsHere = nounCandidates(toks[i], raw[i]);
+    if (nounsHere.length === 0) continue;
+    for (const nounName of nounsHere) {
     // THE VERB WAS "THE FIRST TOKEN THAT IS NOT A FLAG", AND A FLAG'S VALUE IS A TOKEN
     // [MEASURED 2027-01-01, filed by review]. `gh pr -R owner/repo create` -- the
     // spelling gh's own help gives for that flag -- handed `owner/repo` back as the verb,
@@ -1058,7 +1093,7 @@ function ghSubcommands(toks, raw = toks) {
     // finds the pair it is looking for wherever it sits. Over-detecting is free HERE and
     // nowhere else -- arming only means the readers run, and a command with no content
     // flag then reads nothing and allows, which a control pins.
-    const verbs = PUBLISHING_SUBCOMMANDS[toks[i]];
+    const verbs = PUBLISHING_SUBCOMMANDS[nounName];
     let found = 0;
     for (let j = i + 1; j < toks.length; j += 1) {
       if (endsCommandAt(toks, raw, j)) break; // a later command's verb is not this one's
@@ -1074,9 +1109,23 @@ function ghSubcommands(toks, raw = toks) {
       //
       // Positionally sound because an alias occupies the same argument slot as the verb
       // it replaces: `gh release new v1 <file>` skips `v1` exactly as `create` does.
+      // An unresolvable verb stands for every publishing verb of this noun, so the
+      // POSITIONAL reader -- which looks up `gist create` and `release create` -- finds the
+      // pair as well. Arming the gate while that reader still skipped would be the "one end
+      // wired" failure this file records five times, and its worse half: an armed gate
+      // reads as coverage, so nobody looks again. The cost is pinned rather than implied --
+      // a READ verb supplied by an expansion now has its positional resolved, so
+      // `gh gist $(echo list) <file>` is refused if that file holds a secret.
+      if (isUnresolved(raw[j] ?? toks[j])) {
+        for (const verb of verbs) {
+          out.push({ noun: nounName, verb, nounAt: i, verbAt: j });
+          found += 1;
+        }
+        continue;
+      }
       const verb = VERB_ALIASES[toks[j]] ?? toks[j];
       if (verbs.includes(verb)) {
-        out.push({ noun: toks[i], verb, nounAt: i, verbAt: j });
+        out.push({ noun: nounName, verb, nounAt: i, verbAt: j });
         found += 1;
       }
     }
@@ -1084,7 +1133,8 @@ function ghSubcommands(toks, raw = toks) {
     // verbAt travels with the verb so the positional reader cannot look it up again and
     // disagree -- the mistake this file already made twice, once with a regex beside a
     // token walk and once with two spellings of the same token list.
-    out.push({ noun: toks[i], verb: null, nounAt: i, verbAt: -1 });
+    out.push({ noun: nounName, verb: null, nounAt: i, verbAt: -1 });
+    }
   }
   return out;
 }
