@@ -6214,3 +6214,62 @@ describe('a delimiter passed as an argument must not cut the positional scan', (
     expect(withFiles(`${G} gist create clean.md ; cat f.md`)).toBe(0);
   });
 });
+
+describe('KNOWN LIMIT 4: an expansion in a positional, and the substitution exception', () => {
+  // PINS A DOCUMENTED LIMIT AND THE ONE SPELLING THAT DOES NOT FOLLOW IT [MEASURED
+  // 2027-01-02]. A variable-supplied positional is SKIPPED, exactly as limit 4 says. A
+  // COMMAND substitution is not: the tokenizer lifts its interior so the gate can see a
+  // `gh` in it, which also exposes the interior's words as tokens, and the positional
+  // reader resolves one of them.
+  //
+  // The decoy is what separates a rule from an accident: if the guard refused whatever it
+  // cannot resolve, the clean-name case would refuse too. It does not -- it reads the file
+  // the interior happens to NAME. Neither a refusal nor a guarantee, so it is recorded
+  // rather than claimed as coverage.
+  //
+  // Found by probing what review 80's status line said it was probing ("expansion-supplied
+  // file arguments"), the eleventh time that has paid on this file. The shape itself is the
+  // documented limit; the asymmetry inside it was not written down anywhere.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const G = `${'g'}${'h'}`;
+  const D = '$';
+
+  const withFiles = (command: string): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-lim4-'));
+    try {
+      writeFileSync(join(dir, 'f.md'), `x\n\n${PLANTED}\n`);
+      writeFileSync(join(dir, 'clean.md'), 'nothing of interest\n');
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a bare variable', `F=f.md; ${G} gist create ${D}F`],
+    ['a braced variable', `F=f.md; ${G} gist create ${D}{F}`],
+    ['a release asset from a variable', `F=f.md; ${G} release create v1 ${D}F`],
+  ])('LIMIT 4: skips a positional supplied by %s', (_label, command) => {
+    // If one of these ever returns 2, the limit has closed and the header must be
+    // rewritten -- a pin going red says the described behaviour changed, never that it
+    // improved.
+    expect(withFiles(command)).toBe(0);
+  });
+
+  it('a command substitution naming the planted file BLOCKS, by reading that name', () => {
+    expect(withFiles(`${G} gist create ${D}(echo f.md)`)).toBe(2);
+  });
+
+  it.each([
+    ['names a clean file', `${G} gist create ${D}(echo clean.md)`],
+    ['names nothing', `${G} gist create ${D}(echo)`],
+  ])('...and allows when the interior %s, so it is not a refusal rule', (_l, command) => {
+    // THE DECOY. Without these two, the case above reads as "expansions are refused",
+    // which is the comfortable reading and is false.
+    expect(withFiles(command)).toBe(0);
+  });
+
+  it('CONTROL: a literal path is still read', () => {
+    expect(withFiles(`${G} gist create f.md`)).toBe(2);
+  });
+});

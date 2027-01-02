@@ -2485,6 +2485,29 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   caller for free, and writing a fresh boundary test instead would have reproduced every
 >   one of them. Found by probing what review 80's status line said it was probing, the
 >   tenth time that has paid here. 822 guard tests.
+>   **A DOCUMENTED LIMIT WAS TRUE OF ONE SPELLING AND MISLEADING ABOUT ANOTHER, AND A DECOY
+>   IS WHAT TOLD THEM APART** [MEASURED 2027-01-02]. KNOWN LIMIT 4 says an expansion in a
+>   POSITIONAL is skipped rather than refused. True of `$F` and `${F}`. A COMMAND
+>   substitution is not: the tokenizer lifts its interior so the gate can see the binary in
+>   it, which also exposes the interior's words as tokens, and the positional reader
+>   resolves one of them -- so `gh gist create $(echo f.md)` BLOCKS. **Not by any rule about
+>   expansions: by reading the file the interior happens to NAME.** Naming the planted file
+>   exits 2, naming a CLEAN one exits 0, naming nothing exits 0.
+>   **Coverage by accident for the fifth time, and the decoy is the whole measurement.**
+>   Without the clean-name case the block reads as "expansions are refused", which is the
+>   comfortable reading and is false; a reader of limit 4 alone would not predict that this
+>   shape blocks at all. No code changed -- the limit stands and the header now says which
+>   spelling it covers, which is rule 10 applied to a caveat rather than to a control.
+>   **And the guard refused its own author a FIFTEENTH time while this was being written,
+>   by a combination not seen before**: the prose quoting that very example armed the gate,
+>   and the fail-CLOSED expansion refusal then fired on `-F $D/msg.txt` -- an ordinary
+>   `git commit` flag, in a command that publishes nothing. `isPublishing` is false for the
+>   git command alone and true once the prose is present, measured both ways. Two mechanisms
+>   this header documents separately, meeting for the first time. Reworded, never loosened.
+>   Found by probing what review 80's status line said it was probing, the eleventh time
+>   that has paid on this file. The three LIMIT 4 rows are pinned at exit 0 and labelled as
+>   a limit, not a pass, so if one ever returns 2 the header must be rewritten rather than
+>   the assertion. 829 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

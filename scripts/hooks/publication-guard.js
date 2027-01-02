@@ -2873,6 +2873,17 @@ function gatherText(cmd) {
       // An expansion in a POSITIONAL is left as KNOWN LIMIT 4 rather than refused: a bare
       // token may be a flag's value or prose, and refusing every unrecognised word is the
       // cry-wolf failure this header names. Recorded as still open, not quietly closed.
+      //
+      // BUT THAT IS TRUE OF A VARIABLE AND NOT OF A SUBSTITUTION, and the difference is
+      // INCIDENTAL [MEASURED 2027-01-02]. `gh gist create $F` is skipped, as written. A
+      // COMMAND substitution is not: the tokenizer lifts its interior so the gate can see
+      // a `gh` in it, which also exposes the interior's words as tokens, and this reader
+      // then resolves one of them. So `$(echo f.md)` BLOCKS -- by reading the file the
+      // interior happens to NAME, not by any rule about expansions. Measured with a decoy:
+      // naming the planted file exits 2, naming a clean one exits 0, naming nothing exits 0.
+      // Coverage by accident, for the fifth time on this file: it reads whatever the
+      // interior spells, so it is neither a refusal nor a guarantee, and a reader of
+      // limit 4 alone would not predict that this shape blocks at all.
       if (raw === null) continue;
       const found = resolveCandidate(raw);
       // 'absent' is KNOWN LIMIT 4: a bare token may be a flag's value or prose, and
