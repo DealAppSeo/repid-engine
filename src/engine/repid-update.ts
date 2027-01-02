@@ -1,4 +1,5 @@
 import { db } from '../db';
+import { LOCAL_MODE } from '../config';
 import { assertBreakerClosed } from '../middleware/circuit-breaker';
 import { getEcosystemNeedWeight, updateSupplyRate } from '../layers/ecosystem-need';
 import { scoreChallengeOutcome } from '../layers/challenge-scoring';
@@ -970,11 +971,57 @@ export async function updateRepId(input: RepIdUpdateInput): Promise<RepIdUpdateR
     // here: which mode production runs (ENGINE_LEDGER_RECONCILE_MODE on the repid-engine
     // service). The code default is 'off'.
     const appIsApplier = Object.keys(ledgerColumns(ledger)).length > 0;
-    const { error: agentWriteError } = await db.from('repid_agents').update({
-      current_repid: newRepId, tier: newTier,
+
+    // THE SCORE COLUMNS ARE WRITTEN ONLY WHEN THIS WRITE IS THE APPLIER [fixed 2027-01-02].
+    //
+    // Until then this wrote `current_repid` unconditionally, as an ABSOLUTE value computed
+    // from `agent.current_repid` — a read taken before the audit insert — with no optimistic
+    // guard (`.eq('id', …)` alone) and nothing serializing scoring events per agent. In the
+    // DEFAULT path the trigger has already applied the score correctly by this point, under
+    // `SELECT … FOR UPDATE`, so the write was redundant for the score and actively harmful
+    // under concurrency:
+    //
+    //     A reads 100. B reads 100.
+    //     A inserts its audit row -> trigger locks, applies 100 -> 105.
+    //     A's app write sets 105.                                   (agrees, no harm)
+    //     B inserts its audit row -> trigger locks, applies 105 -> 110.  (correct)
+    //     B's app write sets its own stale 105 -> A's event is ERASED.
+    //
+    // The trigger was careful; the write after it was not. So when the trigger is the
+    // applier, the score columns are no longer sent at all and the clobber is structurally
+    // impossible rather than merely unlikely. In 'enforce' the trigger stands down and this
+    // write IS the applier, so the score columns must still be sent there — that path keeps
+    // the same race, which an app-side absolute write cannot avoid without a lock.
+    //
+    // Dropping `tier` with it costs nothing: CLAUDE.md records that `trg_sync_tier`
+    // overwrites any app-supplied tier, so those writes were theatre. It fires on
+    // `UPDATE OF current_repid`, which the trigger's own update supplies, so tier stays in
+    // step. `trg_repid_earned_floor` (BEFORE UPDATE, every update) is a no-op on an
+    // activity-only write: NEW.current_repid equals OLD, so neither the floor comparison nor
+    // peak_repid moves. Both read from prod 2027-01-02.
+    //
+    // STILL STALE, and deliberately left: `activity_30d` is a read-modify-write of a
+    // pre-insert value, so concurrent events still undercount it. It is not cosmetic —
+    // applyDecay() reads it (line ~495), so an undercount decays future scores harder. The
+    // real fix is an atomic increment, which needs a Postgres function (the system already
+    // has `increment_provider_spend` as precedent) — DDL on a shared database, so a separate
+    // decision rather than something to slip in here. A lost counter is a far smaller defect
+    // than an erased score, which is why this change closes the score half and says so.
+    // The question is NOT "which ledger mode is this" but "will anything ELSE apply the
+    // score". Keying it on the mode alone was wrong and the full suite caught it: in
+    // LOCAL_MODE `db` is a supabase-js-SHAPED adapter over SQLite (src/selfhost/local-store.ts)
+    // with NO trigger behind it, so this write is the only applier there whatever the ledger
+    // mode says. Dropping the score columns broke self-hosted scoring outright — 16 tests
+    // across 4 suites, found by running the whole suite rather than the two files this change
+    // was about.
+    const triggerWillApply = !appIsApplier && !LOCAL_MODE;
+    const agentPatch = {
       last_updated: new Date().toISOString(),
       activity_30d: agent.activity_30d + 1,
-    }).eq('id', input.agentId);
+      ...(triggerWillApply ? {} : { current_repid: newRepId, tier: newTier }),
+    };
+    const { error: agentWriteError } = await db.from('repid_agents').update(agentPatch)
+      .eq('id', input.agentId);
     if (agentWriteError) {
       const where =
         `[repid-engine] repid_agents write FAILED for agent ${input.agentId} ` +
@@ -989,7 +1036,8 @@ export async function updateRepId(input: RepIdUpdateInput): Promise<RepIdUpdateR
       }
       console.error(
         `${where} — the score itself was already applied by trg_apply_repid_score_event ` +
-        `inside the audit insert; activity_30d and last_updated did NOT update.`,
+        `inside the audit insert, and this write no longer sends the score columns at all; ` +
+        `activity_30d and last_updated did NOT update.`,
       );
     }
   }

@@ -347,8 +347,7 @@ meant a lost counter in one mode and, in the other, a committed audit row claimi
 and shouts where it is not; `tests/repid-agents-write-error.test.ts` pins both (red before, with
 a control green on both sides).
 
-**STILL OPEN, AND IT IS THE ONE THAT GETS WORSE WITH TRAFFIC — a lost-update window in the
-app's redundant write** [reasoned from code 2027-01-02, **NOT** measured under live concurrency].
+**FIXED 2027-01-02 ON THE TRIGGER PATH — the lost-update window in the app's redundant write** [reasoned from code 2027-01-02, **NOT** measured under live concurrency].
 Nothing serializes scoring events per agent in `updateRepId`, the app's write carries no optimistic
 guard (`.eq('id', …)` alone), and it writes **absolute** values computed from a read taken *before*
 the audit insert. So for two concurrent events on one agent: A lands via the trigger (100→105), A's
@@ -360,6 +359,38 @@ every gain for one agent-day is serialized: a parallel burst cannot read a stale
 means not writing `current_repid`/`tier` from the app when the trigger is the applier, which changes
 the scoring path, so it is a **decision, not a cleanup** — same class as wiring up the
 ecosystem-need multiplier. Do not do it silently.
+
+**Done, on Sean's explicit instruction.** Where the trigger is the applier the score columns
+are no longer sent at all, so the clobber is structurally impossible rather than unlikely;
+`tests/repid-agents-stale-clobber.test.ts` reads the real UPDATE payload and models only
+"something else moved the score between this request's read and its write". Dropping `tier`
+with it costs nothing — `trg_sync_tier` overwrote any app-supplied tier anyway.
+
+**The first version of that fix was WRONG, and only the FULL suite caught it.** It keyed on
+the ledger mode, when the question is whether ANY server-side applier exists. In LOCAL_MODE
+`db` is a supabase-js-shaped adapter over SQLite with no trigger behind it, so the app's write
+is the only applier there whatever the mode says: dropping the score columns broke self-hosted
+scoring outright — **16 tests across 4 suites**. The condition is now
+`!appIsApplier && !LOCAL_MODE`. Running only the two files the change was "about" would have
+shipped it.
+
+**Two of those four suites were a finding in their own right.** `confirmed-outcome-hardening`
+and `confirmed-failed-settler` drive the real `updateRepId` and assert the score MOVED, pin no
+ledger mode (so production's applier is the trigger), and their fakes modelled PostgREST
+faithfully and the trigger **not at all** — `repid_score_events.insert` pushed a row and nothing
+applied a delta. So the movement they asserted came entirely from the write this change made
+redundant, and their verdicts were identical whether or not the trigger existed. Both now call
+`tests/helpers/fake-apply-repid-score-event.ts`, a shared model of the trigger beside the
+existing `fake-claim-confirmed-gain.ts`; **every expected value is unchanged, and they pass
+against `main` as well**, which is what shows the fakes were corrected rather than bent to fit.
+
+**STILL STALE, deliberately: `activity_30d`.** It remains a read-modify-write of a pre-insert
+value, so concurrent events undercount it, and `applyDecay()` reads it — an undercount decays
+future scores harder. Block D of that test pins it, so the gap cannot be mistaken for closed.
+The real fix is an atomic increment, which needs a Postgres function (`increment_provider_spend`
+is the precedent) — DDL on a shared database, so a separate decision. **And `enforce` mode keeps
+the race**: there the app IS the applier, which an absolute write cannot make safe without a
+lock.
 
 When adding a new event type, update `RepIdUpdateInput.eventType`, the `challengeTypes` set if it's adversarial, and either `FIXED_DELTAS` or a dedicated scorer.
 
