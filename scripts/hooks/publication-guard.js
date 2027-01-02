@@ -892,6 +892,7 @@ function tokenize(cmd) {
   const inner = new Set();
   let depth = 0;
   let inBacktick = false;
+  let arith = 0;
   // Where each output token STARTS in `cmd`. Only the flag-token reader uses it, to skip
   // a token that lies inside a comment -- a word bash never passes to any command.
   const starts = [];
@@ -930,7 +931,7 @@ function tokenize(cmd) {
       }
       continue;
     }
-    if (depth > 0 || inBacktick) inner.add(out.length);
+    if (depth > 0 || inBacktick || arith > 0) inner.add(out.length);
     out.push(t);
     starts.push(m.index);
     // bash runs the interior of an UNQUOTED substitution as its own command too, and that
@@ -946,6 +947,22 @@ function tokenize(cmd) {
     // in the fix that named it. An operator inside a backtick substitution ends the INNER
     // command exactly as it does inside the other spelling.
     if (w.backticks % 2 === 1) inBacktick = !inBacktick;
+    // AN OPERATOR INSIDE A SPACED ARITHMETIC EXPANSION IS ARITHMETIC, NOT SYNTAX [MEASURED
+    // 2027-01-02, gh 2.89.0 and bash, filed by review]. bash resolves `$[1 | 2]` to 3 and
+    // hands the content flag after it over unchanged -- printf prints
+    // [--title][3][--body-file][f.md] -- and all of `&&`, `||`, `|` and `&` are valid
+    // arithmetic there, while `;` is NOT and so cannot run at all. This walk splits words on
+    // whitespace, so each of those arrived as a bare token, `isShellBoundary` read it as
+    // syntax, and the `gh api` invocation was cut before its method and its field file: a
+    // planted key published at exit 0 in FOUR spellings.
+    //
+    // A REGRESSION against main, which blocks all four because it does not scope the
+    // invocation at all -- the FIFTH fail-open that one scoping has produced of this shape,
+    // and only running main tells that from a standing gap. The `>` and `<` spellings could
+    // never fail: they are not in SHELL_BOUNDARY, so a probe of those alone measures nothing,
+    // which is how the first pass here scored 1 fail-open where there were 4. Clamped at 0,
+    // because an ordinary `]` in a filename closes a frame this walk never saw open.
+    arith = Math.max(0, arith + (w.arithDelta ?? 0));
   }
   out.inner = inner;
   out.starts = starts;
@@ -1496,6 +1513,7 @@ function shellWord(token) {
   // A word reports its own opens and closes; the running depth, and its clamp, belong to the
   // caller that accumulates them.
   let substDelta = 0;
+  let arithDelta = 0;
   // Bare backticks in this word. A backtick substitution PAIRS rather than nests, so the
   // caller tracks parity, not depth -- counting it as a depth would make two of them read
   // as nested and leave the state stuck open. Only `q === null` counts, to match how the
@@ -1677,6 +1695,12 @@ function shellWord(token) {
         && /[A-Za-z0-9_{[$!?*@#-]/.test(after)) hasSubst = true;
     if (q === null && ch === '$' && after === '(') substDelta += 1;
     else if (q === null && ch === ')') substDelta -= 1;
+    // `$[` opens bash's deprecated ARITHMETIC expansion, which only `]` closes, and the
+    // operators inside it are arithmetic rather than shell syntax. Same shape as the
+    // substitution frame above, so it is accumulated the same way rather than given a rule
+    // of its own -- two rules answering one question is this file's house defect.
+    if (q === null && ch === '$' && after === '[') arithDelta += 1;
+    else if (q === null && ch === ']') arithDelta -= 1;
     if (q === null && ch === '`') backticks += 1;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;
     if (bareStart === null) bareStart = true;
@@ -1686,6 +1710,7 @@ function shellWord(token) {
     literal,
     cut: hasSubst || cutAt === -1 ? literal : literal.slice(0, cutAt),
     bareStart: bareStart === true,
+    arithDelta,
     // A WORD HOLDING AN EXPANSION HAS NO NAME A SCANNER CAN READ, AND RESOLVING ITS
     // LITERAL TEXT SCANNED A DECOY [MEASURED 2027-01-01, filed by review]. bash joins the
     // runs and expands, so `f` + a double-quoted substitution + `.md` is the single word

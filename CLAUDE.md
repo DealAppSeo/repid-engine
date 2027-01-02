@@ -1991,6 +1991,43 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   have been this file's fifth false PR-body claim; they are pins, and pins are what keep
 >   side-effect coverage from disappearing quietly. 8/8 identical on HEAD, on the pre-merge
 >   commit and on main. 686 guard tests.
+>   **AN OPERATOR INSIDE A SPACED ARITHMETIC EXPANSION IS ARITHMETIC, NOT SHELL SYNTAX**
+>   [MEASURED 2027-01-02, gh 2.89.0 and bash, filed by review 67]. bash resolves `$[1 | 2]`
+>   to 3 and hands the content flag after it over unchanged -- `printf` prints
+>   `[--title][3][--body-file][f.md]` -- and `&&`, `||`, `|` and `&` are all valid arithmetic
+>   there, while `;` is NOT and so cannot run at all. The tokenizer splits words on
+>   whitespace, so each arrived as a bare token, `isShellBoundary` read it as syntax, and the
+>   `gh api` invocation was cut before its method and its field file: a planted key published
+>   at **exit 0 in four spellings**. A REGRESSION against main, which blocks all four because
+>   it does not scope the invocation at all -- 14/15 there against this base's 11/15, 15/15
+>   after -- and the **SIXTH** fail-open that one scoping has produced of exactly this shape.
+>   **MY FIRST PROBE FOUND ONE FAIL-OPEN WHERE THERE WERE FOUR, BECAUSE I BUILT IT FROM THE
+>   REPORT.** The review named the `>` spelling; `>` is not in `SHELL_BOUNDARY`, so it could
+>   never fail, and the one operator I added beside it happened to be the one that could.
+>   Re-deriving the case list from what bash ACCEPTS inside arithmetic -- asked of the shell,
+>   four operators valid and `;` rejected -- turned 1 into 4. **A matrix built from the report
+>   measures the report**, which this file records three times about other people's matrices
+>   and twice about mine; the `>` and `<` rows are now labelled CONTROLS rather than counted,
+>   because an assertion that cannot go red has measured nothing.
+>   **The fix adds no rule, it reuses the frame already there.** `$[` opens an expansion only
+>   `]` closes, the same shape as the substitution depth `shellWord` already carries across
+>   tokens, so it is accumulated the same way and marked with the same `inner` set that means
+>   "not this command's syntax". Clamped at 0, because an ordinary `]` in a filename closes a
+>   frame the walk never saw open -- a control pins that, and another pins that a genuine `;`
+>   outside any arithmetic still scopes the first command, which is the assertion that decides
+>   the design: if the counter were ever left open, every later boundary would be ignored.
+>   **BOTH HALVES ARE NEEDED AND NEITHER MOVES A CASE ALONE** -- the frame without a consumer
+>   is a no-op, the consumer without the frame never fires: 11/15, 11/15, then 15/15, measured
+>   before shipping. Third time that answer has come up, after the backslash-newline and
+>   option-terminator rounds. *Run each half: the answer has now been both, neither,
+>   one-depends-on-the-other, strictly disjoint (three times), and one half pure surface area.*
+>   **And main fails a shape this branch blocks**, so neither side is better: main's verb walk
+>   stops at that bare `|`, its gate arms on nothing and no reader runs. Pinned here so the
+>   coverage cannot be lost quietly in a later merge.
+>   Sweep: 84 probes before and after, whole outputs diffed entire, only this round's four rows
+>   and a temp-directory name, and this round's probe confirmed present in the before-file.
+>   Red-first 4 of 10 new assertions, by name; the other 6 are controls and pins. 696 guard
+>   tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

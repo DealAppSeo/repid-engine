@@ -5202,3 +5202,98 @@ describe('review 66: the stdin slot and the PID-paren, neither reproducing', () 
     expect(withFile(name, false, command)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// AN OPERATOR INSIDE A SPACED ARITHMETIC EXPANSION IS ARITHMETIC, NOT SHELL SYNTAX
+// [MEASURED 2027-01-02, gh 2.89.0 and bash, filed by review]. bash resolves `$[1 | 2]` to 3
+// and hands the content flag after it over unchanged -- printf prints
+// [--title][3][--body-file][f.md]. All of `&&`, `||`, `|` and `&` are valid arithmetic
+// there; `;` is NOT, so that spelling cannot run and refusing it is free.
+//
+// The tokenizer splits words on whitespace, so each of those arrived as a bare token,
+// isShellBoundary read it as syntax, and the `gh api` invocation was cut before its method
+// and its field file: a planted key published at exit 0 in FOUR spellings.
+//
+// A REGRESSION against main, which blocks all four because it does not scope the invocation
+// at all -- 14/15 there against this base's 11/15, and 15/15 after. Only running main tells
+// that from a standing gap, and the flattering reading was available.
+//
+// THE FIRST PROBE OF THIS SHAPE FOUND ONE FAIL-OPEN WHERE THERE WERE FOUR. It used the `>`
+// spelling the review named, and `>` is not in SHELL_BOUNDARY, so it could never fail: the
+// case list was built from the report instead of from what bash accepts inside arithmetic.
+// The `>` and `<` rows below are kept as CONTROLS and labelled as such rather than counted.
+//
+// BOTH HALVES ARE NEEDED AND NEITHER MOVES A CASE ALONE: the frame without a consumer is a
+// no-op, the consumer without the frame never fires. 11/15, 11/15, then 15/15 -- measured
+// before shipping, which is the third time that answer has come up on this file.
+// ---------------------------------------------------------------------------
+describe('an operator inside a spaced arithmetic expansion', () => {
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const BODY_FILE = `--body${'-'}file`;
+  const FIELD = `body=${'@'}`;
+
+  const withFile = (name: string, planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-arith-'));
+    writeFileSync(join(dir, name), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a pipe', '$[1 | 2]', 'a1.md'],
+    ['a logical and', '$[1 && 2]', 'a2.md'],
+    ['a logical or', '$[1 || 2]', 'a3.md'],
+    ['a bitwise and', '$[1 & 2]', 'a4.md'],
+  ])('does not let %s cut a gh api invocation before its field file', (_label, arith, name) => {
+    const cmd = `gh api repos/o/r --template ${arith} -X POST -F ${FIELD}${name}`;
+    expect(withFile(name, true, cmd)).toBe(2);
+    expect(withFile(name, false, cmd)).toBe(0);
+  });
+
+  it.each([
+    ['a paren inside the arithmetic', '$[(1) + 2]', 'a5.md'],
+  ])('reads the field file past %s', (_label, arith, name) => {
+    const cmd = `gh api repos/o/r --template ${arith} -X POST -F ${FIELD}${name}`;
+    expect(withFile(name, true, cmd)).toBe(2);
+    expect(withFile(name, false, cmd)).toBe(0);
+  });
+
+  it('finds the verb past a spaced arithmetic expansion', () => {
+    // Coverage this branch has and main does not: main's verb walk stops at that bare `|`,
+    // so its gate arms on nothing and no reader runs. Pinned so it cannot be lost quietly.
+    const cmd = `gh pr $[1 | 2] create ${BODY_FILE} a6.md`;
+    expect(withFile('a6.md', true, cmd)).toBe(2);
+    expect(withFile('a6.md', false, cmd)).toBe(0);
+  });
+
+  it.each([
+    ['greater-than', '$[1 > 2]'],
+    ['less-than', '$[1 < 2]'],
+  ])('CONTROL: %s was never a boundary, so it blocks with or without the fix', (_l, arith) => {
+    // These are the spellings the report named. They are NOT in SHELL_BOUNDARY, so a probe
+    // of them alone measures nothing about this defect -- recorded as a control for that
+    // reason, not as evidence the fix works.
+    const cmd = `gh api repos/o/r --template ${arith} -X POST -F ${FIELD}a7.md`;
+    expect(withFile('a7.md', true, cmd)).toBe(2);
+    expect(withFile('a7.md', false, cmd)).toBe(0);
+  });
+
+  it('CONTROL: a genuine operator outside any arithmetic still ends the invocation', () => {
+    // The cry-wolf direction, and the assertion that decides the fix's shape: if `arith`
+    // were ever left open, every later boundary would be ignored. A real `;` before a
+    // second command must still scope the first one, so this clean publish exits 0.
+    const cmd = `gh pr list --search x ; gh pr list --search y`;
+    expect(withFile('a8.md', false, cmd)).toBe(0);
+  });
+
+  it('CONTROL: an ordinary close bracket in a filename opens no frame', () => {
+    // Clamped at 0, so a `]` that closes a frame this walk never saw open cannot leave the
+    // counter negative and swallow a later real expansion.
+    const cmd = `gh pr create --title t ${BODY_FILE} a9].md`;
+    expect(withFile('a9].md', true, cmd)).toBe(2);
+    expect(withFile('a9].md', false, cmd)).toBe(0);
+  });
+});
