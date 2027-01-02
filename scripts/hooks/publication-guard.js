@@ -359,14 +359,18 @@
  *    command, so an unquoted `gh api` ANYWHERE beside a publishing command muted the
  *    `-F` reader. It now asks `ghDispatched`, the FIRST pair, so the commoner order is
  *    read: `gh pr create --title x -F secret.md && gh api repos/o/r` is now SCANNED
- *    [MEASURED]. What remains is the reverse order — `gh api repos/o/r && gh pr create
- *    --title x -F secret.md` — where the dispatched pair really is `api` and `-F` is
- *    read as `--field`. Splitting on `&&`/`;`/`|` to see two commands is itself shell
- *    parsing, which is limit 2 again.
+ *    [MEASURED]. What remains is the reverse order — a leading `gh api` OR `gh workflow`
+ *    followed by the publishing command — where the first dispatched pair belongs to that
+ *    leading command and `-F` is therefore read as `--field`. Splitting on `&&`/`;`/`|`
+ *    to see two commands is itself shell parsing, which is limit 2 again.
  *
  *    THE FIRST DRAFT OF THIS LINE SAID THE LIMIT HAD CLOSED. It had not; it had halved,
- *    and only probing BOTH orders showed which half. The pinned test now asserts both —
- *    publish-first blocked, api-first allowed — so neither half can drift unnoticed.
+ *    and only probing BOTH orders showed which half. THE SECOND DRAFT THEN NAMED ONLY
+ *    `gh api`, and that was wrong too: a leading `gh workflow` does it as well, including
+ *    `gh workflow list`, which publishes nothing at all [MEASURED 2027-01-02, prompted by
+ *    a reviewer status line rather than a filed finding]. Two wrong drafts of one caveat
+ *    in twenty minutes is the argument for pinning caveats rather than writing them
+ *    carefully. The pinned test asserts every row named here.
  *
  * 4. UNRESOLVABLE POSITIONALS. A `gh gist create` or `gh release create` positional
  *    the hook cannot resolve (`~/x`, `$HOME/x`, a glob, a `cd`-relative path) is

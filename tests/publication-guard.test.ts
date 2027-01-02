@@ -909,6 +909,10 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
     expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(2);
     expect(run(`gh api repos/o/r && gh pr create --title x -F ${secret}`).code).toBe(0);
     expect(run(`gh api repos/o/r ; gh pr create --title x -F ${secret}`).code).toBe(0);
+    // A leading `gh workflow` does it too — including `gh workflow list`, which publishes
+    // nothing. The header named only `gh api` until this was measured.
+    expect(run(`gh workflow run ci.yml && gh pr create --title x -F ${secret}`).code).toBe(0);
+    expect(run(`gh workflow list ; gh pr create --title x -F ${secret}`).code).toBe(0);
   });
 
   // LIMIT 4 — the one deliberate trade rather than a defeat. A bare token may be a
