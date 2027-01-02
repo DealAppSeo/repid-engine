@@ -2210,7 +2210,27 @@ function gatherText(cmd) {
         if (base === undefined) return undefined;
         const t = rawTokens[i] ?? '';
         let k = 0;
-        while (k < t.length && (t[k] === '\\' || t[k] === '"' || t[k] === "'")) k += 1;
+        // A `$` THAT BEGINS ANSI-C OR LOCALE QUOTING IS PART OF THE QUOTING, NOT OF THE
+        // WORD [MEASURED 2027-01-01, filed by review]. This walk finds the token's first
+        // WORD character, because a backslash is masked on purpose and a quote belongs to
+        // the run rather than to the flag. It skipped backslashes and quotes and stopped at
+        // a `$`, so for `$'--body-file'` it landed on the dollar -- which the mask marks as
+        // part of the quoting -- and every ANSI-C-spelled content flag was dropped as
+        // prose. bash consumes the pair, so the word begins INSIDE the run.
+        //
+        // The contiguous spelling blocked anyway, by the REGEX reader, because its raw text
+        // happens to hold `--body-file` as literal characters. Coverage that depends on
+        // another reader getting it right is not coverage -- this file records that twice
+        // -- and here it hid the defect for four rounds: split runs and hex escapes decode
+        // to the same flag and leave no contiguous literal for that reader to find.
+        while (k < t.length) {
+          if (t[k] === '\\' || t[k] === '"' || t[k] === "'") { k += 1; continue; }
+          if (t[k] === '$') {
+            const q = skipContinuations(t, k + 1);
+            if (t[q] === "'" || t[q] === '"') { k = q + 1; continue; }
+          }
+          break;
+        }
         return base + k;
       })();
       if (st !== undefined) {

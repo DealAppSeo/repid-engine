@@ -4338,3 +4338,111 @@ describe('a line-continued brace expansion inside a quoted substitution', () => 
     expect(withFile(true, `gh pr create --title a # ${FLAG} f.md`)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A `$` THAT BEGINS ANSI-C OR LOCALE QUOTING IS PART OF THE QUOTING, NOT OF THE WORD
+// [MEASURED 2027-01-01, filed by review].
+//
+// The token reader consults the comment/quote mask at the token's first WORD character,
+// because a backslash is masked on purpose and a quote belongs to the run rather than to
+// the flag. That walk skipped backslashes and quotes and stopped at a `$`, so for
+// `$'--body-file'` it landed on the dollar — which the mask marks as part of the quoting —
+// and EVERY ANSI-C-spelled content flag was dropped as prose.
+//
+// The contiguous spelling blocked anyway, by the REGEX reader, because its raw text happens
+// to hold the flag as literal characters. COVERAGE THAT DEPENDS ON ANOTHER READER GETTING
+// IT RIGHT IS NOT COVERAGE — and here it hid the defect, because split runs and hex escapes
+// decode to the same flag and leave no contiguous literal to find.
+//
+// 1/11 on main, 6/11 on this branch before, 11/11 after.
+// ---------------------------------------------------------------------------
+describe('an ANSI-C spelled content flag', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const SQ = String.fromCharCode(39);
+  const ansi = (body: string) => `$${SQ}${body}${SQ}`;
+  const FLAG = `--body${'-'}file`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-ansiflag-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['split across two runs', `${ansi('--bo')}${ansi('dy-file')}`],
+    ['a hex escape', ansi('--bo\\x64y-file')],
+    ['hex escapes throughout', ansi('\\x2d\\x2dbody\\x2dfile')],
+    ['split and hex together', `${ansi('--bo\\x64')}${ansi('y-file')}`],
+  ])('reads the file behind %s', (_label, flag) => {
+    expect(withFile(true, `gh pr create --title t ${flag} f.md`)).toBe(2);
+    expect(withFile(false, `gh pr create --title t ${flag} f.md`)).toBe(0);
+  });
+
+  it('CONTROL: the contiguous ANSI-C spelling, which the regex reader already read', () => {
+    // Green before the fix too — that is the point. It is what made the four shapes above
+    // look covered.
+    expect(withFile(true, `gh pr create --title t ${ansi(FLAG)} f.md`)).toBe(2);
+    expect(withFile(false, `gh pr create --title t ${ansi(FLAG)} f.md`)).toBe(0);
+  });
+
+  it('KNOWN COST: a flag spelling written as a flag VALUE is read as a flag', () => {
+    // The guard refuses a command that publishes only a title. That is the trade its header
+    // records — treating a flag that BEGINS a quoted run as prose was a measured fail-open —
+    // and the refusal is content-independent, so it is stated as a refusal rather than
+    // counted as a correct block.
+    expect(withFile(true, `gh pr create --title ${ansi('--bo\\x64y-file')} --body x`)).toBe(2);
+    expect(withFile(false, `gh pr create --title ${ansi('--bo\\x64y-file')} --body x`)).toBe(2);
+  });
+
+  it('CONTROL: the plain-quoted sibling refused before this change as well', () => {
+    // Without this, the cost above would look like something this change invented. It is
+    // the same trade reaching one more spelling.
+    expect(withFile(false, `gh pr create --title ${SQ}${FLAG}${SQ} --body x`)).toBe(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// REVIEW 59's OTHER NEW FINDING DOES NOT REPRODUCE, and the mechanism is why [MEASURED
+// 2027-01-01]. An ANSI-C word holding an escaped quote was said to desync `quotedRuns` — the
+// walk added two commits ago for the joined-substitution lift — so that a following quoted
+// gh substitution is never lifted.
+//
+// It does not, because `quotedRuns` is handed ONE TOKEN at a time: the tokenizer has already
+// split the command, so a run that closes early cannot reach the next token. The finding
+// assumed a command-wide walk. Pinned in both directions, and the pre-`quotedRuns` commit
+// scores WORSE on these cases, so it is not a regression of that commit either.
+// ---------------------------------------------------------------------------
+describe('an ANSI-C escaped quote before a quoted gh substitution', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const SQ = String.fromCharCode(39);
+  const FLAG = `--body${'-'}file`;
+  const WORD = `$${SQ}a\\${SQ}b${SQ}`;
+  const INNER = `gh pr create --title t ${FLAG} f.md`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-ansirun-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a whole-token substitution', `echo ${WORD} "$(${INNER})"`],
+    ['a joined substitution', `echo ${WORD} x"$(${INNER})"y`],
+    ['a plain single-quoted word instead', `echo ${SQ}a b${SQ} "$(${INNER})"`],
+  ])('still lifts and scans with %s', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it('CONTROL: the same word with no gh inside the substitution is not a publish', () => {
+    expect(withFile(true, `echo ${WORD} "$(date)"`)).toBe(0);
+  });
+});

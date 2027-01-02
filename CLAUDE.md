@@ -1712,6 +1712,45 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   controls. Sweep: 80 probes before and after, whole outputs diffed entire, only this
 >   round's hunk -- worth more than usual, because `ghSubcommands` feeds four consumers.
 >   577 guard tests.
+>   **A `$` THAT BEGINS ANSI-C QUOTING IS PART OF THE QUOTING, NOT OF THE WORD -- AND THE
+>   CONTIGUOUS SPELLING HID IT FOR FOUR ROUNDS** [MEASURED 2027-01-01, filed by review]. The
+>   token reader consults the comment/quote mask at the token's first WORD character, because
+>   a backslash is masked on purpose and a quote belongs to the run rather than to the flag.
+>   That walk skipped backslashes and quotes and stopped at a `$`, so for `$'--body-file'` it
+>   landed on the dollar -- which the mask marks as part of the quoting -- and EVERY ANSI-C
+>   spelled content flag was dropped as prose.
+>   **The contiguous spelling blocked anyway, by the OTHER reader**, because its raw text
+>   happens to hold `--body-file` as literal characters, and an earlier round pinned that as
+>   coverage. Split runs and hex escapes decode to the same flag (`printf` prints
+>   `[--body-file]` for `$'--bo'$'dy-file'` and for `$'--bo\x64y-file'`) and leave no
+>   contiguous literal to find, so four spellings published a planted key at **exit 0**.
+>   **Coverage that depends on a second reader getting it right is not coverage** -- this file
+>   already says so about the `gist edit` flags, and here it is what kept the defect
+>   invisible: the pin existed, stayed green, and measured the wrong reader. 1/11 on main,
+>   6/11 on this branch before, 11/11 after. PRE-EXISTING.
+>   **THE FIX ADDS ONE REFUSAL, AND THE SIBLING CONTROL IS WHAT CLASSIFIES IT.** A flag
+>   SPELLING written as a flag's VALUE is read as a real flag, so `--title $'--bo\x64y-file'`
+>   is refused though it publishes only a title: 0 before, 2 after. That looked like a cost
+>   this change invented until the PLAIN and double-quoted spellings were measured in the
+>   identical position -- both already refused, before and after, and both allow on main. So
+>   it is the trade this header already records (treating a flag that BEGINS a quoted run as
+>   prose was a measured fail-open) reaching one more spelling, not a new class. **Measure the
+>   sibling spelling before calling a refusal new.**
+>   **And the probe's own encoding was wrong until that reading.** A block/allow pair cannot
+>   say "refuses whatever the file holds", which is what a fail-CLOSED refusal does, so such a
+>   case was being scored as a correct block. A third outcome is stated rather than hidden --
+>   **an instrument that cannot express an outcome will quietly record it as another one.**
+>   **THE OTHER NEW FINDING DOES NOT REPRODUCE, AND THE MECHANISM IS THE USEFUL PART.** An
+>   ANSI-C word holding an escaped quote was said to desync `quotedRuns` -- the walk added two
+>   commits earlier -- so that a following quoted gh substitution is never lifted. It cannot:
+>   that walk is handed ONE TOKEN at a time, the tokenizer having already split the command,
+>   so a run closing early cannot reach the next token. The finding assumed a command-wide
+>   walk. The pre-`quotedRuns` commit scores WORSE on those cases (4/11 against 6/11), so it
+>   is not a regression of that commit either -- **naming why a finding cannot happen is worth
+>   more than recording that it did not**, because the next report of the same shape is
+>   answered without re-probing.
+>   Red-first 5 of 11 new assertions; the other 6 are controls. Sweep: 81 probes before and
+>   after, whole outputs diffed entire, only this round's hunk. 588 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
