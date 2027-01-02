@@ -3741,3 +3741,91 @@ describe('shell-operator characters inside an arithmetic expansion', () => {
     expect(runIn(plant57b(false), command).code).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A VALUE GLUED TO A SHORT FLAG WAS NEVER MATCHED, BECAUSE EVERY PREFIX IS
+// ANCHORED WITH `\b` [MEASURED 2027-01-01, filed by review].
+//
+// pflag documents `-d<value>`, so an inline secret arrives with the flag's letter
+// immediately before it -- and `d` and `s` are both word characters, so there is no
+// boundary there and the pattern matched nothing. The review filed it against the
+// label/repo/project nouns added two commits earlier; measured, the OLD nouns fail
+// identically, as do the hex-key and OpenAI-key shapes, so the defect is the anchor
+// and not the table. PRE-EXISTING: main and every commit of this branch score the
+// same. 4/11 before, 11/11 after.
+// ---------------------------------------------------------------------------
+describe('a secret glued to a short flag', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const GLUED_HEX = `0x${'a1'.repeat(32)}`;
+
+  // The nouns the review named. Each is ordinary pflag usage with no evasion in it.
+  it.each([
+    ['label -d', `gh label create bug -d${PLANTED}`],
+    ['repo -d', `gh repo create acme/x -d${PLANTED}`],
+    ['repo -h', `gh repo create acme/x -h${PLANTED}`],
+  ])('BLOCKS an attached short flag on the inline-description nouns: %s', (_label, command) => {
+    expect(run(command).code).toBe(2);
+  });
+
+  // The OLD nouns, which is what says this is the anchor rather than the new table.
+  it.each([
+    ['pr -b', `gh pr create --title x -b${PLANTED}`],
+    ['issue -b', `gh issue create --title x -b${PLANTED}`],
+  ])('BLOCKS an attached short flag on a noun that predates this branch: %s', (_label, command) => {
+    expect(run(command).code).toBe(2);
+  });
+
+  it('BLOCKS a 64-hex private key attached to a short flag', () => {
+    expect(run(`gh pr create --title x -b${GLUED_HEX}`).code).toBe(2);
+  });
+
+  // CONTROLS. The spellings that already worked must keep working: a space and an `=`
+  // both give the boundary the anchor wants, so these pass with the fix reverted and
+  // measure nothing about it. They are here so a guard that broke them turns red.
+  it.each([
+    ['spaced short flag', `gh label create bug -d "${PLANTED}"`],
+    ['attached long flag', `gh label create bug --description=${PLANTED}`],
+    ['spaced long flag', `gh project create --owner me --title "${PLANTED}"`],
+  ])('CONTROL: already blocked, and still blocked: %s', (_label, command) => {
+    expect(run(command).code).toBe(2);
+  });
+
+  it('CONTROL: the same commands with an ordinary value publish', () => {
+    expect(run('gh label create bug -dan ordinary description').code).toBe(0);
+    expect(run('gh pr create --title x -bnothing of interest').code).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// THE COST OF THAT FIX, MEASURED AND PINNED RATHER THAN IMPLIED.
+//
+// Dropping the boundary OUTRIGHT turns `task-` plus twenty alphanumerics into an
+// OpenAI-key match -- an ordinary ticket id refused, which is the cry-wolf failure
+// this guard's header warns about. So it is dropped only INSIDE a token that begins
+// with `-`, where no such English word can appear: a flag NAME is never one of these
+// prefixes plus twenty characters.
+//
+// One false block survives that scope and is recorded instead of hidden: a ticket id
+// GLUED to a short flag is refused, because nothing in the text says where the flag
+// ends (a clustered `-db<value>` puts the split three letters along, and covering
+// that is what keeps the scope wide). Narrowing the match to index 2 would remove
+// this block and reopen the clustered spelling -- a leak traded for a refusal, which
+// is the wrong direction for this file. If the assertion below ever turns green, the
+// scope has narrowed and that trade has been made.
+// ---------------------------------------------------------------------------
+describe('the cry-wolf cost of unanchoring inside a flag token', () => {
+  const TICKET = 'task-0123456789abcdefghij';
+
+  it.each([
+    ['in a body', `gh pr create --title x --body "closes ${TICKET}"`],
+    ['in a spaced short flag', `gh pr create --title x -b "closes ${TICKET}"`],
+    ['in a title', `gh pr create --title "${TICKET}" --body ok`],
+    ['not a publish at all', `gh pr list --search ${TICKET}`],
+  ])('CONTROL: an ordinary ticket id still publishes: %s', (_label, command) => {
+    expect(run(command).code).toBe(0);
+  });
+
+  it('KNOWN COST: a ticket id GLUED to a short flag is refused', () => {
+    expect(run(`gh pr create --title x -b${TICKET}`).code).toBe(2);
+  });
+});

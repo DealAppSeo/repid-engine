@@ -688,6 +688,14 @@ const FORBIDDEN = [
   },
 ];
 
+// The same patterns with their leading word-boundary removed, DERIVED rather than
+// written out, so a new FORBIDDEN entry cannot quietly miss one. Only `gatherText`
+// uses them, and only inside a token that begins with `-`; see the comment there for
+// why the boundary is kept everywhere else.
+const FORBIDDEN_UNANCHORED = FORBIDDEN
+  .filter((f) => f.re.source.startsWith('\\b'))
+  .map((f) => new RegExp(f.re.source.slice(2), f.re.flags));
+
 /**
  * NOTED, NEVER BLOCKED — and that is a decision, not an oversight.
  *
@@ -2431,6 +2439,35 @@ function gatherText(cmd) {
     }
     readFlagValue('--input');
     readFlagTokens(['--input']);
+  }
+
+  // A value GLUED to a short flag is ordinary usage -- pflag documents `-d<value>` and
+  // `-b<value>` -- and every FORBIDDEN prefix but two is anchored with `\b`, which does
+  // NOT exist between the flag's letter and the value's first character: `d` and `s` are
+  // both word characters. So an inline secret attached to a short flag matched nothing
+  // and the publish was ALLOWED [MEASURED 2027-01-01, filed by review]. PRE-EXISTING:
+  // main and every commit of this branch fail it identically, on the old nouns as well
+  // as the new ones, and on the hex-key and OpenAI-key shapes as well as this project's
+  // own. The review read it as a defect of the nouns added two commits ago; it is the
+  // anchor, one level up, and only running the old nouns says so.
+  //
+  // The anchor is KEPT everywhere else, and that is the whole reason this is scoped
+  // rather than deleted: without it `task-` followed by twenty alphanumerics is an
+  // OpenAI-key match, which is a false block on an ordinary word, and a guard that
+  // refuses ordinary words gets switched off. Inside a token that BEGINS with `-` no
+  // such word exists -- a flag NAME is never one of these prefixes plus twenty
+  // characters -- so there the anchor buys nothing and costs the match.
+  //
+  // What is appended is the matched RUN, not a guess at where the flag ends: the flag
+  // and its value are one bash word and nothing in the text says where the split is
+  // (a clustered `-abd<value>` puts it three letters along). `scan` stays the single
+  // decision about what counts as a secret and names the hit itself.
+  for (const t of unqTokens) {
+    if (!t.startsWith('-')) continue;
+    for (const re of FORBIDDEN_UNANCHORED) {
+      const m = re.exec(t);
+      if (m) parts.push(m[0]);
+    }
   }
 
   return { text: parts.join('\n'), unreadable: notes };

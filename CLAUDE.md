@@ -1450,6 +1450,36 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   beside it, so a future boundary change that starts cutting there turns the suite red.
 >   Red-first 3 of 10 new assertions; the other 7 are controls, a count taken rather than
 >   assumed. 505 guard tests.
+>   **A VALUE GLUED TO A SHORT FLAG WAS NEVER MATCHED AT ALL, AND THE REVIEW BLAMED THE
+>   WRONG LEVEL** [MEASURED 2027-01-01, filed by review]. pflag documents an attached
+>   short value, so an inline secret arrives with the flag's letter immediately before
+>   it -- and every FORBIDDEN prefix but two is anchored with a word boundary, which
+>   does NOT exist between two word characters. So the publish was **ALLOWED** with the
+>   secret in the command text the guard had already gathered: not a reader gap, not a
+>   gate gap, but the one step downstream of both, where nothing had been looked at in
+>   any round. The report named it as a defect of the three nouns added two commits
+>   earlier; measured, the OLD nouns fail identically, and so do the 64-hex and
+>   OpenAI-key shapes. **PRE-EXISTING** -- main and every commit of this branch score the
+>   same on the old nouns -- and 4/11 to 11/11 after. **Ask where in the pipeline a
+>   finding sits before crediting the layer it was filed against**: three commits of
+>   work on the gate and the readers could not have found this, because both were
+>   working.
+>   **THE FIX IS SCOPED RATHER THAN DELETED, AND THE SCOPE IS WHAT THE MEASUREMENT
+>   DECIDED.** Dropping the boundary outright turns `task-` plus twenty alphanumerics
+>   into an OpenAI-key match: an ordinary ticket id REFUSED, which is the cry-wolf
+>   failure this header warns about, measured at 2 false blocks before the scope was
+>   added. It is dropped only INSIDE a token that begins with `-`, where no such English
+>   word can appear, and the unanchored patterns are DERIVED from the anchored ones
+>   rather than written out, so a new entry cannot quietly miss one -- the list trap this
+>   file records four times.
+>   **ONE FALSE BLOCK SURVIVES AND IS PINNED INSTEAD OF HIDDEN.** A ticket id glued to a
+>   short flag is refused, because nothing in the text says where the flag ends: a
+>   clustered short flag puts the split three letters along, and covering that is what
+>   keeps the scope wide. Narrowing the match to the second character removes the
+>   refusal and reopens the clustered spelling -- **a leak traded for a refusal, which is
+>   the wrong direction for this file**, so the trade is written down and a test turns
+>   green if anyone makes it. Measured before and after: 6/6 allowed before, 5/6 after.
+>   Red-first 7 of 15 new assertions; the other 8 are controls. 520 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
