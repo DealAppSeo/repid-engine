@@ -916,6 +916,29 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
   // The header and this suite must stay in step in BOTH directions: a limit removed
   // from the code without being removed from the header leaves a reader trusting the
   // wrong control, which is the failure this whole section exists to prevent.
+  it.each([
+    ['a backslash escape', String.raw`gh api repos/o/r/issues -X P\\OST -F body=@PLANTED`],
+    ['ANSI-C quoting', String.raw`gh api repos/o/r/issues --method=$'POST' -F body=@PLANTED`],
+    ['adjacent quoted runs', String.raw`gh api repos/o/r/issues "--method"="POST" -F body=@PLANTED`],
+  ])('limit 2 still covers %s in a method value', (_label, template) => {
+    // These assert the HEADER is accurate, not that the behaviour is right. A red here
+    // means a limit CLOSED and the header is now wrong - correct the header, never this
+    // assertion. All three reach gh as a plain POST; the guard exits 0.
+    const planted = join(dir, 'limit2-body.md');
+    writeFileSync(planted, `x\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    expect(run(template.replace('PLANTED', planted)).code).toBe(0);
+  });
+
+  it('and the ORDINARY spellings of those same flags are closed', () => {
+    // The control that makes the rows above a scope statement rather than an excuse.
+    const planted = join(dir, 'limit2-control.md');
+    writeFileSync(planted, `x\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    const AT = '=@';
+    expect(run(`gh api repos/o/r/issues -X POST -F body${AT}${planted}`).code).toBe(2);
+    expect(run(`gh api repos/o/r/issues --method="POST" -F body${AT}${planted}`).code).toBe(2);
+    expect(run(`gh api repos/o/r/issues -Fbody${AT}${planted}`).code).toBe(2);
+  });
+
   it('the header documents exactly these four limits', () => {
     const src = readFileSync(GUARD, 'utf8');
     // The header is a wrapped block comment, so match on the prose with the comment
@@ -1284,7 +1307,12 @@ describe('the gate asks what the command DOES, not how it is spelt', () => {
       expect(run(`${prefix} "${planted}"`).code).toBe(2);
     });
 
-    it('gh workflow run -F reads a file, and inputs show on a public repo', () => {
+    it('gh workflow run is a publish; whether its file is READ is pinned below', () => {
+      // This assertion's NAME used to claim the file was read. It was not: the refusal
+      // came from failing closed on `notes=@<path>`, which is not a path. Same exit code,
+      // different evidence. The honest version of that claim, which discriminates on WHY
+      // the guard refused, lives in "a refusal that SCANNED is not the same evidence as
+      // one that failed closed" - and it went red against this commit's parent.
       expect(run(`gh workflow run ci.yml -F notes=@${body}`).code).toBe(2);
     });
 
@@ -1398,5 +1426,81 @@ describe('an ATTACHED gh api field flag still names a parameter', () => {
     expect(guard.apiPublishes(['gh', 'api', 'r', '-X', 'GET', '-fa=b'])).toBe(false);
     expect(guard.apiPublishes(['gh', 'api', 'r'])).toBe(false);
     expect(guard.apiPublishes(['gh', 'api', 'r', '-q', '.title'])).toBe(false);
+  });
+});
+
+describe('a refusal that SCANNED is not the same evidence as one that failed closed', () => {
+  // From a reviewer's finding aimed at a TEST rather than at the code, and it landed.
+  // `gh workflow run -F notes=@file` asserted exit 2 under a name claiming the file was
+  // read. It was not: the flag reader took `notes=@<path>` for a path, could not resolve
+  // it, and failed closed. Same exit code, entirely different evidence - LESSONS rule 5
+  // inside a change whose whole subject is instruments that cannot return the other answer.
+  //
+  // These helpers exist so the two can never again be interchangeable in an assertion.
+  const scanned = (r: { code: number; stderr: string }) =>
+    r.code === 2 && /forbidden value\(s\)/.test(r.stderr);
+  const failedClosed = (r: { code: number; stderr: string }) =>
+    r.code === 2 && /could not be read/.test(r.stderr);
+
+  let dirty: string;
+  let clean: string;
+  const AT = '=@';
+  beforeAll(() => {
+    dirty = join(dir, 'r5-dirty.md');
+    clean = join(dir, 'r5-clean.md');
+    writeFileSync(dirty, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    writeFileSync(clean, 'release notes\n\nnothing secret here\n');
+  });
+
+  it('the two helpers describe different refusals, or they prove nothing', () => {
+    // The instrument's own control: a missing file fails closed, a real one is scanned.
+    expect(failedClosed(run(`gh pr create --title x --body-file ${join(dir, 'nope.md')}`))).toBe(true);
+    expect(scanned(run(`gh pr create --title x --body-file ${dirty}`))).toBe(true);
+  });
+
+  describe('workflow field files are READ, not merely refused', () => {
+    it.each([
+      ['-F notes=@file', `-F notes${AT}`],
+      ['--field notes=@file', `--field notes${AT}`],
+      [`--field=notes=@file`, `--field${AT.slice(0, 1)}notes${AT}`],
+    ])('%s is scanned', (_label, flag) => {
+      expect(scanned(run(`gh workflow run ci.yml ${flag}${dirty}`))).toBe(true);
+    });
+
+    it('and CLEAN workflow field files are not refused at all', () => {
+      // The commit that added the `workflow: ['run']` row introduced a FALSE refusal
+      // here: `-F notes=@clean.md` was read as a path, unresolvable, and blocked. A guard
+      // that cries wolf on clean content gets switched off, which costs more than the
+      // gap it closed.
+      expect(run(`gh workflow run ci.yml -F notes${AT}${clean}`).code).toBe(0);
+      expect(run(`gh workflow run ci.yml --field notes${AT}${clean}`).code).toBe(0);
+      expect(run(`gh api repos/o/r/issues -F body${AT}${clean}`).code).toBe(0);
+    });
+  });
+
+  describe('-F is read as the flag the SUBCOMMAND says it is', () => {
+    it('on pr/issue/release it is --body-file, so the value is a path', () => {
+      expect(scanned(run(`gh pr merge 1 --squash -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --title x -F ${dirty}`))).toBe(true);
+      expect(run(`gh pr merge 1 --squash -F ${clean}`).code).toBe(0);
+    });
+
+    it('on api and workflow it is --field, so the value is key=value', () => {
+      // Asserted through behaviour rather than on a flag, because the defect was that
+      // ONE of the two cases was missing while the other looked correct.
+      expect(scanned(run(`gh api repos/o/r/issues -F body${AT}${dirty}`))).toBe(true);
+      expect(scanned(run(`gh workflow run ci.yml -F notes${AT}${dirty}`))).toBe(true);
+    });
+  });
+
+  it('AT_FILE_FLAG covers the @-expanding flags and excludes the raw ones', () => {
+    // gh expands `@file` for --field/-F and NOT for --raw-field/-f. Pinned on the shared
+    // constant, so the reader and this claim cannot drift apart.
+    for (const tok of [' --field', ' -F', ' -iF', ' -Fbody', ' --field=k']) {
+      expect(guard.AT_FILE_FLAG.test(tok)).toBe(true);
+    }
+    for (const tok of [' --raw-field', ' -f', ' -q', ' --input']) {
+      expect(guard.AT_FILE_FLAG.test(tok)).toBe(false);
+    }
   });
 });

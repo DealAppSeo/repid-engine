@@ -343,6 +343,17 @@
  *    `gh pr create --title a\" --body-file - < secret --body "z" --label $((1<<2))`
  *    exits 0. A second regex over the first regex's output loses the same argument.
  *
+ *    SCOPED 2027-01-02, after a reviewer reported three more spellings and each was
+ *    measured: a backslash escape (-X P\\OST), ANSI-C quoting (--method=$'POST'), and
+ *    adjacent quoted runs the tokenizer splits ("--method"="POST"). All three reach
+ *    gh as a plain POST, and all three exit 0 here. They are THIS limit, not a fifth
+ *    one: methodValue strips quote CHARACTERS, which is not shell unquoting, and the
+ *    tokenizer splits words, which is not shell word-splitting. Closing them means
+ *    implementing the shell's grammar inside a hook the shell has already run.
+ *    Left open on the stated claim: nobody writes -X P\\OST by ACCIDENT. The ordinary
+ *    spellings of those same flags — attached, clustered, quoted whole — are all
+ *    closed, and that is the line this control draws.
+ *
  * 3. CHAINED `gh api`. `isApi` is decided over the whole command with quoted runs
  *    blanked, so an UNQUOTED `gh api` beside a publishing command — `gh pr create
  *    --title x -F secret.md && gh api repos/o/r` — still mutes the `-F` reader.
@@ -470,6 +481,27 @@ const API_PARAM_FLAGS = ['--field', '--raw-field', '--input'];
  * it (`-iFbody=@f`) — which is how pflag reads shorthand, measured rather than assumed.
  */
 const API_PARAM_SHORT = /^-[A-Za-z]*[fF]/;
+
+/**
+ * The flags that expand `@file`: `--field` and `-F`, in any spelling. `-f` and
+ * `--raw-field` deliberately do NOT, because gh does not expand `@` for them.
+ *
+ * ADDED 2027-01-02, from a reviewer's finding, and it is the sharpest one this file has
+ * had because it was aimed at a TEST rather than at the code. `gh workflow run` became a
+ * publishing subcommand, and its own help sends you to `gh help api` for `-F`, so it
+ * carries files the same way. But the `=@` reader below sat behind `isApi`, so for
+ * `gh workflow run` NOTHING read the value: `--field notes=@file` was ALLOWED outright,
+ * and `-F notes=@file` blocked only because `notes=@<path>` is not a readable path and
+ * the flag reader fails closed on it.
+ *
+ * THE TEST ASSERTED EXIT 2 AND PASSED FOR THE WRONG REASON, under a name that claimed
+ * the file was read. It was not. That is this repo's LESSONS rule 5 in the one place it
+ * is least welcome — inside a change whose whole subject is instruments that cannot
+ * return the other answer. The test now discriminates on WHY the guard refused: a
+ * genuine match names the pattern it found, a fail-closed refusal says it could not
+ * read the source, and the two are no longer interchangeable evidence.
+ */
+const AT_FILE_FLAG = /(?:^|\s)(?:--field|-[A-Za-z]*F)/;
 
 /**
  * High-signal only. Every pattern here has a real instance behind it; none is
@@ -832,7 +864,9 @@ function gatherText(cmd) {
   // An UNQUOTED `gh api` chained beside a `gh pr create -F` in one string would still
   // misfire. Recorded, not fixed: modelling shell chaining is the structural question
   // this file keeps running into, and it is not settled by another regex.
-  const isApi = /\bgh\s+api\b/.test(cmd.replace(/'[^']*'|"[^"]*"/g, '""'));
+  const blanked = cmd.replace(/'[^']*'|"[^"]*"/g, '""');
+  const isApi = /\bgh\s+api\b/.test(blanked);
+
 
   for (const flag of BODY_FILE_FLAGS) {
     const re = new RegExp(`${flag}[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
@@ -864,7 +898,26 @@ function gatherText(cmd) {
   // `F` must end the bundle because pflag gives the value to the FINAL shorthand only.
   // A bundle with it elsewhere (`-Fd`) hands pflag `d` as the value; this reads `d` as
   // a path, fails to resolve it and refuses — the same answer gh's own parse implies.
-  if (!isApi) {
+  //
+  // AND WHICH FLAG `-F` IS depends on the SUBCOMMAND, not on whether the command is
+  // `gh api` [CORRECTED 2027-01-02]. On `pr`/`issue`/`release` it is `--body-file` and
+  // its value is a path; on `api` and `workflow run` it is `--field` and its value is
+  // `key=value`. This used to test `!isApi`, which is the same rule with one of its two
+  // cases missing — so when `workflow run` became a publishing subcommand, a perfectly
+  // clean `gh workflow run ci.yml -F notes=@notes.md` was REFUSED: this reader took
+  // `notes=@notes.md` for a path, could not resolve it, and failed closed [MEASURED].
+  // A false refusal on clean content is the failure this file can least afford — the
+  // header's own argument is that a guard which cries wolf gets switched off — and it
+  // was introduced by the commit that added the row, not inherited.
+  //
+  // The subcommand comes from `ghSubcommands`, the same reader the GATE uses, so the two
+  // cannot disagree about which command they are looking at. That is the third time that
+  // disagreement has produced a defect here, and the second time the fix was to make both
+  // sides call one function instead of each carrying its own idea.
+  const fDashIsField = ghSubcommands(tokenize(cmd).map(unquote)).some(
+    (c) => c.noun === 'api' || c.noun === 'workflow',
+  );
+  if (!fDashIsField) {
     for (const m of cmd.matchAll(/(?:^|\s)-[A-Za-z]*F[=\s]*("[^"]+"|'[^']+'|[^\s]+)/g)) {
       readInto('-F', unquote(m[1]));
     }
@@ -978,7 +1031,7 @@ function gatherText(cmd) {
   // header that described a guard reading one source. Matching the `=@` marker alone
   // covers every spelling gh accepts — spaced, attached, equals, long and raw-field —
   // with no list to go stale.
-  if (isApi) {
+  if (isApi || AT_FILE_FLAG.test(blanked)) {
     // WIDENED 2027-01-01: the `["']?` is the whole fix. `-F body="@notes.md"` is
     // ORDINARY shell quoting, not an evasion, and the marker it looks for sits one
     // character further in than this pattern assumed, so the file was never opened.
@@ -987,8 +1040,12 @@ function gatherText(cmd) {
     for (const m of cmd.matchAll(/=["']?@([^\s'"]+)/g)) {
       readInto('gh api field =@', m[1]);
     }
-    for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
-      readInto('--input', unquote(m[1]));
+    if (isApi) {
+      // `--input` is `gh api`'s own flag; `gh workflow run` takes stdin via `--json`,
+      // which this hook cannot see either way (documented KNOWN LIMIT 1).
+      for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
+        readInto('--input', unquote(m[1]));
+      }
     }
   }
 
@@ -1121,6 +1178,7 @@ module.exports = {
   apiPublishes,
   methodValue,
   API_PARAM_SHORT,
+  AT_FILE_FLAG,
 };
 
 /**
