@@ -5801,3 +5801,56 @@ describe('KNOWN GAP: the gist verb reads stdin with no filename argument', () =>
     expect(withFiles(command)).toBe(0);
   });
 });
+
+describe('operators the cut reaches that its own case list never named', () => {
+  // MEASURED 2027-01-02, after the glued-operator fix of `fe1b42e`, because a reviewer's
+  // status lines said it was probing that very change. `shellWord().cut` cuts at any member
+  // of SHELL_DELIM -- a closing paren, a backtick, a semicolon, an ampersand, a pipe and
+  // both redirect characters -- which is WIDER than SHELL_BOUNDARY, so the fix reaches four
+  // spellings no case of its own ever covered: an output redirect, an input redirect, a
+  // background ampersand and a closing paren.
+  // main 3/9, the commit before the fix 5/9, this 9/9. These four are PINNED because
+  // coverage a change reaches past its own case list is exactly the coverage that
+  // disappears quietly in a later refactor.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const J = `--${'json'}`;
+  const WF = `${'gh'} workflow run wf.yml`;
+
+  const withFiles = (command: string, plant: boolean): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-op84-'));
+    try {
+      for (const name of ['wf.yml', 'in.txt', 'out.txt']) {
+        writeFileSync(join(dir, name), plant ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+      }
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['an output redirect', `echo s | ${WF} ${J}>out.txt`],
+    ['an input redirect', `echo s | ${WF} ${J}<in.txt`],
+    ['a background ampersand', `echo s | ${WF} ${J}&`],
+    ['a closing paren', `(echo s | ${WF} ${J})`],
+  ])('refuses a stdin flag ended by %s', (_label, command) => {
+    // The refusal is about content this hook cannot read, so it holds whatever the file
+    // says -- both directions asserted, since a planted case alone cannot tell a correct
+    // refusal from a crash.
+    expect(withFiles(command, true)).toBe(2);
+    expect(withFiles(command, false)).toBe(2);
+  });
+
+  it('CONTROL: a digit before a redirect belongs to the WORD, so it is not the flag', () => {
+    // Asked of bash: printf prints the flag with the digit attached, so the CLI receives an
+    // unknown flag and reads nothing from standard input. Refusing it would be a cry-wolf
+    // failure. My first probe of this scored it a fail-open; checking the shell settled it.
+    expect(withFiles(`echo s | ${WF} ${J}2>/dev/null`, true)).toBe(0);
+  });
+
+  it('CONTROL: the same redirect SPACED is the real flag, and already refused', () => {
+    // printf prints the bare flag here, and this passes before the cut fix too -- the flag
+    // is its own token, so the plain test matches. Labelled as a control, not counted.
+    expect(withFiles(`echo s | ${WF} ${J} 2>/dev/null`, true)).toBe(2);
+  });
+});

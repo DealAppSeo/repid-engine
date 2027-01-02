@@ -2274,6 +2274,34 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   other 7 are controls and gap pins, a count taken rather than assumed. The guard refused its
 >   own author twice more, both the prose class -- `gh gist create` written in a probe armed the
 >   gate and a reader resolved a repo file holding real values. 773 guard tests.
+>   **THE FIX REACHED FOUR SHAPES ITS OWN CASE LIST NEVER NAMED, AND NOTHING PINNED THEM**
+>   [MEASURED 2027-01-02, no code change]. `shellWord().cut` cuts at any member of
+>   `SHELL_DELIM`, which holds both redirect characters, an ampersand and a closing paren --
+>   **wider than `SHELL_BOUNDARY`** -- so the previous commit also closed an output redirect,
+>   an input redirect, a background ampersand and a closing paren glued to a stdin flag. main
+>   3/9, the commit before the fix 5/9, this 9/9. They are pinned now: **coverage a change
+>   reaches past its own case list is exactly the coverage that disappears quietly**, which
+>   this file has recorded losing twice.
+>   **FOUND BY PROBING WHAT A REVIEWER SAID IT WAS PROBING, for the seventh time** -- review
+>   74's status lines read "probing the new stdin-flag cut condition" while its filed list was
+>   still the previous review's. *What a reviewer is PROBING is worth probing yourself*, and
+>   here the thing it was probing was my own fix from minutes earlier.
+>   **MY PROBE REPORTED A FAIL-OPEN THAT IS NOT ONE, AND THE SHELL SETTLED IT.** A digit
+>   before a redirect belongs to the preceding WORD: `printf` prints `[--json2]`, so the CLI
+>   receives an unknown flag and reads nothing from stdin, and exit 0 is correct. Refusing it
+>   would be a cry-wolf failure, so it is pinned as a control. **Checking the shell separates a
+>   gap from invalid usage, for the seventh time on this file.**
+>   **AND TWO INSTRUMENT ERRORS IN ONE PROBE, BOTH ALREADY WRITTEN DOWN HERE.** It scored a
+>   stdin refusal's clean control as a mismatch, because a refusal about content the hook
+>   cannot read holds WHATEVER the file says -- *an instrument that cannot express an outcome
+>   records it as another one*. Then, handed a RELATIVE guard path while it runs node in a temp
+>   directory, it exited 1 on all nine cases and read **0/9 on main and on the baseline**,
+>   which looks exactly like a catastrophic fail-open until you notice the clean controls
+>   failed too. Both lessons are in this header, and knowing them did not prevent either.
+>   Red-first **7 of 7** discriminating assertions by name -- round 83's three glued shapes and
+>   these four -- with both controls green. The guard refused its own author a **thirteenth**
+>   time, the prose class again: a heredoc spelling these commands armed the gate and a reader
+>   resolved a repo file holding real values. Reworded, never loosened. 779 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
