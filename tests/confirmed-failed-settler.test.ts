@@ -99,7 +99,12 @@ jest.mock('../src/db', () => ({
       }
       if (table === 'repid_score_events') {
         const noRows: any = { eq: () => noRows, gte: () => noRows, gt: () => noRows, in: () => noRows, then: (ok: any) => Promise.resolve({ data: [], count: 0, error: null }).then(ok) };
-        return { insert: async (row: Row) => { st.events.push(row); return { error: null }; }, select: () => noRows };
+        return { insert: async (row: Row) => {
+          // BEFORE INSERT: the trigger applies the score, as production does. Without this the
+          // only writer was the app's now-redundant repid_agents write.
+          require('./helpers/fake-apply-repid-score-event').fakeApplyRepidScoreEvent(row, st.agent);
+          st.events.push(row); return { error: null };
+        }, select: () => noRows };
       }
       throw new Error(`unexpected table ${table}`);
     },

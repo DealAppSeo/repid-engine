@@ -123,7 +123,12 @@ jest.mock('../src/db', () => ({
       }
       if (table === 'repid_score_events') {
         return {
-          insert: async (row: Row) => { st.events.push({ ...row, created_at: new Date(Date.now()).toISOString() }); return { error: null }; },
+          insert: async (row: Row) => {
+            // BEFORE INSERT: the trigger applies the score, as production does. Without this the
+            // only writer was the app's now-redundant repid_agents write.
+            require('./helpers/fake-apply-repid-score-event').fakeApplyRepidScoreEvent(row, st.agent);
+            st.events.push({ ...row, created_at: new Date(Date.now()).toISOString() }); return { error: null };
+          },
           select: () => {
             st.eventReads++;
             const where: Array<(r: Row) => boolean> = [];
