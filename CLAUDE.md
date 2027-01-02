@@ -2447,6 +2447,26 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Red-first **5 of 8** new assertions by name against the base; the two-publish pair stays
 >   green there and goes red under the bounded-alone variant, which is what makes the
 >   rejection of that variant a measurement. 813 guard tests.
+>   **COMPENSATING DEFECTS MAKE A TRUE-LOOKING MEASUREMENT OF A FALSE CLAIM -- THE NINTH
+>   FALSE CLAIM IN MY OWN PR BODY, AND THE FIRST I CAUGHT MYSELF** [MEASURED 2027-01-02,
+>   no code change]. The body said the positional reader takes *"every occurrence ... not
+>   positions"*, fixing a `gistPositionals` that took the FIRST gist command. True when
+>   written, and **silently falsified by my own later refactors**: replacing it with the
+>   shared `ghSubcommands` walk went back to ONE record per row, which is the same defect
+>   under a new name, and it became true again only with the job list one commit ago. Read
+>   off the tree rather than argued: `0f128e3` carries the single-record pick, `dc47ab6`
+>   one job per (row, record).
+>   **No probe could have caught it.** The second of two publishes was still read -- by the
+>   scan over-running to the end of the whole command -- so the shape blocked on every
+>   commit of this branch and on main, with the secret in either file. One defect masked the
+>   other, and the mask had its own cost: the five false blocks fixed the same day. *When a
+>   property holds, ask whether TWO mechanisms are cancelling rather than one working*; this
+>   file already records coverage by accident four times, and this is the first where the
+>   accident also hid a false claim about the mechanism.
+>   Same sub-class as the fourth, fifth and seventh: nothing invented to flatter the branch,
+>   the code moved and the prose did not (rule 10). **Eight of the nine were caught by an
+>   automated reviewer.** This one came from re-reading the body against the last three
+>   rounds' commits -- the cheapest guard available, and the one I keep skipping.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
