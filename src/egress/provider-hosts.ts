@@ -52,3 +52,17 @@ export const PROVIDER_URLS = {
 export function geminiGenerateContentUrl(model: string, apiKey: string): string {
   return `${PROVIDER_URLS.geminiGenerateContentOrigin}/v1beta/models/${model}:generateContent?key=${apiKey}`;
 }
+
+/**
+ * Every AI host that can bill us -> the provider name the spend guard books it under (src/egress/spend-guard.ts).
+ * A new paid provider belongs here too: a host that is missing is not counted against the daily limit.
+ */
+export const AI_HOSTS: Record<string, string> = {
+  'api.cerebras.ai': 'cerebras', 'api.groq.com': 'groq', 'api.openai.com': 'openai', 'api.anthropic.com': 'anthropic',
+  'api.deepseek.com': 'deepseek', 'openrouter.ai': 'openrouter', 'generativelanguage.googleapis.com': 'gemini',
+  'api.x.ai': 'grok', 'api.together.xyz': 'together', 'api.fireworks.ai': 'fireworks', 'api.deepinfra.com': 'deepinfra',
+  'integrate.api.nvidia.com': 'nvidia', 'api.z.ai': 'zai', 'api.mistral.ai': 'mistral', 'api.cohere.com': 'cohere',
+  'api.sambanova.ai': 'sambanova', 'router.huggingface.co': 'huggingface', 'api.perplexity.ai': 'perplexity',
+  'dashscope-intl.aliyuncs.com': 'qwen', 'api.voyageai.com': 'voyage', 'ai-gateway.kilo.ai': 'kilo',
+  'platform.ai.gloo.com': 'gloo', 'api.elevenlabs.io': 'elevenlabs', 'api.stability.ai': 'stability',
+};

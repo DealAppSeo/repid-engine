@@ -20,6 +20,7 @@
 
 import { asUntrustedField, newFenceTag, numericValue, untrustedBlock, untrustedDataRule, UNTRUSTED_TAG, wholeReplyObject } from '../services/judge-reply';
 import { logLlmCall } from '../billing/log-call';
+import { spendAs } from '../egress/spend-guard';
 import { calculateCost } from '../billing/pricing';
 import { recordProviderCall } from '../cache/provider-health'; // S-CACHE — real-time provider health
 import crypto from 'crypto';
@@ -823,7 +824,7 @@ async function queryProvider(
     // below → returned as this provider's ERROR verdict (quorum degrades gracefully),
     // never a silent cloud call. Mirrors cross-llm-client.queryProvider's prompt guard.
     assertPromptEgressAllowed(cfg.endpoint, 'prompt');
-    const res = await postWith429Retry(cfg, providerBody(cfg, deliverable, completionBudget(cfg, maxTokens)), controller.signal);
+    const res = await spendAs(agentId ?? 'HAL fact checks', () => postWith429Retry(cfg, providerBody(cfg, deliverable, completionBudget(cfg, maxTokens)), controller.signal));
     const latency_ms = Date.now() - start;
     if (!res.ok) {
       const body = await res.text().catch(() => '');

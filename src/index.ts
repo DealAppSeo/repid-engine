@@ -1,3 +1,4 @@
+import './egress/spend-guard-install'; // first: wraps fetch before anything can keep the unwrapped one
 import express from 'express';
 import { assertRequiredSecrets } from './config/required-secrets';
 import { startValidationWorker } from './services/validation-queue-worker';
