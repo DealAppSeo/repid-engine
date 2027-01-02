@@ -1350,3 +1350,53 @@ describe('shell quoting inside an attached method value', () => {
     expect(guard.methodValue('POST')).toBe('POST');
   });
 });
+
+describe('an ATTACHED gh api field flag still names a parameter', () => {
+  // The fourth time the attached-shorthand shape has cost this file something, after
+  // `-dF notes.md` and `-iX POST`. Found while a reviewer probed this same surface, and
+  // measured: gh sends POST for all three (GH_DEBUG=api), so these are ordinary usage.
+  //
+  // The defect was not the spellings. gatherText's `-F` reader already spelt this with an
+  // optional separator and would have read them; the GATE required the token to end at
+  // the letter, so the reader never ran. Two places deciding separately what command they
+  // were looking at - the same disagreement `ghSubcommands` exists to end, one layer down.
+  let abody: string;
+  const AT = '=@';
+  beforeAll(() => {
+    abody = join(dir, 'attached-body.md');
+    writeFileSync(abody, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+  it.each([
+    ['-Fbody=@file', '-Fbody'],
+    ['-fbody=@file', '-fbody'],
+    ['-iFbody=@file (clustered)', '-iFbody'],
+  ])('%s is a publish', (_label, flag) => {
+    expect(run(`gh api repos/o/r/issues ${flag}${AT}${abody}`).code).toBe(2);
+  });
+
+  it.each([
+    ['-F body=@file', `-F body${AT}`],
+    ['--field body=@file', `--field body${AT}`],
+  ])('%s stays a publish', (_label, prefix) => {
+    expect(run(`gh api repos/o/r/issues ${prefix}${abody}`).code).toBe(2);
+  });
+
+  it('the gate and the reader agree on what spells a parameter flag', () => {
+    // Asserted on the shared constant rather than on behaviour alone, because the bug was
+    // precisely that the two spellings had drifted apart while both looked reasonable.
+    for (const tok of ['-F', '-f', '-F=x', '-Fbody=@f', '-fbody=@f', '-iFbody=@f', '-iF']) {
+      expect(guard.API_PARAM_SHORT.test(tok)).toBe(true);
+    }
+    for (const tok of ['--foo', '-q', '-X', '-H', 'gh', 'api', 'repos/o/r']) {
+      expect(guard.API_PARAM_SHORT.test(tok)).toBe(false);
+    }
+  });
+
+  it('a read is still a read, attached flags and all', () => {
+    // An explicit read method beats the inference whatever spelling carries the params.
+    expect(guard.apiPublishes(['gh', 'api', 'r', '-X', 'GET', '-fa=b'])).toBe(false);
+    expect(guard.apiPublishes(['gh', 'api', 'r'])).toBe(false);
+    expect(guard.apiPublishes(['gh', 'api', 'r', '-q', '.title'])).toBe(false);
+  });
+});

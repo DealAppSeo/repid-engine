@@ -163,12 +163,21 @@
  * them, and it was the widest of the three: when it says no, the hook exits 0 having
  * scanned nothing — no pattern, no source, no note, no trace that a publish went by.
  *
- * THIRTY-THREE ordinary spellings were allowed through [MEASURED 2027-01-01, each
- * against positive controls that stayed blocked on both sides of the change], in three
- * rounds: sixteen found first; twelve more found by probing that fix; five more from a
+ * THIRTY-SIX ordinary spellings were allowed through [MEASURED 2027-01-01, each against
+ * positive controls that stayed blocked on both sides of the change], in FOUR rounds:
+ * sixteen found first; twelve more found by probing that fix; five more from a
  * reviewer's finding on the merged result, where shell quoting inside an attached method
- * value (--method="POST") left the value unmatched. All three rounds are recorded below,
- * and all thirty-three have tests.
+ * value (--method="POST") left the value unmatched; and three more found by probing
+ * alongside the next review, where an attached FIELD flag (-Fbody=@file) named a
+ * parameter the gate did not recognise. All four rounds are recorded below, and all
+ * thirty-six have tests.
+ *
+ * TWO OF THE FOUR ROUNDS CAME FROM PROBING A FIX RATHER THAN THE CODE IT REPLACED, and
+ * the last two were found by running a reviewer's stated line of enquiry here instead of
+ * waiting for its verdict. That is the cheapest habit in this file's history: the
+ * reviewer says which surface it is probing, and probing the same surface immediately
+ * costs one script and finds what a verdict would have reported hours later, or not at
+ * all -- round two's worst item was never reported by anyone.
  *
  * The number is what was measured, NOT a ceiling. This file has a recorded habit of
  * reporting a smaller surface than the one that is there — four corrections running now,
@@ -440,6 +449,29 @@ const MUTATING_METHOD = /^(POST|PATCH|PUT)$/i;
 const API_PARAM_FLAGS = ['--field', '--raw-field', '--input'];
 
 /**
+ * A token naming the SHORT parameter flag, in every spelling gh accepts for it.
+ *
+ * WIDENED 2027-01-01 while a reviewer probed this exact surface, and the FOURTH time the
+ * attached-shorthand shape has cost this file something, after `-dF notes.md` and
+ * `-iX POST`. Measured: `-Fbody=@f`, `-fbody=@f` and `-iFbody=@f` were ALLOWED while
+ * their separated forms were BLOCKED, and `GH_DEBUG=api` shows gh sending POST for all
+ * three. No evasion, no unusual shell.
+ *
+ * THE POINT IS NOT THE THREE SPELLINGS, IT IS THAT THE GATE AND THE READER DISAGREED.
+ * gatherText's own `-F` reader has always spelt this `-[A-Za-z]*F[=\s]*`, whose `*`
+ * matches an EMPTY separator, so it reads the attached form perfectly well. The gate
+ * required the token to END at the letter or be followed by `=`, so it never let that
+ * reader run. One layer down, this is the same disagreement `ghSubcommands` exists to
+ * end: two places deciding separately what command they are looking at. They now share
+ * this constant, and the reader's regex is built from the same idea.
+ *
+ * No `$`, and no required `=`: the value may be attached (`-Fbody=@f`), separated
+ * (`-F body=@f`), joined (`-F=body=@f`), or carried on a cluster whose LAST letter takes
+ * it (`-iFbody=@f`) — which is how pflag reads shorthand, measured rather than assumed.
+ */
+const API_PARAM_SHORT = /^-[A-Za-z]*[fF]/;
+
+/**
  * High-signal only. Every pattern here has a real instance behind it; none is
  * speculative, because a guard that cries wolf gets disabled and then the real one
  * gets through.
@@ -616,7 +648,7 @@ function hasExplicitMethod(toks) {
 /** Whether any parameter is added, which is what turns a `gh api` call into a POST. */
 function hasApiParam(toks) {
   return toks.some(
-    (t) => API_PARAM_FLAGS.includes(t.split('=')[0]) || /^-[A-Za-z]*[fF]$/.test(t) || /^-[A-Za-z]*[fF]=/.test(t),
+    (t) => API_PARAM_FLAGS.includes(t.split('=')[0]) || API_PARAM_SHORT.test(t),
   );
 }
 
@@ -1088,6 +1120,7 @@ module.exports = {
   hasMutatingMethod,
   apiPublishes,
   methodValue,
+  API_PARAM_SHORT,
 };
 
 /**
