@@ -1457,9 +1457,27 @@ function shellWord(token) {
     // enumerated the expansions a dollar can begin and missed this one, which is the same
     // defect it records one spelling along. PRE-EXISTING -- main and every commit of this
     // branch fail it identically.
-    if ((q === null || q === '"') && ch === '$' && i + 1 < token.length
-        && /[A-Za-z0-9_{[$!?*@#-]/.test(token[i + 1] ?? '')) hasSubst = true;
-    if (q === null && ch === '$' && token[i + 1] === '(') substDelta += 1;
+    // THE LOOKAHEAD READ THE RAW BYTE, AND A CONTINUATION IS NOT A BYTE BASH KEEPS
+    // [MEASURED 2027-01-01, filed by review]. bash deletes a backslash-newline outright,
+    // so `$\<newline>V.md` is the expansion `$V.md` -- `printf` prints `[--body-file]
+    // [zz.md]`. This walk already deletes the pair a few lines up, but both dollar tests
+    // peeked at `token[i + 1]`, met the backslash, and called the word a plain name: the
+    // literal text was resolved and a CLEAN decoy of that name beside the real file was
+    // scanned. The rule is the one the walk already applies; it simply had not reached
+    // the two places that look FORWARD rather than consume.
+    //
+    // A REGRESSION of this branch in outcome, and only running main says so: main cannot
+    // resolve that literal at all, so it fails CLOSED, while the continuation handling
+    // added here made the name resolvable. 7/10 before on every commit of this branch,
+    // against main's 9/10; 10/10 after.
+    const after = (() => {
+      let j = i + 1;
+      while (token[j] === '\\' && token[j + 1] === '\n') j += 2;
+      return token[j] ?? '';
+    })();
+    if ((q === null || q === '"') && ch === '$'
+        && /[A-Za-z0-9_{[$!?*@#-]/.test(after)) hasSubst = true;
+    if (q === null && ch === '$' && after === '(') substDelta += 1;
     else if (q === null && ch === ')') substDelta -= 1;
     if (q === null && ch === '`') backticks += 1;
     if (q === null && cutAt === -1 && SHELL_DELIM.includes(ch)) cutAt = literal.length;

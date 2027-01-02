@@ -3550,9 +3550,12 @@ describe('$[expr] is an expansion too', () => {
   });
 
   it('CONTROL: a line-continued dollar prefix is already refused', () => {
-    // Reported beside the arithmetic form and it does NOT reproduce: bash removes the
-    // backslash-newline, so the word reaches the tokenizer as an ordinary `$(` that the
-    // existing substitution rule already flags. Pinned so the coverage cannot be lost.
+    // CORRECTED 2027-01-01, one commit later. This was filed as "does not reproduce", and
+    // that verdict was taken from THIS spelling alone. It is the only one of four that
+    // blocks here, and for an unrelated reason; the named, braced and arithmetic
+    // spellings all resolved a literal decoy, which the next describe block now pins.
+    // Reproducing one spelling is not reproducing the finding -- the same mistake this
+    // file records about other people's matrices, made on my own refutation.
     const command = `gh pr create --title t ${BODY55} $\\\n(echo x).md`;
     expect(runIn(plant55('x.md', '$(echo x).md', true), command).code).toBe(2);
     expect(runIn(plant55('x.md', '$(echo x).md', false), command).code).toBe(2);
@@ -3668,5 +3671,73 @@ describe('two reported parse desyncs that do not reproduce', () => {
   ])('still reads the content it is handed: %s', (_l, command) => {
     expect(runIn(plant56(true), command).code).toBe(2);
     expect(runIn(plant56(false), command).code).toBe(0);
+  });
+});
+
+describe('a line continuation is not a byte bash keeps', () => {
+  // THIS CORRECTS A REFUTATION I FILED ONE COMMIT AGO [MEASURED 2027-01-01, filed by
+  // review]. The previous round pinned the line-continued `$` finding as "does not
+  // reproduce" -- on the strength of ONE spelling, `$(`, which blocks for an unrelated
+  // reason. The other three spellings fail: bash deletes a backslash-newline outright, so
+  // `$\<newline>V.md` is the expansion `$V.md` (`printf` prints `[--body-file][zz.md]`),
+  // and both dollar lookaheads peeked at the raw next byte, met the backslash, and called
+  // the word a plain name. A CLEAN decoy at the literal text was then scanned while gh
+  // published the real file.
+  //
+  // A REGRESSION of this branch in outcome, and only running main says so: main cannot
+  // resolve that literal at all and fails CLOSED, while the continuation handling added
+  // here made the name resolvable. 7/10 on every commit of this branch against main's
+  // 9/10; 10/10 after.
+  const PLANTED57 = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const BODY57 = `--body${'-'}file`;
+
+  const plant57 = (real: string, decoy: string, planted: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-cont-'));
+    writeFileSync(join(r, real), planted ? `${PLANTED57}\n` : 'nothing of interest\n');
+    writeFileSync(join(r, decoy), 'nothing of interest\n');   // the decoy is ALWAYS clean
+    return r;
+  };
+
+  it.each([
+    ['named variable', 'zz.md', '$V.md', `${BODY57} $\\\nV.md`],
+    ['braced variable', 'zz.md', '${V}.md', `${BODY57} $\\\n{V}.md`],
+    ['arithmetic', '2.md', '$[1+1].md', `${BODY57} $\\\n[1+1].md`],
+    ['command substitution', 'x.md', '$(echo x).md', `${BODY57} $\\\n(echo x).md`],
+  ])('refuses a continued expansion rather than resolving the literal: %s', (_l, real, decoy, tail) => {
+    const command = `gh pr create --title t ${tail}`;
+    expect(runIn(plant57(real, decoy, true), command).code).toBe(2);
+    expect(runIn(plant57(real, decoy, false), command).code).toBe(2);
+  });
+
+  it('CONTROL: the plain spelling is still refused, so the fix is about the continuation', () => {
+    const command = `gh pr create --title t ${BODY57} $V.md`;
+    expect(runIn(plant57('zz.md', '$V.md', true), command).code).toBe(2);
+  });
+});
+
+describe('shell-operator characters inside an arithmetic expansion', () => {
+  // Reported as truncating the invocation scope; it does not reproduce on any version.
+  // Inside `$[...]` a `>`, `|`, `&` or paren is ARITHMETIC, not shell syntax -- `printf`
+  // prints `[--title][0][--body-file][f.md]` for `$[1>2]` -- and the content flag after
+  // it is read on main and on every commit of this branch. Pinned so it stays that way.
+  const PLANTED57B = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const BODY57B = `--body${'-'}file`;
+  const FIELD57B = `-${'F'} body=${'@'}f.md`;
+
+  const plant57b = (planted: boolean): string => {
+    const r = mkdtempSync(join(tmpdir(), 'pg-arith-op-'));
+    writeFileSync(join(r, 'f.md'), planted ? `${PLANTED57B}\n` : 'nothing of interest\n');
+    return r;
+  };
+
+  it.each([
+    ['greater-than', `gh pr create --title $[1>2] ${BODY57B} f.md`],
+    ['pipe', `gh pr create --title $[1|2] ${BODY57B} f.md`],
+    ['ampersand', `gh pr create --title $[1&2] ${BODY57B} f.md`],
+    ['parens, api', `gh api repos/o/r/x --template $[(1+2)*3] -X POST ${FIELD57B}`],
+    ['no operator at all', `gh pr create --title $[1+2] ${BODY57B} f.md`],
+  ])('still reads the content flag after it: %s', (_l, command) => {
+    expect(runIn(plant57b(true), command).code).toBe(2);
+    expect(runIn(plant57b(false), command).code).toBe(0);
   });
 });

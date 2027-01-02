@@ -1419,6 +1419,37 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Red-first 8 of 14 new assertions (7 shapes and the noun pin, which went red for the
 >   second time and was updated with its reason rather than deleted); the other 6 are
 >   controls. 495 guard tests.
+>   **I REFUTED A FINDING FROM ONE SPELLING, AND THREE OF ITS FOUR WERE REAL** [MEASURED
+>   2027-01-01, filed by review against the commit that recorded the refutation]. The entry
+>   above pins the line-continued `$` prefix as "does not reproduce", on the strength of the
+>   `$(` spelling alone -- which is the ONLY one of four that blocks here, and for an
+>   unrelated reason. bash deletes a backslash-newline outright, so `$\<newline>V.md` is the
+>   expansion `$V.md` (`printf` prints `[--body-file][zz.md]`), and both dollar lookaheads
+>   peeked at the raw next byte, met the backslash and called the word a plain name: the
+>   literal text was resolved and a CLEAN decoy of that name beside the real file was
+>   scanned while gh published the secret. **Exit 0 after genuinely reading a file -- the
+>   wrong-file shape, for the eighth time on this file.**
+>   **"Reproduce a reported shape AS REPORTED before believing a refutation of it" is
+>   recorded four times above about my own probes, and this is the first time the cost was
+>   a refutation I had already filed in this header.** The report named a CLASS with four
+>   spellings; I measured one, found it clean, and wrote down the class. A matrix cannot
+>   find what its author did not suspect -- and a refutation is a matrix of one.
+>   **A REGRESSION of this branch in OUTCOME, and only running main says so.** main cannot
+>   resolve that literal at all, so it fails CLOSED and refuses; the continuation handling
+>   added on this branch is what made the name resolvable, and the expansion class added two
+>   commits ago did not reach the lookahead. 7/10 on every commit of this branch against
+>   main's 9/10, and 10/10 after. The rule needed no new parsing: this walk ALREADY deletes
+>   the pair a few lines up, and the fix is to apply it in the two places that look FORWARD
+>   instead of consuming. **One rule, reaching every consumer, for the eighth time here** --
+>   and the second dollar test was fixed in the same change precisely because it asks the
+>   identical question one line down, which is where this file's house defect lives.
+>   **The same report's other finding does not reproduce on any version.** Inside `$[...]` a
+>   `>`, `|`, `&` or paren is ARITHMETIC and not shell syntax -- `printf` prints
+>   `[--title][0][--body-file][f.md]` for `$[1>2]` -- and the content flag after it is read
+>   on main and on every commit here, in both directions. Pinned with a no-operator control
+>   beside it, so a future boundary change that starts cutting there turns the suite red.
+>   Red-first 3 of 10 new assertions; the other 7 are controls, a count taken rather than
+>   assumed. 505 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
