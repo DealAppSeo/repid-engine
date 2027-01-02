@@ -899,9 +899,16 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
 
   // LIMIT 3 — isApi is decided over the whole command. Splitting on && ; | would itself
   // be shell parsing, which is LIMIT 2 again one level down.
-  it('LIMIT 3: an unquoted chained gh api still mutes the -F reader', () => {
-    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(0);
-    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(0);
+  it('LIMIT 3: a chained gh api mutes the -F reader only when it comes FIRST', () => {
+    // NARROWED 2027-01-02. Both halves are asserted on purpose: the first draft of the
+    // header said this limit had closed, when in fact it had halved, and only probing
+    // both orders showed which half. If the publish-first rows start passing again the
+    // narrowing has been undone; if the api-first rows start blocking, the header is
+    // stale and must lose this limit.
+    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(2);
+    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(2);
+    expect(run(`gh api repos/o/r && gh pr create --title x -F ${secret}`).code).toBe(0);
+    expect(run(`gh api repos/o/r ; gh pr create --title x -F ${secret}`).code).toBe(0);
   });
 
   // LIMIT 4 — the one deliberate trade rather than a defeat. A bare token may be a
@@ -1490,6 +1497,47 @@ describe('a refusal that SCANNED is not the same evidence as one that failed clo
       // ONE of the two cases was missing while the other looked correct.
       expect(scanned(run(`gh api repos/o/r/issues -F body${AT}${dirty}`))).toBe(true);
       expect(scanned(run(`gh workflow run ci.yml -F notes${AT}${dirty}`))).toBe(true);
+    });
+  });
+
+  describe('a flag VALUE spelled like a subcommand must not mute the reader', () => {
+    // A REGRESSION THIS PR INTRODUCED, found by review 3 and measured here. The `-F`
+    // disambiguation above asked the GATE's own `ghSubcommands(...).some(...)`, which
+    // returns EVERY candidate pair on purpose. For the gate that breadth is the safe
+    // direction; for THIS question it fails OPEN, because one more pair can only make the
+    // guard more likely to stop reading a file. So an ordinary `--title workflow` matched
+    // `workflow` as a noun and the body file went unopened. `main` blocks that command.
+    //
+    // Pinned through behaviour AND through the two readers, because behaviour agreeing
+    // today is exactly what the broken version looked like from the outside.
+    it('an ordinary title or base that happens to name a subcommand is still scanned', () => {
+      expect(scanned(run(`gh pr create --title workflow -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --title api -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --base api -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --title gist -F ${dirty}`))).toBe(true);
+    });
+
+    it('and the same command with CLEAN content is still allowed', () => {
+      // The other half: the fix must not buy its coverage back with a false refusal.
+      expect(run(`gh pr create --title workflow -F ${clean}`).code).toBe(0);
+      expect(run(`gh pr create --base api -F ${clean}`).code).toBe(0);
+    });
+
+    it('the gate keeps breadth while the dispatch reader narrows - they must differ', () => {
+      // If these ever agree, one of the two consumers has taken the other's fail-safe
+      // direction, which is the defect. `gh pr create --title workflow` dispatches `pr`.
+      const toks = 'gh pr create --title workflow -F body.md'.split(' ');
+      expect(guard.ghSubcommands(toks).map((c: { noun: string }) => c.noun)).toEqual(['pr', 'workflow']);
+      expect(guard.ghDispatched(toks)?.noun).toBe('pr');
+      // And a real `gh api` is still read as api, or the d11e050f fix is undone.
+      expect(guard.ghDispatched('gh api repos/o/r/issues -F body=@f'.split(' '))?.noun).toBe('api');
+      expect(guard.ghDispatched('gh workflow run ci.yml -F notes=@f'.split(' '))?.noun).toBe('workflow');
+    });
+
+    it('a repo name before the verb still cannot hide the verb from the GATE', () => {
+      // The reason ghSubcommands reads every pair. Narrowing the dispatch reader must not
+      // narrow this: the gate still sees `pr create` behind `--repo gist`.
+      expect(guard.isPublishing('gh --repo gist pr create --title x --body y')).toBe(true);
     });
   });
 

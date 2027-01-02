@@ -354,10 +354,19 @@
  *    spellings of those same flags — attached, clustered, quoted whole — are all
  *    closed, and that is the line this control draws.
  *
- * 3. CHAINED `gh api`. `isApi` is decided over the whole command with quoted runs
- *    blanked, so an UNQUOTED `gh api` beside a publishing command — `gh pr create
- *    --title x -F secret.md && gh api repos/o/r` — still mutes the `-F` reader.
- *    Splitting on `&&`/`;`/`|` is itself shell parsing, which is limit 2 again.
+ * 3. CHAINED `gh api`, NARROWED 2027-01-02 — and the narrowing is why this pin exists.
+ *    The `-F` disambiguation used to be decided over every candidate pair in the whole
+ *    command, so an unquoted `gh api` ANYWHERE beside a publishing command muted the
+ *    `-F` reader. It now asks `ghDispatched`, the FIRST pair, so the commoner order is
+ *    read: `gh pr create --title x -F secret.md && gh api repos/o/r` is now SCANNED
+ *    [MEASURED]. What remains is the reverse order — `gh api repos/o/r && gh pr create
+ *    --title x -F secret.md` — where the dispatched pair really is `api` and `-F` is
+ *    read as `--field`. Splitting on `&&`/`;`/`|` to see two commands is itself shell
+ *    parsing, which is limit 2 again.
+ *
+ *    THE FIRST DRAFT OF THIS LINE SAID THE LIMIT HAD CLOSED. It had not; it had halved,
+ *    and only probing BOTH orders showed which half. The pinned test now asserts both —
+ *    publish-first blocked, api-first allowed — so neither half can drift unnoticed.
  *
  * 4. UNRESOLVABLE POSITIONALS. A `gh gist create` or `gh release create` positional
  *    the hook cannot resolve (`~/x`, `$HOME/x`, a glob, a `cd`-relative path) is
@@ -614,6 +623,41 @@ function ghSubcommands(toks) {
     out.push({ noun: toks[i], verb: verb ?? null, nounAt: i });
   }
   return out;
+}
+
+/**
+ * The subcommand gh will ACTUALLY dispatch: the first candidate whose noun is not sitting
+ * in a flag's value position. `ghSubcommands` deliberately returns EVERY candidate pair,
+ * because for the GATE breadth is the safe direction — one more pair can only make a
+ * command MORE likely to be treated as publishing, and `gh --repo gist pr create` must not
+ * let a repository name hide the verb.
+ *
+ * ONE READER, TWO CONSUMERS, OPPOSITE FAIL-SAFE DIRECTIONS — and that is the defect this
+ * function exists to fix [MEASURED 2027-01-02, found by Strix on review 3]. The comment
+ * further down congratulated itself for making the `-F` disambiguation call the same
+ * reader as the gate, which WAS right about tokenization and wrong about selection: for
+ * that question breadth fails OPEN, because one more pair can only make the guard MORE
+ * likely to stop reading a file. So `gh pr create --title workflow -F body.md` — an
+ * ordinary command, in a repository where "workflow" is an everyday word — matched
+ * `workflow` as a noun, muted the body-file reader and exited 0 with the file unopened.
+ * `main` blocks that command; the commit that added the shared-reader fix did not. A fix
+ * is the moment you are least inclined to look again, and this is the second time in this
+ * PR that the worst defect was introduced INSIDE the fix for its predecessor.
+ *
+ * The cure is not to stop sharing — it is to share the token WALK and let each consumer
+ * choose its own pair, so the two still cannot disagree about what the tokens are.
+ */
+function ghDispatched(toks) {
+  const cands = ghSubcommands(toks);
+  return (
+    cands.find((c) => {
+      const prev = c.nounAt > 0 ? toks[c.nounAt - 1] : '';
+      // A bare `-flag value` consumes the next token, so a noun-shaped value there is a
+      // value, not the subcommand: `--title workflow`, `--base api`, `-R api`. An
+      // `=`-joined flag (`--title=workflow`) is one token and never reaches here.
+      return !(typeof prev === 'string' && prev.startsWith('-'));
+    }) ?? null
+  );
 }
 
 /**
@@ -910,13 +954,13 @@ function gatherText(cmd) {
   // header's own argument is that a guard which cries wolf gets switched off — and it
   // was introduced by the commit that added the row, not inherited.
   //
-  // The subcommand comes from `ghSubcommands`, the same reader the GATE uses, so the two
-  // cannot disagree about which command they are looking at. That is the third time that
-  // disagreement has produced a defect here, and the second time the fix was to make both
-  // sides call one function instead of each carrying its own idea.
-  const fDashIsField = ghSubcommands(tokenize(cmd).map(unquote)).some(
-    (c) => c.noun === 'api' || c.noun === 'workflow',
-  );
+  // The subcommand comes from `ghDispatched`, which shares the GATE's token walk, so the
+  // two cannot disagree about what the tokens ARE. They deliberately differ about which
+  // candidate pair to act on, because their safe directions are opposite — see the comment
+  // on `ghDispatched`. Asking the GATE's own `.some(...)` this question was a REGRESSION
+  // [MEASURED 2027-01-02]: a flag value spelled `workflow` or `api` muted this reader.
+  const dispatched = ghDispatched(tokenize(cmd).map(unquote));
+  const fDashIsField = dispatched !== null && (dispatched.noun === 'api' || dispatched.noun === 'workflow');
   if (!fDashIsField) {
     for (const m of cmd.matchAll(/(?:^|\s)-[A-Za-z]*F[=\s]*("[^"]+"|'[^']+'|[^\s]+)/g)) {
       readInto('-F', unquote(m[1]));
@@ -1174,6 +1218,7 @@ module.exports = {
   ADVISORY,
   PUBLISHING_SUBCOMMANDS,
   ghSubcommands,
+  ghDispatched,
   hasMutatingMethod,
   apiPublishes,
   methodValue,
