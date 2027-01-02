@@ -4157,3 +4157,65 @@ describe('a line continuation before a dollar-quoted run', () => {
     expect(withFile(true, `gh pr create --title ${'${X:- # }'} ${FLAG} f.md`)).toBe(2);
   });
 });
+
+// ---------------------------------------------------------------------------
+// A DOUBLE-QUOTED SUBSTITUTION IS A COMMAND WHEREVER IN THE WORD IT SITS
+// [MEASURED 2027-01-01] -- the longest-standing filed finding on this branch.
+//
+// bash joins a word's quoted and unquoted runs and RUNS a double-quoted substitution, so
+// a publishing command written inside one is a real command. The tokenizer's lift required
+// the TOKEN to begin with a double quote and then sliced its first and last characters, so
+// it only ever saw a word that is one whole quoted run.
+//
+// This was a ONE-SIDED gap, which is why these assertions drive the real hook end to end
+// rather than the gate alone: `gatherText` read the content correctly all along, so the
+// gate was the only thing missing, and a guard that armed but read nothing would pass a
+// gate-only test. PRE-EXISTING, on main as well: main 2/9, this branch 6/9, 9/9 after.
+//
+// The single-quoted control is what decides the shape of the fix: bash takes NO
+// substitution there, so that text is literal, the command never runs, and arming on it
+// would be a false block.
+// ---------------------------------------------------------------------------
+describe('a publishing command inside a joined quoted substitution', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FLAG = `--body${'-'}file`;
+  const SQ = String.fromCharCode(39);
+  const INNER = `gh pr create --title t ${FLAG} f.md`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-joinedsub-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a prefix and a suffix', `echo x"$(${INNER})"y`],
+    ['a prefix only', `echo x"$(${INNER})"`],
+    ['a suffix only', `echo "$(${INNER})"y`],
+    ['a second run after a plain one', `echo "plain"x"$(${INNER})"y`],
+    ['a backtick substitution', `echo x"\`${INNER}\`"y`],
+  ])('arms and scans with %s joined to the run', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it.each([
+    ['the whole token is the run', `echo "$(${INNER})"`],
+    ['the substitution is bare', `echo $(${INNER})`],
+  ])('CONTROL: still works when %s', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it('CONTROL: single quotes take no substitution, so that text is literal', () => {
+    expect(withFile(true, `echo x${SQ}$(${INNER})${SQ}y`)).toBe(0);
+  });
+
+  it('CONTROL: a joined substitution with no gh inside it is not a publish', () => {
+    expect(withFile(true, 'echo x"$(date)"y')).toBe(0);
+  });
+});

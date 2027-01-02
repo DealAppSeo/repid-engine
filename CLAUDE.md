@@ -1631,6 +1631,45 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   half alone; the other 5 are controls -- among them a PLAIN single-quoted run, which
 >   really does close at a backslash, so a blanket "never mask a hash" would turn it red.
 >   555 guard tests.
+>   **A DOUBLE-QUOTED SUBSTITUTION IS A COMMAND WHEREVER IN THE WORD IT SITS** [MEASURED
+>   2027-01-01] -- the longest-standing filed finding on this branch, open through eleven
+>   rounds because each round answered the report in front of it. bash joins a word's runs
+>   and RUNS a double-quoted substitution, so a publishing command written inside one is a
+>   real command. The tokenizer's lift required the TOKEN to begin with a double quote and
+>   then sliced its first and last characters, so it only ever saw a word that IS one whole
+>   quoted run: `x"$(gh pr create ... )"y` armed nothing. PRE-EXISTING, main included --
+>   main 2/9, this branch 6/9, 9/9 after.
+>   **IT WAS A ONE-SIDED GAP, AND THAT IS WHY IT WAS CHEAP.** `gatherText` read the content
+>   correctly all along; only the gate was missing. So the fix bought five shapes without a
+>   new reader -- and the probe drives the real hook end to end rather than the gate alone,
+>   because a guard that armed and then read nothing would score the same on a gate-only
+>   test. **Ask which END of a two-ended mechanism is missing before writing either**; this
+>   file has twice shipped a reader for a gate that was already fine.
+>   **Generalised rather than given a second case.** Every double-quoted run IN the word is
+>   found with bash's own quoting rules (`quotedRuns`) and any run holding a substitution
+>   has its interior lifted; the whole-token spelling is now that walk's first run instead
+>   of a branch of its own. The word itself is kept in the token stream as well, unless it
+>   is nothing but the one run -- over-detecting at the gate is free and under-detecting is
+>   what this entry is about.
+>   **The single-quoted control is what decided the fix's shape**: bash takes NO
+>   substitution there, so that text is literal, the command never runs, and arming on it
+>   would be a false block. A second control pins that a joined substitution with no `gh`
+>   inside it is not a publish.
+>   **THE SWEEP CLOSED TWO OLDER PROBES' RECORDED GAPS WITHOUT BEING ASKED.** Of the three
+>   hunks in the 79-probe diff, one is this round's; the others are an earlier probe's
+>   joined-gate case going green and r59's deliberately UNSCORED line -- the separate open
+>   finding I flagged rather than fixed three rounds ago -- flipping from exit 0 to exit 2.
+>   **An unscored line in a probe is how a known gap stays visible until something closes
+>   it**, and it is what told me this fix reached further than its own case list.
+>   **And the state of the remaining standing findings was MEASURED rather than recalled**,
+>   by running all 79 probes against the live guard: **zero fail-opens**. The three
+>   non-perfect scores are documented refusals, not leaks -- the fail-CLOSED expansion
+>   refusal, the attached `==@` field spelling (pre-existing and identical on main, where
+>   gh reads no file at all), and the pinned KNOWN COST of a ticket id glued to a short
+>   flag. Reading a sweep's raw OPEN count said 62, which is the line-ATTRIBUTION error
+>   this file already records: most probes print a row per pinned guard version, so that
+>   count belongs to older guards. **Per-version rows need per-version reading.**
+>   Red-first 3 of 9 new assertions; the other 6 are controls. 564 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

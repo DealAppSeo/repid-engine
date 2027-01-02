@@ -760,6 +760,28 @@ const HEX64_HINT =
 // `gatherText` read the file correctly while `isPublishing` refused to arm, which is how
 // the walk rather than the mask was located. The plain single-quoted alternative is kept
 // as it was, because there a backslash really is literal and the run really does close.
+/**
+ * Every DOUBLE-quoted run in one word, as bash reads them: a backslash escapes the next
+ * character, and a single-quoted run is literal, so a double quote inside one opens
+ * nothing. Returns the index of each run's opening and closing quote.
+ */
+function quotedRuns(text) {
+  const runs = [];
+  let q = null;
+  let open = -1;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (q !== "'" && ch === '\\') { i += 1; continue; }
+    if (q === null && (ch === '"' || ch === "'")) { q = ch; open = i; continue; }
+    if (q !== null && ch === q) {
+      if (q === '"') runs.push({ open, close: i });
+      q = null;
+      open = -1;
+    }
+  }
+  return runs;
+}
+
 const TOKEN_RE = /(?:\$(?:\\\n)*'(?:\\[\s\S]|[^'\\\n])*'|"(?:\\[\s\S]|[^"\\\n])*"|'[^'\n]*'|\\[\s\S]|[^\s"']|['"])+/g;
 
 /**
@@ -845,11 +867,36 @@ function tokenize(cmd) {
   const starts = [];
   for (const m of cmd.matchAll(TOKEN_RE)) {
     const t = m[0];
+    // A DOUBLE-QUOTED SUBSTITUTION IS A COMMAND WHEREVER IN THE WORD IT SITS [MEASURED
+    // 2027-01-01]. This lift required the TOKEN to begin with a double quote and then
+    // sliced off its first and last characters, so it only ever saw a word that is one
+    // whole quoted run. bash joins a word's runs, so `x"$(gh pr create ... )"y` holds the
+    // same command and the gate never armed on it -- and `gatherText` reads the file
+    // perfectly well, so the gate was the only thing missing: a one-sided gap where the
+    // reader already works. PRE-EXISTING, on main as well, and the longest-standing filed
+    // finding on this branch.
+    //
+    // Generalised rather than given a second case: every double-quoted run IN the word is
+    // found with bash's own quoting rules, and any run holding a substitution has its
+    // interior lifted. The whole-token spelling is that walk's first run, so it is no
+    // longer a separate branch.
     const joined = stripContinuations(t);
-    if (joined.text.startsWith('"') && /\$\(|`/.test(joined.text)) {
-      for (const inn of joined.text.slice(1, -1).matchAll(TOKEN_RE)) {
-        inner.add(out.push(inn[0]) - 1);
-        starts.push(m.index + (joined.at[1 + inn.index] ?? 1 + inn.index));
+    const runs = quotedRuns(joined.text);
+    const lift = runs.filter((r) => /\$\(|`/.test(joined.text.slice(r.open + 1, r.close)));
+    if (lift.length > 0) {
+      for (const r of lift) {
+        for (const inn of joined.text.slice(r.open + 1, r.close).matchAll(TOKEN_RE)) {
+          const at = r.open + 1 + inn.index;
+          inner.add(out.push(inn[0]) - 1);
+          starts.push(m.index + (joined.at[at] ?? at));
+        }
+      }
+      // The word itself is ALSO an argument of the outer command unless it is nothing but
+      // the one run. Over-detecting at the gate is free -- arming only means the readers
+      // run -- and under-detecting is what this entry is about, so the word is kept.
+      if (!(lift.length === 1 && lift[0].open === 0 && lift[0].close === joined.text.length - 1)) {
+        out.push(t);
+        starts.push(m.index);
       }
       continue;
     }
