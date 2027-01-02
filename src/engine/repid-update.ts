@@ -948,11 +948,50 @@ export async function updateRepId(input: RepIdUpdateInput): Promise<RepIdUpdateR
   // An inert measurement must leave both current_repid AND activity_30d untouched,
   // so we do not write at all. (WRITER_DIRECT_APPLY resolved at step 7b.)
   if (WRITER_DIRECT_APPLY && !isInertHold) {
-    await db.from('repid_agents').update({
+    // THIS WRITE'S ERROR WAS DISCARDED UNTIL 2027-01-02, and the same silence meant two
+    // different things depending on which applier is live [MEASURED 2027-01-02, prod]:
+    //
+    //   DEFAULT (ENGINE_LEDGER_RECONCILE_MODE unset / 'off' / 'shadow') — ledgerColumns()
+    //   returns {}, so repid_delta_applied goes in NULL, so the BEFORE INSERT trigger
+    //   trg_apply_repid_score_event (ENABLED in prod) applies the score itself: it takes
+    //   SELECT current_repid ... FOR UPDATE, updates repid_agents and inserts
+    //   agent_repid_history, all inside the audit insert's OWN statement transaction.
+    //   The score has already landed before this line runs. A failure here loses only the
+    //   activity_30d increment and last_updated.
+    //
+    //   'enforce' — the app sets repid_delta_applied, the trigger backs off at
+    //   `IF NEW.repid_delta_applied IS NOT NULL THEN RETURN NEW`, and THIS WRITE IS THE
+    //   ONLY APPLIER. A discarded error there leaves the committed audit row claiming
+    //   repid_after = N while the agent still holds the old score, with nothing saying so.
+    //
+    // One of those is a lost counter; the other is a ledger that contradicts the score it
+    // records. Distinguish them — throw where this write is the applier, shout where it is
+    // not — rather than returning a success the database does not hold. NOT_CHECKED from
+    // here: which mode production runs (ENGINE_LEDGER_RECONCILE_MODE on the repid-engine
+    // service). The code default is 'off'.
+    const appIsApplier = Object.keys(ledgerColumns(ledger)).length > 0;
+    const { error: agentWriteError } = await db.from('repid_agents').update({
       current_repid: newRepId, tier: newTier,
       last_updated: new Date().toISOString(),
       activity_30d: agent.activity_30d + 1,
     }).eq('id', input.agentId);
+    if (agentWriteError) {
+      const where =
+        `[repid-engine] repid_agents write FAILED for agent ${input.agentId} ` +
+        `(event=${input.eventType}, repid ${agent.current_repid} -> ${newRepId}): ` +
+        `${agentWriteError.message}`;
+      if (appIsApplier) {
+        throw new Error(
+          `${where} — this write was the ONLY applier (ledger mode 'enforce'; the DB trigger ` +
+          `backs off when repid_delta_applied is set), so the score did NOT land while the ` +
+          `committed repid_score_events row records that it did.`,
+        );
+      }
+      console.error(
+        `${where} — the score itself was already applied by trg_apply_repid_score_event ` +
+        `inside the audit insert; activity_30d and last_updated did NOT update.`,
+      );
+    }
   }
 
   // 10 — Update supply rate. INERT-HOLD (finding 1): an inert measurement must
