@@ -321,6 +321,46 @@ helmet → cors (allowlist) → express.json (1mb) → SQL-keyword body sanitize
 9. `updateSupplyRate` — bumps `repid_ecosystem_supply` counters.
 10. `checkAndAwardBadges` — non-blocking; failures are swallowed so badges never break scoring.
 
+**THE SCORE-CRITICAL WRITES ARE ALREADY ATOMIC, AND THERE IS NO `BEGIN` ANYWHERE TO SHOW IT**
+[MEASURED 2027-01-02 against prod]. A session grepped `src/` for BEGIN/COMMIT, found it only in
+`t12-lane-store.ts` and `selfhost/local-store.ts`, and reported to the operator that the scoring
+path had no transaction around its four writes. **That was wrong**, and wrong in the most
+expensive direction: it nominated a non-defect as a pre-launch priority. `trg_apply_repid_score_event`
+is a **BEFORE INSERT ROW** trigger on `repid_score_events`, **enabled**, and it takes
+`SELECT current_repid … FOR UPDATE`, updates `repid_agents`, and inserts `agent_repid_history` —
+all inside the audit insert's **own statement transaction**. Audit row, score and history commit or
+roll back together, under a row lock. No client-side `BEGIN` can appear, because PostgREST sends one
+statement per request; the atomicity is server-side and a grep for `BEGIN` **cannot** show it.
+LESSONS rule 5: an absence is not evidence until the instrument could have shown a presence.
+Re-run: `select pg_get_functiondef('public.apply_repid_score_event()'::regprocedure);`
+
+**TWO APPLIERS, AND A FLAG CHOOSES.** The trigger stands down at
+`IF NEW.repid_delta_applied IS NOT NULL THEN RETURN NEW`, and the app sets that column only when
+`ledgerColumns()` is non-empty — `ENGINE_LEDGER_RECONCILE_MODE=enforce` **and** the score moved
+(code default `off`). So: **default** → the trigger applies, atomically, and the app's
+`repid_agents` write is load-bearing only for `activity_30d`/`last_updated`; **enforce** → the
+trigger backs off and the app's write is the **only** applier, not atomic with the audit row.
+Which mode production runs is **NOT_CHECKED** from this repo — it is one variable on the
+`repid-engine` service. That write **discarded its error** until 2027-01-02, so the same silence
+meant a lost counter in one mode and, in the other, a committed audit row claiming
+`repid_after = N` while the agent still held the old score. It now throws where it is the applier
+and shouts where it is not; `tests/repid-agents-write-error.test.ts` pins both (red before, with
+a control green on both sides).
+
+**STILL OPEN, AND IT IS THE ONE THAT GETS WORSE WITH TRAFFIC — a lost-update window in the
+app's redundant write** [reasoned from code 2027-01-02, **NOT** measured under live concurrency].
+Nothing serializes scoring events per agent in `updateRepId`, the app's write carries no optimistic
+guard (`.eq('id', …)` alone), and it writes **absolute** values computed from a read taken *before*
+the audit insert. So for two concurrent events on one agent: A lands via the trigger (100→105), A's
+app write sets 105; B lands via the trigger (105→110, correctly locked), then **B's app write sets
+its own stale 105 and undoes A**. `activity_30d: agent.activity_30d + 1` is a stale read-modify-write
+for the same reason. The trigger is careful; the redundant write after it is not. The repo already
+has the cure 300 lines away — `claim_confirmed_gain` takes `SELECT … FOR UPDATE` expressly *"so
+every gain for one agent-day is serialized: a parallel burst cannot read a stale sum"*. Fixing it
+means not writing `current_repid`/`tier` from the app when the trigger is the applier, which changes
+the scoring path, so it is a **decision, not a cleanup** — same class as wiring up the
+ecosystem-need multiplier. Do not do it silently.
+
 When adding a new event type, update `RepIdUpdateInput.eventType`, the `challengeTypes` set if it's adversarial, and either `FIXED_DELTAS` or a dedicated scorer.
 
 ### Supabase tables
