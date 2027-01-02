@@ -1577,6 +1577,25 @@ describe('a refusal that SCANNED is not the same evidence as one that failed clo
       expect(scanned(run(`gh pr create --title x -F ${dirty} 2> workflow`))).toBe(true);
     });
 
+    it('an =-joined flag does not consume the next token, so the real verb still wins', () => {
+      // `--repo=o/r` is ONE token carrying its own value, so `pr` after it is the genuine
+      // verb. Treating it as consuming disqualified `pr` and let a chained gh api or gh
+      // workflow later in the line be picked instead, muting the -F reader. The workflow
+      // row is a regression against main; the api row main never blocked either.
+      expect(scanned(run(`gh --hostname=github.com pr create --title x -F ${dirty} ; gh workflow list`))).toBe(true);
+      expect(scanned(run(`gh --repo=o/r pr create --title x -F ${dirty} && gh api repos/o/r`))).toBe(true);
+      expect(scanned(run(`gh --repo=o/r pr create --title x -F ${dirty}`))).toBe(true);
+      expect(guard.ghDispatched('gh --repo=o/r pr create -F f'.split(' '))?.noun).toBe('pr');
+    });
+
+    it('but a SPACE-separated flag still consumes its value, which is the earlier fix', () => {
+      // The two rules must not collapse into one: `--title workflow` consumes `workflow`,
+      // `--title=workflow` does not exist as a separate token at all.
+      expect(guard.ghDispatched('gh pr create --title workflow -F f'.split(' '))?.noun).toBe('pr');
+      expect(scanned(run(`gh pr create --title workflow -F ${dirty}`))).toBe(true);
+      expect(run(`gh --repo=o/r pr create --title x -F ${clean} && gh api repos/o/r`).code).toBe(0);
+    });
+
     it('a repo name before the verb still cannot hide the verb from the GATE', () => {
       // The reason ghSubcommands reads every pair. Narrowing the dispatch reader must not
       // narrow this: the gate still sees `pr create` behind `--repo gist`.

@@ -670,7 +670,17 @@ function ghDispatched(toks) {
       // A bare `-flag value` consumes the next token, so a noun-shaped value there is a
       // value, not the subcommand: `--title workflow`, `--base api`, `-R api`. An
       // `=`-joined flag (`--title=workflow`) is one token and never reaches here.
-      if (prev.startsWith('-')) return false;
+      // ...but ONLY a flag that takes its value as the NEXT token. An `=`-joined flag is
+      // one token that carries its own value (`--repo=o/r`, `--title=workflow`,
+      // `-Fbody=@f`), so the token after it is a real candidate. Treating it as
+      // consuming disqualified the GENUINE verb and let a chained `gh api`/`gh workflow`
+      // later in the line be picked instead, muting the `-F` body-file reader
+      // [MEASURED 2027-01-02, found by review 6]:
+      //   gh --hostname=h pr create -F <dirty> ; gh workflow list   main SCANNED, this 0
+      //   gh --repo=o/r   pr create -F <dirty> && gh api repos/o/r  main 0, this 0
+      // The first row is a regression against main; the second main never blocked. Both
+      // are closed by asking what the flag actually consumes rather than how it starts.
+      if (prev.startsWith('-') && !prev.includes('=')) return false;
       // A REDIRECTION operand is a filename the shell consumes before gh ever runs, so a
       // file called `api` or `workflow` is not a subcommand either. `gh < api pr create
       // --title x -F secret.md` was ALLOWED by the first draft of this resolver and is
