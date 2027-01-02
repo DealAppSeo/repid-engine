@@ -1969,6 +1969,28 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Sweep: 72 probes before and after, whole outputs diffed entire, only this round's hunk --
 >   run BEFORE the tests this time, because the fix touches the shared token reader every
 >   content flag calls. 678 guard tests, full suite 15,375 passed and 0 failures.
+>   **TWO FINDINGS, NEITHER REPRODUCING, AND THE FIRST IS RIGHT ABOUT THE CODE AND WRONG
+>   ABOUT THE DIRECTION FOR THE FIFTH TIME** [MEASURED 2027-01-02, filed by review 66, which
+>   also CONFIRMED the previous round by dropping its three rows: the list went 20 to 18].
+>   The `-` stdin branch was said to skip a release tag's `skipFirst` slot, letting the asset
+>   publish unscanned. The MECHANISM is exactly as described -- that branch does `continue`
+>   without consuming the slot -- and the CONSEQUENCE is the opposite: the stdin refusal
+>   fires first and refuses the whole publish, so nothing publishes at all. **A planted case
+>   alone cannot tell a correct refusal from a leak**, and the clean-file assertion beside
+>   each is what made this a measurement rather than a guess in the flattering direction.
+>   **AND THE SECOND WAS A REFUTATION I HAD ALREADY FILED, RE-MEASURED RATHER THAN CITED.**
+>   `$$(` inside double quotes was refuted in an earlier round; the tokenizer has changed
+>   twice since, so answering from that entry would have been trusting a reading taken
+>   against different code. It holds -- `$$` is the PID and a `(` inside a double-quoted run
+>   is literal, so no substitution opens and the flag after it is read, in both directions.
+>   This file already records a refutation of mine that decayed the moment someone created a
+>   file with a dollar in its name; **the cure is to re-run it, not to re-read it.**
+>   **NO CODE CHANGED, AND THE COUNT IS TAKEN RATHER THAN CLAIMED.** Of 8 new assertions,
+>   **0 discriminate** against the pre-merge commit and **1 against main** -- the quoted-dash
+>   stdin spelling, coverage this branch added two rounds ago. Calling them red-first would
+>   have been this file's fifth false PR-body claim; they are pins, and pins are what keep
+>   side-effect coverage from disappearing quietly. 8/8 identical on HEAD, on the pre-merge
+>   commit and on main. 686 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

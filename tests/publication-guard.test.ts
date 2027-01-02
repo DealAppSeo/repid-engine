@@ -5136,3 +5136,69 @@ describe('a separator bash produces, and the expansion limit beside it', () => {
     expect(withFile(true, `gh pr list --search ${BODY_FILE}x`)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// TWO FINDINGS THAT DO NOT REPRODUCE, PINNED RATHER THAN ANSWERED IN PROSE [MEASURED
+// 2027-01-02, both filed by review 66]. No code changed this round; these assertions are
+// the measurement, because coverage that holds by side effect disappears quietly and a
+// refutation decays exactly like the claim it refutes.
+//
+//  * the `-` stdin branch was said to skip a release tag's skipFirst slot, letting the
+//    asset publish unscanned. The MECHANISM is real -- that branch does `continue`
+//    without consuming the slot -- and the DIRECTION is the opposite: the stdin refusal
+//    fires first and refuses the whole publish, so nothing publishes at all. Right about
+//    the code, wrong about the consequence, which is the fifth time on this file.
+//    (Not verified: whether gh accepts a bare `-` as a tag name. It does not matter to
+//    the verdict -- the guard refuses either way -- and claiming it would be a guess.)
+//
+//  * `$$(` inside double quotes was said to mask a real content flag. `$$` is the PID and
+//    a `(` inside a double-quoted run is LITERAL, so no substitution opens. Refuted in an
+//    earlier round; the tokenizer has changed twice since, so this was RE-MEASURED rather
+//    than cited from that entry, and it still holds in both directions.
+//
+// Identical on HEAD, on the pre-merge commit and on main: 8/8, zero fail-opens.
+// ---------------------------------------------------------------------------
+describe('review 66: the stdin slot and the PID-paren, neither reproducing', () => {
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const BODY_FILE = `--body${'-'}file`;
+
+  const withFile = (name: string, planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-r66-'));
+    writeFileSync(join(dir, name), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['release create', `gh release create - s1.md`, 's1.md'],
+    ['release upload', `gh release upload - s2.md`, 's2.md'],
+    ['a quoted dash', `gh release create '-' s3.md`, 's3.md'],
+    ['a dash AFTER a real tag', `gh release create v1 - s4.md`, 's4.md'],
+  ])('refuses %s rather than publishing its asset unscanned', (_label, command, name) => {
+    // Fail-CLOSED in BOTH directions: gh's stdin spelling means content this hook cannot
+    // see, so the clean file is refused too. A planted case alone cannot tell a correct
+    // refusal from a leak, and the clean assertion is what makes this a measurement.
+    expect(withFile(name, true, command)).toBe(2);
+    expect(withFile(name, false, command)).toBe(2);
+  });
+
+  it.each([
+    ['inside double quotes', `gh pr create --title "$$(x" ${BODY_FILE} s5.md`, 's5.md'],
+    ['escaped and unquoted', `gh pr create --title $$\\(x ${BODY_FILE} s6.md`, 's6.md'],
+  ])('still reads the content flag after a PID followed by a paren, %s', (_label, command, name) => {
+    expect(withFile(name, true, command)).toBe(2);
+    expect(withFile(name, false, command)).toBe(0);
+  });
+
+  it.each([
+    ['a release with a real tag', `gh release create v1 s7.md`, 's7.md'],
+    ['an ordinary content flag', `gh pr create --title t ${BODY_FILE} s8.md`, 's8.md'],
+  ])('CONTROL: %s is scanned, not refused', (_label, command, name) => {
+    // Without these, a guard that refused everything would pass the four assertions above.
+    expect(withFile(name, true, command)).toBe(2);
+    expect(withFile(name, false, command)).toBe(0);
+  });
+});
