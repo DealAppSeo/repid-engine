@@ -972,7 +972,7 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
     expect(run(`gh api repos/o/r/issues -Fbody${AT}${planted}`).code).toBe(2);
   });
 
-  it('the header documents exactly these four limits', () => {
+  it('the header documents exactly these six limits', () => {
     const src = readFileSync(GUARD, 'utf8');
     // The header is a wrapped block comment, so match on the prose with the comment
     // furniture and line breaks collapsed. Asserting an unwrapped substring would fail
@@ -981,12 +981,21 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
     const prose = src.replace(/\n\s*\*\s?/g, ' ').replace(/\s+/g, ' ');
     expect(src).toContain('KNOWN LIMITS');
     expect(prose).toContain('stops accidents, not adversaries');
-    for (const n of ['1.', '2.', '3.', '4.', '5.']) {
+    // UPDATED 2027-01-02: limit 6 (a content flag inside an unquoted variable) is now
+    // documented AND pinned by its own assertion above, which is precisely the condition
+    // this guard exists to enforce -- so the ratchet moves up one rather than being
+    // deleted. This pin has now gone red on purpose three times on this file; each time
+    // the right answer was to update it with the reason beside it.
+    //
+    // Its TITLE said "four" while the loop already checked five, which is the stale
+    // description this suite is otherwise built to catch, one level in: a test name is a
+    // claim too, and nothing was checking it.
+    for (const n of ['1.', '2.', '3.', '4.', '5.', '6.']) {
       expect(src.slice(src.indexOf('KNOWN LIMITS'))).toContain(`\n * ${n} `);
     }
-    // 6. would mean a limit was added to the code without this suite learning about it.
+    // 7. would mean a limit was added to the code without this suite learning about it.
     expect(src.slice(src.indexOf('KNOWN LIMITS'), src.indexOf('Register on Bash')))
-      .not.toContain('\n * 6. ');
+      .not.toContain('\n * 7. ');
   });
 });
 
@@ -5040,5 +5049,90 @@ describe("pflag's short-flag rules and the option terminator", () => {
   it('CRY-WOLF: a gist READ opens no file beside it', () => {
     expect(withFiles('j.md', null, true, `gh gist list`)).toBe(0);
     expect(withFiles('q.md', null, true, `gh gist view ${GIST_ID}`)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A SEPARATOR BASH PRODUCES IS STILL A SEPARATOR, AND THE OTHER HALF IS KNOWN LIMIT 6
+// [MEASURED 2027-01-02]. Both shapes sat in a reviewer's list for three reviews with no
+// discussion link and were never measured here; probing them split them in two.
+//
+//  * `${IFS}` expands to whitespace, so `--body-file${IFS}f.md` is ONE token in the text
+//    and TWO words to bash (printf: `[--body-file][f.md]`). The flag is CONTIGUOUS and
+//    visible, so this is NOT the unreadable-expansion class: it is a separator no
+//    character class anticipated. CLOSED below, fail-CLOSED, because the value is built
+//    at run time and resolving the literal would scan a file named with a dollar in it.
+//
+//  * an unquoted variable holding the METHOD or the CONTENT flag splits into real
+//    arguments (printf: `[gh][api][r][-X][POST][-F][body=@f.md]`), so the command
+//    publishes while the text holds only `$M` / `$C`. NOT closed -- see KNOWN LIMIT 6.
+//
+// BOTH PRE-EXISTING: main scores the same 3/8 before the fix.
+//
+// WHY THE SECOND HALF IS NOT FIXED, measured rather than argued. Arming the gate on an
+// unresolvable argument does not help: B3 below, where the method is expanded and the
+// content flag is visible, ALREADY blocks, because the gate arms on the content argument.
+// Where the content flag is itself inside the variable there is nothing for any reader to
+// find, so closing it means REFUSING every `gh api` carrying an unresolvable argument --
+// including ordinary reads like `gh api repos/o/r/pulls $FILTER`. Nothing in the text
+// distinguishes those, so there is no narrow form; the header reserves that trade.
+// ---------------------------------------------------------------------------
+describe('a separator bash produces, and the expansion limit beside it', () => {
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const BODY_FILE = `--body${'-'}file`;
+  const NOTES_FILE = `--notes${'-'}file`;
+  const AT = '@';
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-ifs-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a body file', `gh pr create --title t ${BODY_FILE}\${IFS}f.md`],
+    ['release notes', `gh release create v1 ${NOTES_FILE}\${IFS}f.md`],
+    ['the unbraced spelling', `gh pr create --title t ${BODY_FILE}$IFS'f.md'`],
+  ])('refuses %s whose separator is an expansion', (_label, command) => {
+    // Fail-CLOSED in BOTH directions: the value does not exist until bash runs, so a clean
+    // file of that name is refused too. If this ever allows, the guard has started
+    // resolving expansions and the header must be rewritten.
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(2);
+  });
+
+  it('KNOWN LIMIT 6: an unquoted variable holding the content flag publishes unscanned', () => {
+    // Asserts the HEADER is accurate, not that the behaviour is right. A red here means the
+    // limit CLOSED -- correct the header and move this into the blocking suites above,
+    // never make the assertion pass.
+    expect(withFile(true, `gh api repos/o/r/issues $M $C`)).toBe(0);
+    expect(withFile(true, `gh api repos/o/r/issues -X POST $C`)).toBe(0);
+  });
+
+  it('CONTROL: an expanded METHOD beside a visible content flag still blocks', () => {
+    // This is the measurement behind not fixing the limit above: the gate arms on the
+    // CONTENT argument, so expanding the method changes nothing. Arming on an unresolvable
+    // argument would therefore buy nothing for the two cases above, where the flag itself
+    // is inside the variable and no reader has anything to find.
+    expect(withFile(true, `gh api repos/o/r/issues $M -F body=${AT}f.md`)).toBe(2);
+    expect(withFile(false, `gh api repos/o/r/issues $M -F body=${AT}f.md`)).toBe(0);
+  });
+
+  it.each([
+    ['an ordinary gap', `gh pr create --title t ${BODY_FILE} f.md`],
+    ['an ordinary api write', `gh api repos/o/r/issues -X POST -F body=${AT}f.md`],
+  ])('CONTROL: %s is still scanned, not refused', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+
+  it('CRY-WOLF: a flag name followed by an ordinary character is not this shape', () => {
+    // The refusal is keyed on an expansion marker, not on "anything after the flag", so a
+    // longer flag-like word is untouched and a read stays a read.
+    expect(withFile(true, `gh pr list --search ${BODY_FILE}x`)).toBe(0);
   });
 });

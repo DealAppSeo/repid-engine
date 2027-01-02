@@ -1933,6 +1933,42 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Red-first 8 of 15 new assertions, 4 per half; the other 7 are controls, two of them
 >   labelled as blocking by the regex reader rather than by the reader under test. 670 guard
 >   tests, full suite 15,367 passed and 0 failures.
+>   **A SEPARATOR BASH PRODUCES IS STILL A SEPARATOR, AND ITS SIBLING IS A LIMIT -- ONE
+>   REPORT, TWO VERDICTS, DECIDED BY VISIBILITY** [MEASURED 2027-01-02]. Two shapes sat in a
+>   reviewer's list for three reviews with no discussion link and were never measured here.
+>   `${IFS}` expands to whitespace, so `--body-file${IFS}f.md` is ONE token in the text and
+>   TWO words to bash -- `printf` prints `[--body-file][f.md]` -- and gh receives the ordinary
+>   flag and path pair. Neither spelling matched, nothing was recorded, and a planted key
+>   published at **exit 0** in three shapes. **Third separator mistake on this file**, and the
+>   first where the separator is one bash MAKES rather than one it reads.
+>   **The flag is CONTIGUOUS in the text, which is the whole difference.** This file's own rule
+>   separates a SPELLING a non-executing scanner can read from an EXPANSION it never can; the
+>   flag here is plainly visible and only the gap is expanded, so the reader can see it and
+>   fail CLOSED. Its sibling -- an unquoted variable holding the content flag ITSELF, which
+>   word-splits into real arguments while the text holds only `$C` -- cannot be seen at all,
+>   and is now **KNOWN LIMIT 6** with a pinned test rather than a silent gap. **Visibility, not
+>   parsing difficulty, is what separates a gap from a limit.**
+>   **AND THE LIMIT WAS NOT CLOSED BECAUSE CLOSING IT WAS MEASURED TO BUY NOTHING.** Arming the
+>   gate on an unresolvable argument changes none of those cases: where the METHOD alone is
+>   expanded and the content flag is visible, the gate ALREADY arms on the content argument and
+>   the file is read -- that control is the measurement. Where the flag is inside the variable
+>   no reader has anything to find, so closing it means REFUSING every `gh api` carrying an
+>   unresolvable argument, ordinary reads included, with nothing in the text to tell them
+>   apart. **Writing down why a fix would not work is worth more than leaving the gap
+>   undescribed**, and it is the third time on this file that the obvious fix was run before
+>   being rejected rather than argued down.
+>   **THE LIMITS PIN WENT RED ON PURPOSE FOR THE THIRD TIME, AND ITS OWN TITLE WAS STALE.** The
+>   pin asserts the header documents limits 1-5 and NOT a sixth, so that a limit cannot be
+>   added to the code without the suite learning about it; adding limit 6 with its own test is
+>   exactly the condition it guards, so the ratchet moved up one rather than being deleted, and
+>   removing limit 6 from the header still turns it red. Its title read "exactly these four
+>   limits" while the loop already checked five -- **the stale description this suite exists to
+>   catch, one level in: a test's NAME is a claim too, and nothing was checking it.**
+>   3/8 before on main and on every commit of this branch, 6/8 after, the two remaining being
+>   limit 6. Red-first 3 of 8 new assertions; the other 5 are controls and the limit pin.
+>   Sweep: 72 probes before and after, whole outputs diffed entire, only this round's hunk --
+>   run BEFORE the tests this time, because the fix touches the shared token reader every
+>   content flag calls. 678 guard tests, full suite 15,375 passed and 0 failures.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

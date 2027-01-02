@@ -469,6 +469,29 @@
  *    workaround, not the defect -- which is why closing it took a deletion rather than
  *    a parser. The pin for this one now asserts the chained command BLOCKS.
  *
+ * 6. A CONTENT FLAG INSIDE AN UNQUOTED VARIABLE. An unquoted expansion undergoes word
+ *    splitting, so `C="-F body=@f.md"; gh api <path> $C` reaches gh as real arguments
+ *    -- printf prints `[gh][api][r][-F][body=@f.md]` -- while the text this hook is
+ *    given holds only `$C`. The same is true of a variable holding the METHOD. MEASURED
+ *    2027-01-02, PRE-EXISTING (main scores identically), with the ordinary spelling as
+ *    the control that blocks on the same run.
+ *
+ *    WHY IT IS NOT CLOSED, measured rather than argued. Arming the gate on an
+ *    unresolvable argument buys nothing: where the method alone is expanded and the
+ *    content flag is visible, the gate ALREADY arms on the content argument and the file
+ *    is read (pinned as a control). Where the flag is itself inside the variable there is
+ *    nothing for any reader to find, so closing it means REFUSING every `gh api` that
+ *    carries an unresolvable argument -- `gh api repos/o/r/pulls $FILTER` included, which
+ *    is an ordinary read. Nothing in the text distinguishes the two, so there is no
+ *    narrow form, and a refusal that broad is the cry-wolf failure this header warns
+ *    about. That trade is the owner's call, as with the lexer correction above.
+ *
+ *    Its SIBLING closed in the same commit, and the line between them is the one this
+ *    header already draws: `--body-file${IFS}f.md` leaves the flag CONTIGUOUS in the
+ *    text, so a scanner that runs nothing can still see it and fail closed; `$C` does
+ *    not, and never will. Visibility, not parsing difficulty, is what separates a gap
+ *    from a limit.
+ *
  * 5. A `)` THAT BELONGS TO A `case` PATTERN INSIDE A QUOTED SUBSTITUTION.
  *    NARROWED 2027-01-01: a review reported this together with a `)` inside `${...}`, as
  *    one mis-count. They are not one defect. The brace sibling is mechanical -- a frame
@@ -2277,6 +2300,24 @@ function gatherText(cmd) {
         // shellPath's `after` exists for exactly this -- hand it the whole RAW word and
         // name the marker the path follows, so the quote and escape rules are applied
         // once, to the word bash actually built. [MEASURED 2027-01-01, filed by review]
+        // A SEPARATOR BASH PRODUCES IS STILL A SEPARATOR [MEASURED 2027-01-02]. `${IFS}`
+        // expands to whitespace, so `--body-file${IFS}f.md` is ONE token here and TWO
+        // words to bash -- printf prints `[--body-file][f.md]` -- and gh receives the
+        // ordinary flag and path pair. The flag is CONTIGUOUS and visible in the text, so
+        // this is not the unreadable-expansion class the header documents as out of
+        // reach: it is a separator no character class anticipated, which is the third
+        // time a matcher here was anchored to the author's idea of one. Neither spelling
+        // matched, nothing was recorded, and a planted key published at exit 0.
+        // The value is built at run time, so the only correct answer is the documented
+        // fail-CLOSED one: record it as unreadable rather than resolve the literal text,
+        // which would scan a file named with a dollar in it. PRE-EXISTING -- main fails
+        // these identically.
+        if (word.startsWith(flag) && /^[$`]/.test(word.slice(flag.length))) {
+          readInto(label ?? flag, null);
+          hit = flag;
+          rest = null;
+          break;
+        }
         if (word.startsWith(`${flag}=`)) {
           hit = flag;
           rest = shellPath(rawTokens[i] ?? word, null, `${flag}=`);
