@@ -2519,7 +2519,25 @@ function gatherText(cmd) {
   // and its value are one bash word and nothing in the text says where the split is
   // (a clustered `-abd<value>` puts it three letters along). `scan` stays the single
   // decision about what counts as a secret and names the hit itself.
+  // AND THE SAME STEP READS INLINE CONTENT AS RAW TEXT, WHERE BASH READS A WORD
+  // [MEASURED 2027-01-01, filed by review]. bash joins a word's quoted and unquoted runs
+  // and drops a backslash before an ordinary character, so a value split across them
+  // reaches gh CONTIGUOUS while the raw command text holds the separator, and no pattern
+  // spans it. Seven spellings published a planted value at exit 0 -- in both quote styles,
+  // mixed, bare, backslash-split, behind a short flag, in a title, and for the hex shape.
+  //
+  // The ATTACHED spelling blocked, and that asymmetry is what located the fix rather than
+  // a new mechanism: the loop below already reads the UNQUOTED tokens, where the joining
+  // has happened, and was scoped to `-`-leading tokens for the anchor reason above. The
+  // ANCHORED patterns need no such scope -- a contiguous match in a word bash really
+  // builds is a real hit -- and they add no cry-wolf surface, because the whole raw
+  // command is scanned already, so a contiguously written secret refuses today either way.
+  // PRE-EXISTING: main fails these and the attached spelling too.
   for (const t of unqTokens) {
+    for (const f of FORBIDDEN) {
+      const m = f.re.exec(t);
+      if (m) parts.push(m[0]);
+    }
     if (!t.startsWith('-')) continue;
     for (const re of FORBIDDEN_UNANCHORED) {
       const m = re.exec(t);

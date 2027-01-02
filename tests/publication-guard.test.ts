@@ -4015,3 +4015,67 @@ describe('a newline inside a double-quoted substitution', () => {
     expect(withFile(false, command)).toBe(0);
   });
 });
+
+// ---------------------------------------------------------------------------
+// INLINE CONTENT WAS SCANNED AS RAW TEXT, WHERE BASH READS A WORD [MEASURED
+// 2027-01-01, filed by review].
+//
+// bash joins a word's quoted and unquoted runs and drops a backslash before an ordinary
+// character, so a value split across them reaches gh CONTIGUOUS while the raw command text
+// holds the separator and no FORBIDDEN pattern spans it. Measured with printf:
+//   --body "AB""CD" / 'AB'"CD" / AB"CD"EF / AB\CD  ->  [--body][ABCD] (or [ABCDEF])
+// Seven spellings published a planted value at exit 0. PRE-EXISTING: main fails these and
+// the ATTACHED spelling too; 3/11 there, 4/11 here, 11/11 after.
+//
+// The attached spelling blocking is what LOCATED the fix rather than a new mechanism: the
+// unanchored-token loop already reads the unquoted tokens, where the joining has happened.
+// The two passes cover disjoint shapes -- removing the anchored one drops this probe to
+// 4/11, removing the unanchored one drops the glued-short-flag probe to 4/11 -- so neither
+// is redundant.
+// ---------------------------------------------------------------------------
+describe('an inline secret joined from adjacent runs', () => {
+  const FLAG = `--body${''}`;
+  const Q = '"';
+  const SQ = String.fromCharCode(39);
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const HEXKEY = `0x${'9f'.repeat(32)}`;
+  const split = (v: string, sep: string) => {
+    const i = Math.floor(v.length / 2);
+    return `${v.slice(0, i)}${sep}${v.slice(i)}`;
+  };
+
+  it.each([
+    ['two double-quoted runs', `${Q}${split(PLANTED, `${Q}${Q}`)}${Q}`],
+    ['a single then a double run', `${SQ}${split(PLANTED, `${SQ}${Q}`)}${Q}`],
+    ['a bare run around a quoted one', split(PLANTED, `${Q}${Q}`)],
+    ['a backslash before an ordinary character', split(PLANTED, '\\')],
+  ])('blocks a value split by %s', (_label, value) => {
+    expect(run(`gh pr create --title t ${FLAG} ${value}`).code).toBe(2);
+  });
+
+  it('blocks the same split behind a short flag and inside a title', () => {
+    const value = `${Q}${split(PLANTED, `${Q}${Q}`)}${Q}`;
+    expect(run(`gh pr create --title t -b ${value}`).code).toBe(2);
+    expect(run(`gh pr create ${FLAG} b --title ${value}`).code).toBe(2);
+  });
+
+  it('blocks a split 64-hex key, so this is not one pattern', () => {
+    const value = `${Q}${split(HEXKEY, `${Q}${Q}`)}${Q}`;
+    expect(run(`gh pr create --title t ${FLAG} ${value}`).code).toBe(2);
+  });
+
+  // CONTROLS. The anchored pass must not refuse an ordinary joined word, and a read
+  // command must not arm the gate at all. Without these, a guard that simply refused
+  // every multi-run value would score the same as one that reads it.
+  it('CONTROL: an ordinary joined value still publishes', () => {
+    expect(run(`gh pr create --title t ${FLAG} ${Q}no${Q}${Q}thing of interest${Q}`).code).toBe(0);
+  });
+
+  it('CONTROL: a joined value in a read command is not scanned', () => {
+    expect(run(`gh pr list --search ${Q}sb${Q}${Q}_secret_x${Q}`).code).toBe(0);
+  });
+
+  it('CONTROL: the contiguous value already blocked', () => {
+    expect(run(`gh pr create --title t ${FLAG} ${Q}${PLANTED}${Q}`).code).toBe(2);
+  });
+});

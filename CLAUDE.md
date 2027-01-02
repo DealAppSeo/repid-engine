@@ -1555,6 +1555,41 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   records from the other direction, where a refutation I filed from one spelling was
 >   wrong about three.
 >   Red-first 4 of 8 new assertions; the other 4 are controls. 538 guard tests.
+>   **INLINE CONTENT WAS SCANNED AS RAW TEXT, WHERE BASH READS A WORD** [MEASURED
+>   2027-01-01, filed by review]. bash joins a word's quoted and unquoted runs and drops a
+>   backslash before an ordinary character, so a value split across them reaches gh
+>   CONTIGUOUS while the raw command text holds the separator -- `printf` prints
+>   `[--body][ABCD]` for `--body "AB""CD"` -- and no FORBIDDEN pattern spans it. Seven
+>   spellings published a planted value at **exit 0**: both quote styles, mixed, bare,
+>   backslash-split, behind a short flag, in a title, and the hex shape. **PRE-EXISTING**:
+>   main fails these AND the attached spelling, 3/11 against this base's 4/11, 11/11 after.
+>   **The one spelling that BLOCKED is what located the fix, and it saved inventing a new
+>   mechanism.** The attached `--body=` form already refused, because the previous round's
+>   unanchored-token loop reads the UNQUOTED tokens -- where bash's joining has already
+>   happened -- and was scoped to `-`-leading tokens for the anchor reason recorded above.
+>   The ANCHORED patterns need no such scope: a contiguous match in a word bash really
+>   builds is a real hit, and it adds no cry-wolf surface, because the whole raw command is
+>   scanned anyway, so a contiguously written secret refuses today either way. **Ask which
+>   neighbouring spelling already works before writing a reader for the one that does
+>   not** -- the difference between them is the defect, stated.
+>   **THE TWO PASSES ARE DISJOINT, MEASURED BY NAME RATHER THAN BY COUNT.** Removing the
+>   anchored pass drops this probe to 4/11 and leaves the glued-short-flag probe at 11/11;
+>   removing the unanchored one does the exact reverse. Under the anchored pass alone the
+>   seven red tests are all the PREVIOUS round's, by name, and not one of this round's --
+>   so neither pass is redundant and neither covers the other's shapes. That is a fourth
+>   distinct answer to "run each half": both, neither, one-depends-on-the-other, and now
+>   strictly disjoint. **Reading the failing test NAMES is what settled it**; the counts
+>   alone (6, 7, 6) suggested overlap that does not exist.
+>   **AND THE FIRST ATTEMPT CRASHED, WHICH READS EXACTLY LIKE A BLOCK.** `FORBIDDEN` holds
+>   `{name, re}` objects while `FORBIDDEN_UNANCHORED` holds bare regexes, so iterating the
+>   first like the second threw `re.exec is not a function`, the guard's own fail-CLOSED
+>   handler refused every publish, and three probes read **11/11, 11/11 and 5/6 FALSE
+>   BLOCKS** on a guard that scanned nothing. **The tell is that the CLEAN CONTROLS failed
+>   too** -- the planted cases cannot tell a crash from a correct refusal. This file
+>   records that lesson from a TDZ crash two rounds earlier; this time it was caught on the
+>   first probe run instead of after a push, because every case now carries a clean control
+>   by default. A derived list is not the same shape as the list it derives from.
+>   Red-first 6 of 9 new assertions; the other 3 are controls. 547 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
