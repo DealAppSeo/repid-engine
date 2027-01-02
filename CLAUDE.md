@@ -2467,6 +2467,24 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   the code moved and the prose did not (rule 10). **Eight of the nine were caught by an
 >   automated reviewer.** This one came from re-reading the body against the last three
 >   rounds' commits -- the cheapest guard available, and the one I keep skipping.
+>   **A BREAK THAT IS NOT THE BREAK YOU MEANT MEASURES NOTHING, AND ASSERTING THE EDIT
+>   APPLIED DOES NOT CATCH IT** [MEASURED 2027-01-02, no code change]. The bounded scan from
+>   the previous commit reuses `endsCommandAt`, so a QUOTED or ESCAPED delimiter passed as an
+>   argument is not a boundary -- `printf` prints `[gist][create][--desc][;][f.md]`, and the
+>   positional after it is read in all seven spellings. Green on main and on the previous
+>   commit too, so this is not coverage the branch added: it pins a property a future change
+>   to that predicate would break, which is the only way such a test earns its place.
+>   **The first break did nothing and the suite said 822 passed, 0 red.** Bounding on
+>   `SHELL_BOUNDARY.test(toks[i])` tests the RAW token, and a quoted `';'` still carries its
+>   quotes, so it matches nothing and the scan is unchanged. I had verified that the edit
+>   APPLIED -- the lesson this file already records -- and that was not enough, because the
+>   edit has to be the break you meant. The realistic wrong implementation unquotes FIRST:
+>   with `SHELL_BOUNDARY.test(unqToks[i])` all seven FAIL OPEN and both controls stay green.
+>   **Sharing a rule IS sharing its history**, which is the inverse of this file's house
+>   defect: six rounds of quoting corrections inside that one predicate transferred to a new
+>   caller for free, and writing a fresh boundary test instead would have reproduced every
+>   one of them. Found by probing what review 80's status line said it was probing, the
+>   tenth time that has paid here. 822 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

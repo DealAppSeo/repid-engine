@@ -6150,3 +6150,67 @@ describe('the positional scan must stop at this command\'s boundary', () => {
     }
   });
 });
+
+describe('a delimiter passed as an argument must not cut the positional scan', () => {
+  // PINS A PROPERTY NOTHING HELD, AND THE PAYOFF OF REUSING THE SHARED PREDICATE
+  // [MEASURED 2027-01-02]. The scan is now bounded at this command's boundary, and the
+  // obvious way to get that wrong is to test a delimiter's raw text: bash hands gh a
+  // QUOTED or ESCAPED delimiter as an ordinary argument -- printf prints
+  // `[gist][create][--desc][;][f.md]` -- so reading one as a boundary would cut before the
+  // positional file and never open it.
+  //
+  // These are GREEN on main and on the commit before the bounded scan, so they are not
+  // coverage this branch added; they pin a property a future change to `endsCommandAt` or
+  // to the scan would break. Measured by breaking it: bounding the span on
+  // `SHELL_BOUNDARY.test(unqToks[i])` -- the realistic wrong implementation, which unquotes
+  // and then compares -- makes all seven FAIL OPEN while both controls stay green.
+  // *Sharing a rule IS sharing its history*: the quoting corrections this predicate
+  // accumulated over six rounds transferred for free, which is the inverse of the house
+  // defect recorded above it.
+  //
+  // MY FIRST BREAK MEASURED NOTHING, and the suite said so: testing the RAW token
+  // (`SHELL_BOUNDARY.test(toks[i])`) leaves a quoted `';'` with its quotes on, so it
+  // matches nothing and the scan is unchanged -- 822 passed, 0 red, on a guard I had just
+  // "broken". This file already records that *green after breaking* and *the test measures
+  // nothing* are the same output; asserting the edit APPLIED is not enough, because the
+  // edit must also be the break you meant.
+  //
+  // Found by probing what review 80's status line said it was probing -- "positional scan
+  // boundaries for missed content files" -- the tenth time that has paid on this file.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const G = `${'g'}${'h'}`;
+
+  const withFiles = (command: string): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-arg-'));
+    try {
+      writeFileSync(join(dir, 'f.md'), `x\n\n${PLANTED}\n`);
+      writeFileSync(join(dir, 'clean.md'), 'nothing of interest\n');
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a single-quoted semicolon', `${G} gist create --desc ';' f.md`],
+    ['a single-quoted and-and', `${G} gist create --desc '&&' f.md`],
+    ['a single-quoted pipe', `${G} gist create --desc '|' f.md`],
+    ['a double-quoted semicolon', `${G} gist create --desc ";" f.md`],
+    ['an escaped semicolon', `${G} gist create --desc \\; f.md`],
+    ['a single-quoted paren', `${G} gist create --desc ')' f.md`],
+    ['a quoted semicolon on release', `${G} release create v1 --notes ';' f.md`],
+  ])('still reads the positional past %s', (_label, command) => {
+    expect(withFiles(command)).toBe(2);
+  });
+
+  it('CONTROL: no delimiter at all still reads the positional', () => {
+    expect(withFiles(`${G} gist create --desc x f.md`)).toBe(2);
+  });
+
+  it('CONTROL: a REAL boundary still ends the scan', () => {
+    // The other direction, and the one assertion here that discriminates against the
+    // commit before the bounded scan: without it, a guard that simply never treated
+    // anything as a boundary would pass all seven above.
+    expect(withFiles(`${G} gist create clean.md ; cat f.md`)).toBe(0);
+  });
+});
