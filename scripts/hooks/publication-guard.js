@@ -2605,13 +2605,21 @@ function gatherText(cmd) {
     // 2027-01-02, gh 2.89.0]. Escaped, split-run and attached spellings all published piped
     // content at exit 0 before this.
     const short = flag === 'filename' ? /^-[A-Za-z]*f/ : null;
-    // After a bare `--` every remaining token is a POSITIONAL however it is spelt, so a file
-    // literally named `-f` is a filename and not this flag. The positional reader already
-    // carries that rule; not applying it here is the same house defect one reader along, and
-    // it was a measured FALSE BLOCK that main does not have.
-    const end = unqToks.findIndex((u) => u === '--');
-    const upto = end === -1 ? unqToks.length : end;
-    const hit = unqToks.slice(0, upto).some((u, i) => long.test(u) || long.test(toks[i] ?? u)
+    // NO OPTION TERMINATOR HERE, AND THAT IS THE MEASUREMENT, NOT AN OVERSIGHT [MEASURED
+    // 2027-01-02]. The commit before this one applied the positional reader's `--` rule to
+    // this loop, to stop a file literally named `-f` being refused. It searched the WHOLE
+    // command for the first `--`, and that is wrong twice over: pflag terminates flag parsing
+    // only for the command the `--` appears in, so an ordinary `gh pr list -- foo && gh gist
+    // create -f x` lost its refusal; and a `--` consumed as a flag's VALUE is no terminator at
+    // all -- `gh gist create --desc -- -f` answers "flag needs an argument: 'f' in -f", so gh
+    // read that `-f` as a live flag. SIX fail-opens against ONE false block removed: 9/10
+    // before the rule, 3/10 with it. Scoping to the invocation fixes only the first half; the
+    // second needs a table of which short flags take values, which this guard does not have
+    // and which is the same table the `-d -f` KNOWN COST already waits on. So the refusal is
+    // unscoped and the false block is recorded as a cost with a pinned test, which is this
+    // file's documented fail-CLOSED direction -- a leak traded for a refusal is the wrong
+    // way round here, and a file named `-f` is pathological where a chained gh command is not.
+    const hit = unqToks.some((u, i) => long.test(u) || long.test(toks[i] ?? u)
       || (short !== null && short.test(u)));
     if (hit) notes.push(`${label} come from standard input, which this hook cannot read`);
   }

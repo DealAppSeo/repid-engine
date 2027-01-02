@@ -2180,6 +2180,54 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   probe confirmed present in the before-file. Red-first **6 of 23** new assertions; the other
 >   17 are controls, pins and the two known costs, a count taken rather than assumed.
 >   752 guard tests.
+>   **A RULE IS NOT PORTABLE BETWEEN TWO READERS WHOSE FAILURE DIRECTIONS ARE OPPOSITE**
+>   [MEASURED 2027-01-02, gh 2.89.0]. The commit before this one gave the stdin-flag refusal
+>   the positional reader's option-terminator rule, so that a file literally named `-f` would
+>   not be refused. It honoured the first `--` ANYWHERE in the command, and that is wrong
+>   twice: pflag terminates flag parsing only for the command the `--` appears in -- each
+>   chained command gets its own argv -- so an ordinary `gh pr list -- foo && gh gist create
+>   -f x` lost its refusal; and a `--` consumed as a flag's VALUE is no terminator at all,
+>   since `gh gist create --desc -- -f` answers "flag needs an argument: 'f' in -f", which is
+>   gh reading that `-f` as a live flag. **SIX fail-opens bought ONE false block removed**:
+>   9/10 on the commit before the rule with 0 fail-opens, **3/10 with it**, main 2/10 having
+>   no stdin reader at all. A REGRESSION of this branch, and the trade this header keeps
+>   recording, in the wrong direction -- a file named `-f` is pathological where a chained gh
+>   command is not.
+>   **THE JUSTIFICATION WAS WRONG TWICE, AND BOTH HALVES WERE MEASURED RATHER THAN ASSUMED.**
+>   The comment introducing it said the positional reader already carries this rule, so not
+>   applying it here was the house defect one reader along. Measured: that reader's rule is
+>   already SCOPED -- a prior command's `--` does not reach it -- so what was copied was the
+>   idea without the scoping. And its failure direction is INVERTED: there a terminator makes
+>   the reader stop SKIPPING dash-named tokens, so a spurious one makes it read MORE, which is
+>   safe, while here it makes the reader look LESS, which leaks. **"The sibling reader already
+>   does this" is the house defect's own cure quoted back as a cause**, and it is the first
+>   time on this file that applying the shared-rule lesson was itself the defect.
+>   **THE FIX IS A REVERT, AND THE REASON IT IS NOT A SCOPE IS MEASURED.** Scoping to the
+>   invocation closes only the three chained shapes; the flag-value half needs a table of which
+>   short flags take values, which this guard does not have and which is the same table the
+>   `-d -f` KNOWN COST already waits on. So the refusal is unscoped and the false block is
+>   pinned as a cost, which is the documented fail-CLOSED direction. The assertion that
+>   asserted `0` for one commit now asserts `2`, with the six rows it pays for named beside it.
+>   **FOUND FROM A REVIEWER'S STATUS LINE FOR THE SIXTH TIME, AND THE REPORT NEVER NAMED IT.**
+>   Review 72 printed "checking whether the stdin-flag refusal stops at an unrelated `--`
+>   token" three times running while its filed list stayed at nineteen items, none of them
+>   this. *What a reviewer is PROBING is worth probing yourself* -- and this time the shape it
+>   was probing was a defect I had committed the round before.
+>   Sweep: 105 probes run before and after, whole outputs diffed entire; the only hunks are
+>   this round's six shapes closing, the recorded cost moving 6/8 to 5/8 on the cry-wolf probe,
+>   and a temp-directory name. **Zero lines worse.** The presence check needed correcting
+>   mid-read, which is a new form of an old instrument error: grepping the before-file for a
+>   string the probe never PRINTS returned 0 and read exactly like a probe that never ran.
+>   *Check for the probe's HEADER line, not for content you assume it emits.* Red-first
+>   **7 of 11** new assertions, matching
+>   the probe's six fail-open shapes plus the flipped cost; the other 4 are controls, among
+>   them one pinning that the positional reader still reads a dash-named file after a REAL
+>   terminator and still ignores a prior command's. The guard refused its own author twice
+>   more -- once correctly, on a path that genuinely did not exist because the command that
+>   would have written it was itself refused, and once as the **eleventh false block**, where
+>   prose in a heredoc armed the gate and a reader resolved a repo file holding real values.
+>   Counting a correct fail-CLOSED refusal as cry-wolf would inflate that number in the
+>   direction that merely sounds self-critical. 763 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

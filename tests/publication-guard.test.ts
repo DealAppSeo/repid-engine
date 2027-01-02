@@ -5558,11 +5558,16 @@ describe('a stdin flag spelt in any of the ways bash allows', () => {
     expect(withFiles(command)).toBe(2);
   });
 
-  it('allows a file literally named -f after the option terminator', () => {
-    // After a bare `--` every remaining token is a positional however it is spelt, so this is
-    // a filename and not the flag. A measured FALSE BLOCK of this branch before the fix --
-    // main allows it, having no stdin reader at all.
-    expect(withFiles(`gh gist create -- -f`)).toBe(0);
+  it('KNOWN COST: a file literally named -f after the option terminator is REFUSED', () => {
+    // This asserted 0 for one commit. Honouring a `--` anywhere in the command bought that
+    // one refusal back and opened SIX fail-opens [MEASURED 2027-01-02]: pflag terminates flag
+    // parsing only for the command the `--` is in, and a `--` taken as a flag's VALUE is no
+    // terminator at all. Closing it properly needs a table of which short flags take values,
+    // which is the same table the `-d -f` cost below waits on, so the refusal is recorded as
+    // a cost instead -- a file named `-f` is pathological where a chained gh command is not.
+    // If this returns 0 again, check the terminator describe block's six rows are still
+    // green: this refusal is their price, not an oversight.
+    expect(withFiles(`gh gist create -- -f`)).toBe(2);
   });
 
   it.each([
@@ -5607,5 +5612,96 @@ describe('a stdin flag spelt in any of the ways bash allows', () => {
     // `--json` on `gh pr list` is an OUTPUT flag, and that row never reaches this reader at
     // all: the gate allows it first. It pins the gate, not the scope.
     expect(withFiles(command)).toBe(0);
+  });
+});
+
+describe('an option terminator that is not this command\'s terminator', () => {
+  // pflag terminates flag parsing only for the command the `--` appears in -- each chained
+  // command gets its own argv, confirmed with printf -- and a `--` consumed as a flag's VALUE
+  // is no terminator at all: `gh gist create --desc -- -f` answers "flag needs an argument:
+  // 'f' in -f", so gh read that `-f` as a live flag [MEASURED 2027-01-02, gh 2.89.0].
+  //
+  // A REGRESSION of the commit before this one, which honoured the first `--` anywhere in the
+  // whole command so that a file literally named `-f` would not be refused. Measured over
+  // these shapes: the commit BEFORE that rule scores 9/10 with 0 fail-opens, the rule itself
+  // 3/10 with SIX, and main 2/10 (no stdin reader at all). One false block removed, six leaks
+  // opened -- the trade this file's header warns about, in the wrong direction.
+  //
+  // THE JUSTIFICATION WAS WRONG TWICE, AND BOTH HALVES WERE MEASURED RATHER THAN ASSUMED.
+  // The comment that introduced it said the positional reader already carries this rule, so
+  // not applying it here was the house defect one reader along. But (a) that reader's rule is
+  // already SCOPED -- a prior command's `--` does not reach it, so what was copied was the
+  // idea without the scoping -- and (b) its failure direction is INVERTED: there the
+  // terminator makes the reader stop SKIPPING dash-named tokens, so a spurious one makes it
+  // read MORE, which is safe, while here it makes the reader look LESS, which leaks.
+  // *A rule is not portable between two readers whose failure directions are opposite.*
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const DASH = `${'-'}${'-'}`;
+
+  const withFiles = (command: string, planted = true): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-term-'));
+    try {
+      for (const name of ['x.txt', 'wf.yml', '-f', 'foo']) {
+        writeFileSync(join(dir, name), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+      }
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a prior && command', `gh pr list ${DASH} foo && echo x | gh gist create -f x.txt`],
+    ['a prior ; command', `gh pr list ${DASH} foo ; echo x | gh gist create -f x.txt`],
+    ['a prior piped command', `gh pr list ${DASH} foo | cat ; echo x | gh gist create -f x.txt`],
+    ['a flag value on gist', `echo x | gh gist create --desc ${DASH} -f x.txt`],
+    ['a prior command, json', `gh pr list ${DASH} foo && echo x | gh workflow run wf.yml --json`],
+    ['a flag value on workflow', `echo x | gh workflow run wf.yml --ref ${DASH} --json`],
+  ])('still refuses a stdin flag when the terminator belongs to %s', (_label, command) => {
+    // The refusal fires on the FLAG's presence, because the content is on stdin and there is
+    // nothing on disk to read -- so it must hold whatever the named file happens to contain.
+    // Asserting both directions is what separates this from a file-content coincidence: four
+    // of these six scored planted=2 under the regression, purely because a same-named file on
+    // disk held the value, while the piped content published unscanned.
+    expect(withFiles(command, true)).toBe(2);
+    expect(withFiles(command, false)).toBe(2);
+  });
+
+  it.each([
+    ['a bare short flag', `echo x | gh gist create -f x.txt`],
+    ['the long json flag', `echo x | gh workflow run wf.yml --json`],
+  ])('CONTROL: %s with no terminator anywhere is refused', (_label, command) => {
+    // These pin the reader itself. They were green under the regression too, so they are
+    // controls and not measurements of this fix.
+    expect(withFiles(command, false)).toBe(2);
+  });
+
+  it('CONTROL: a read command carrying a real terminator still publishes nothing', () => {
+    // Over-detecting a terminator is not free here, so the cry-wolf direction is pinned: a
+    // command that publishes nothing must stay at 0 whatever this loop decides.
+    expect(withFiles(`gh pr list ${DASH} foo`, true)).toBe(0);
+  });
+
+  it('CONTROL: the positional reader is unaffected, because its direction inverts', () => {
+    // Measured alongside the fix. A real terminator makes this reader READ a dash-named file
+    // it would otherwise skip (planted 2 / clean 0), and a prior command's `--` does not
+    // reach it at all. If the middle row ever stops reading, the scoping moved.
+    const plant = (name: string, planted: boolean): string => {
+      const dir = mkdtempSync(join(tmpdir(), 'pg-term-pos-'));
+      writeFileSync(join(dir, name), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+      writeFileSync(join(dir, 'foo'), 'nothing of interest\n');
+      return dir;
+    };
+    const go = (cmd: string, planted: boolean): number => {
+      const dir = plant('-secret.md', planted);
+      try { return runIn(dir, cmd).code; } finally { rmSync(dir, { recursive: true, force: true }); }
+    };
+    // Skipped without a terminator: KNOWN LIMIT 4, unchanged here.
+    expect(go(`gh gist create -secret.md`, true)).toBe(0);
+    // Read with a real one.
+    expect(go(`gh gist create ${DASH} -secret.md`, true)).toBe(2);
+    expect(go(`gh gist create ${DASH} -secret.md`, false)).toBe(0);
+    // A prior command's terminator does not reach this reader.
+    expect(go(`gh pr list ${DASH} foo && gh gist create -secret.md`, true)).toBe(0);
   });
 });
