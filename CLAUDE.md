@@ -1521,6 +1521,40 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   5/9 before on this branch, 2/9 on main, 9/9 after. Red-first 4 of 10 new assertions,
 >   and **each half of the fix alone leaves all 4 red**; the other 6 are controls. 530
 >   guard tests.
+>   **FOUR DOLLAR LOOKAHEADS IN ONE FUNCTION, AND THE PREVIOUS COMMIT REACHED TWO**
+>   [MEASURED 2027-01-01, filed by review]. bash deletes a backslash-newline before
+>   anything else, so a dollar, a continuation and a quoted run is ANSI-C or locale
+>   quoting -- the word is its contents -- and a dollar, a continuation and `((` is an
+>   arithmetic EXPANSION. `shellWord` asks the question after a dollar in four places. The
+>   commit one round earlier fixed the two at the bottom of the loop and left the QUOTING
+>   test at the top and the one ten lines above that actually MARKS a substitution.
+>   **The house defect inside the fix for its own previous instance, for the seventh
+>   time** -- and the previous round's own entry says a lesson in a header is not a
+>   mechanism, which is exactly what this proves again.
+>   **ONE MISSING RULE, A LEAK IN ONE SPELLING AND A REFUSAL IN TWO.** The marking test
+>   called a continued arithmetic expansion a plain name, resolved its literal text, and a
+>   clean decoy of exactly that name beside the real file was scanned while gh published
+>   the secret -- the wrong-file shape, the ninth here. The quoting test left a literal
+>   dollar in the word, so a CLEAN publish was REFUSED in both quote styles. Moving in both
+>   directions at once is the wrong-model signature this file keeps recording, and it is
+>   what says the answer was a rule and not a threshold. **PRE-EXISTING** -- main and every
+>   commit of this branch score the same. 4/7 before, 7/7 after.
+>   **THE HALVES WERE INDEPENDENT THIS TIME, WHICH IS THE THIRD ANSWER THAT QUESTION HAS.**
+>   Quoting alone: 6/7, both refusals gone, the leak untouched. Marking alone: 5/7, the
+>   leak gone, both refusals untouched. Last round neither half moved a single case; two
+>   rounds ago one half was pure surface area and was reverted. *Run each half -- the
+>   answer is sometimes both, sometimes neither, and sometimes neither depends on the
+>   other.*
+>   **AND THE SAME REPORT'S OTHER FINDING STILL DOES NOT REPRODUCE, RE-MEASURED RATHER THAN
+>   CITED.** A newline-spanning double-quoted substitution was refuted two rounds ago; it
+>   was filed again, and the tokenizer has changed twice since, so answering from the
+>   earlier verdict would have been trusting a reading taken against different code. It
+>   holds -- bash makes that one argument and the content flag after it is read, in both
+>   directions, on main and here -- and it is pinned now so the coverage cannot be lost
+>   quietly. **A refutation decays exactly like a measurement**, which this file already
+>   records from the other direction, where a refutation I filed from one spelling was
+>   wrong about three.
+>   Red-first 4 of 8 new assertions; the other 4 are controls. 538 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

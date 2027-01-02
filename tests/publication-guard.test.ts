@@ -3918,3 +3918,100 @@ describe('verbs the corrected enumeration found', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------------------
+// THE THIRD AND FOURTH DOLLAR LOOKAHEADS IN ONE FUNCTION, AFTER THE TWO FIXED
+// ONE COMMIT AGO [MEASURED 2027-01-01, filed by review].
+//
+// bash deletes a backslash-newline before anything else, so a dollar, a continuation and
+// then a quoted run is ANSI-C or locale quoting (`printf` prints `[--title][a b]`), and a
+// dollar, a continuation and `((` is an arithmetic EXPANSION (`[--body-file][2.md]`).
+// `shellWord` has FOUR lookaheads past a dollar; the previous commit reached two. The
+// quoting one refused a CLEAN publish, and the substitution-marking one resolved a
+// literal decoy while gh published the real file.
+//
+// One missing rule producing a leak in one spelling and a refusal in two is the wrong-model
+// signature this file keeps recording. PRE-EXISTING: main and every commit of this branch
+// score the same. 4/7 before, 7/7 after.
+// ---------------------------------------------------------------------------
+describe('every dollar lookahead past a line continuation', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FLAG = `--body${'-'}file`;
+  const SQ = String.fromCharCode(39);
+
+  /** Plants `real` (with the value) and an always-clean decoy, then runs there. */
+  const withFiles = (real: string, decoy: string | null, planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-dollar-'));
+    writeFileSync(join(dir, real), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    if (decoy) writeFileSync(join(dir, decoy), 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  // An EXPANSION has no name this hook can read, so it is refused whatever the file holds.
+  // Both directions are pinned: if the clean case ever publishes, the guard has started
+  // resolving expansions and the header's documented limits are wrong.
+  it.each([
+    ['planted', true],
+    ['clean', false],
+  ])('REFUSES a continued arithmetic expansion as a path (%s)', (_label, planted) => {
+    const command = `gh pr create --title t ${FLAG} $\\\n((1+1)).md`;
+    expect(withFiles('2.md', '$((1+1)).md', planted, command)).toBe(2);
+  });
+
+  it('CONTROL: the same expansion without a continuation is refused too', () => {
+    const command = `gh pr create --title t ${FLAG} $((1+1)).md`;
+    expect(withFiles('2.md', '$((1+1)).md', true, command)).toBe(2);
+  });
+
+  // QUOTING, where the word IS readable and refusing it is the cry-wolf cost.
+  it.each([
+    ['ANSI-C', `gh pr create --title t ${FLAG} $\\\n${SQ}f.md${SQ}`],
+    ['locale', `gh pr create --title t ${FLAG} $\\\n"f.md"`],
+  ])('reads the file behind a continued %s quoted run, both ways', (_label, command) => {
+    expect(withFiles('f.md', null, true, command)).toBe(2);
+    expect(withFiles('f.md', null, false, command)).toBe(0);
+  });
+
+  it('CONTROL: the same quoting without a continuation already worked', () => {
+    const command = `gh pr create --title t ${FLAG} $${SQ}f.md${SQ}`;
+    expect(withFiles('f.md', null, true, command)).toBe(2);
+    expect(withFiles('f.md', null, false, command)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A REFUTATION RE-MEASURED RATHER THAN CITED.
+//
+// "Truncates the gh invocation on a newline-spanning double-quoted substitution" was
+// measured two rounds ago as NOT reproducing -- bash makes it ONE argument (`printf`
+// prints `[--title][a<newline>b][--tail][f.md]`) and the content flag after it is read.
+// It was filed again, and the tokenizer has changed twice since, so it is measured again
+// rather than answered from the earlier verdict: a refutation decays exactly like a
+// measurement. It still does not reproduce, and is pinned here in both directions.
+// ---------------------------------------------------------------------------
+describe('a newline inside a double-quoted substitution', () => {
+  const PLANTED = `sb_secret_${'Td7Yu1Io5Pa9Sf3Gh7Jk1Lz5Xc9Vb3Nm7Qw1Er5R'}`;
+  const FLAG = `--body${'-'}file`;
+
+  const withFile = (planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-nlsub-'));
+    writeFileSync(join(dir, 'f.md'), planted ? `${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['spanning a newline', `gh pr create --title "$(echo a\necho b)" ${FLAG} f.md`],
+    ['on one line', `gh pr create --title "$(echo a)" ${FLAG} f.md`],
+  ])('still reads the content flag after a substitution %s', (_label, command) => {
+    expect(withFile(true, command)).toBe(2);
+    expect(withFile(false, command)).toBe(0);
+  });
+});

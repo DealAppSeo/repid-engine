@@ -1386,11 +1386,20 @@ function shellWord(token) {
   let ansiC = false;
   for (let i = 0; i < token.length; i += 1) {
     const ch = token[i];
-    if (q === null && ch === '$' && (token[i + 1] === "'" || token[i + 1] === '"')) {
+    // The quote may be a continuation away: bash deletes the pair, so a dollar, a
+    // backslash-newline and then a quoted run is still ANSI-C or locale quoting and the
+    // word is its contents -- `printf` prints `[--title][a b]`. Reading the raw next byte
+    // met the backslash, the run was never opened as quoting, and the word kept a literal
+    // dollar: a CLEAN publish was REFUSED in both quote styles [MEASURED 2027-01-01, filed
+    // by review]. THIRD dollar lookahead in this one function to need the rule, after the
+    // two fixed one commit ago -- the house defect inside the fix for its own previous
+    // instance, so all three go through `skipContinuations` now.
+    const quoteAt = skipContinuations(token, i + 1);
+    if (q === null && ch === '$' && (token[quoteAt] === "'" || token[quoteAt] === '"')) {
       if (bareStart === null) bareStart = false;
-      q = token[i + 1];
+      q = token[quoteAt];
       ansiC = q === "'";
-      i += 1;
+      i = quoteAt;
       continue;
     }
     // A LINE CONTINUATION IS REMOVED OUTRIGHT, NOT ESCAPED TO A NEWLINE [MEASURED
@@ -1480,8 +1489,13 @@ function shellWord(token) {
     //
     // The CUT below keeps `q === null`, because a delimiter inside quotes is part of the
     // name -- measured separately four rounds earlier and unchanged.
+    // Also a continuation away. This is the test that actually MARKS a command
+    // substitution, and the previous commit fixed the two dollar tests below it and not
+    // this one -- so a continued arithmetic expansion was called a plain name, its literal
+    // text resolved, and a clean decoy of exactly that name beside the real file was
+    // scanned while gh published the secret. The plain spelling blocks, which located it.
     if (q !== "'" && ((ch === '`' && i !== token.length - 1)
-        || (ch === '$' && token[i + 1] === '('))) hasSubst = true;
+        || (ch === '$' && token[skipContinuations(token, i + 1)] === '('))) hasSubst = true;
     // A PARAMETER EXPANSION IS AN EXPANSION TOO, AND ONLY COMMAND SUBSTITUTION WAS MARKED
     // [MEASURED 2027-01-01]. bash resolves these at run time, so the word has no name a
     // scanner can read: the PID, a named variable, a braced one, a positional and the
