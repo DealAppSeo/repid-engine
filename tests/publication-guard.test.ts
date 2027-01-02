@@ -5705,3 +5705,99 @@ describe('an option terminator that is not this command\'s terminator', () => {
     expect(go(`gh pr list ${DASH} foo && gh gist create -secret.md`, true)).toBe(0);
   });
 });
+
+describe('a shell operator glued to a stdin flag', () => {
+  // Filed by review 73. bash splits at the operator, so gh receives a bare `--json` --
+  // `printf` prints [--json] -- while this tokenizer splits on whitespace alone, so the
+  // lookahead `(?=$|[=\s"'])` met `;` and matched nothing. PRE-EXISTING: main fails these too.
+  // 4/12 to 7/12 on the round's probe; the other five shapes are the OPEN GAP recorded below.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  const withFiles = (command: string): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-glued-'));
+    try {
+      for (const name of ['x.txt', 'wf.yml', 'cool.txt']) {
+        writeFileSync(join(dir, name), `x\n\n${PLANTED}\n`);
+      }
+      // A control names this on the command line, so it must be CLEAN: planting the value in
+      // it made the guard refuse CORRECTLY and a first probe read that as a false block.
+      writeFileSync(join(dir, 'clean.txt'), 'nothing of interest\n');
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a semicolon', `echo secret | gh workflow run wf.yml --json;cat`],
+    ['an and-and', `echo secret | gh workflow run wf.yml --json&&cat`],
+    ['a pipe', `echo secret | gh workflow run wf.yml --json|cat`],
+  ])('refuses a stdin flag with %s glued to it', (_label, command) => {
+    expect(withFiles(command)).toBe(2);
+  });
+
+  it('CONTROL: a QUOTED operator stays part of the value, so it is not the flag', () => {
+    // THE ASSERTION THAT DECIDES THE FIX'S SHAPE. bash hands gh the single argument
+    // `--json;x`, which is not the flag, so nothing is read from stdin and 0 is right.
+    // Widening the lookahead to accept an operator character outright would refuse this;
+    // cutting the word at its first BARE delimiter, which `shellWord` already does for the
+    // path readers, keeps both cases correct.
+    expect(withFiles(`gh workflow run wf.yml "--json;x"`)).toBe(0);
+  });
+
+  it('CONTROL: the short flag with a glued operator already refused', () => {
+    // Green before this change too: the short pattern anchors at the token's start, so what
+    // follows the letter never mattered. Labelled rather than counted.
+    expect(withFiles(`echo secret | gh gist create -f x.txt;cat`)).toBe(2);
+  });
+});
+
+describe('KNOWN GAP: the gist verb reads stdin with no filename argument', () => {
+  // REPRODUCING AND DELIBERATELY NOT CLOSED IN THIS COMMIT [MEASURED 2027-01-02, gh 2.89.0].
+  // Filed by review 73, and confirmed from cli/cli's own argument validator --
+  //     if len(args) > 0 { return nil }
+  //     if opts.IO.IsStdinTTY() { return FlagErrorf("no filenames passed and nothing on STDIN") }
+  // -- plus the help's own last example, a pipe into the bare verb. So piped content with no
+  // positional publishes with nothing scanned. These assertions pin the CURRENT behaviour,
+  // which is exit 0: they are a RECORDED GAP, not a pass. If one starts returning 2, the gap
+  // has been closed and this block should become the refusal assertions it is standing in for.
+  //
+  // I recorded this NOT_CHECKED one round earlier after reading the help's prose and its flag
+  // list and stopping before its EXAMPLES, and said settling it would need a real gist
+  // published. It needed eleven more lines of the same help output. *Read a help page's
+  // examples before calling its prose exhaustive.*
+  //
+  // WHY NOT CLOSED HERE. A refusal keyed on "this verb, and no positional follows" was
+  // written and measured: it closes all five shapes (4/12 to 9/12 alone, 12/12 beside the
+  // glued fix) and breaks FOUR existing assertions, of which one is a genuine FALSE BLOCK --
+  // `gh gist list new` publishes nothing, yet `ghSubcommands` records the trailing word as a
+  // create candidate and there is no competing `list` entry to outrank it, because that walk
+  // only records PUBLISHING verbs. The other three flip behaviour the header documents: a
+  // dash-named positional that KNOWN LIMIT 4 says is skipped, and two expansion-verb rows.
+  // Over-detecting is free at the GATE and is not free in a reader that acts on it, which is
+  // this file's own rule met from the acting side. Closing it needs the gate to distinguish a
+  // real verb from a word that merely spells one, which is a change to `ghSubcommands` and
+  // its callers rather than to this reader -- and that is the owner's call, not a quiet edit
+  // to the four assertions standing in its way (rule 9: fix the input, never the checker).
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+
+  const withFiles = (command: string): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-baregist-'));
+    try {
+      writeFileSync(join(dir, 'cool.txt'), `x\n\n${PLANTED}\n`);
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['piped into the bare verb', `echo secret | gh gist create`],
+    ["the CLI's own piped example", `cat cool.txt | gh gist create`],
+    ['with only a description', `echo secret | gh gist create -d note`],
+    ['with only the public flag', `echo secret | gh gist create -p`],
+    ['through the documented alias', `echo secret | gh gist new`],
+  ])('RECORDED GAP, currently allowed: gist stdin %s', (_label, command) => {
+    expect(withFiles(command)).toBe(0);
+  });
+});

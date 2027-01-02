@@ -2619,7 +2619,14 @@ function gatherText(cmd) {
     // unscoped and the false block is recorded as a cost with a pinned test, which is this
     // file's documented fail-CLOSED direction -- a leak traded for a refusal is the wrong
     // way round here, and a file named `-f` is pathological where a chained gh command is not.
+    // AND THE WORD CUT AT ITS FIRST BARE OPERATOR, because bash splits there and this
+    // tokenizer splits on whitespace alone [MEASURED 2027-01-02]. `gh workflow run wf.yml
+    // --json;cat` reaches gh as a bare `--json` -- printf prints [--json] -- while the token
+    // here is `--json;cat`, whose next character defeats the lookahead. `shellWord().cut`
+    // already answers exactly this question for the path readers, and it keeps a QUOTED `;`
+    // as part of the value, so `"--json;x"` is still the single argument bash makes of it.
     const hit = unqToks.some((u, i) => long.test(u) || long.test(toks[i] ?? u)
+      || long.test(shellWord(toks[i] ?? u).cut)
       || (short !== null && short.test(u)));
     if (hit) notes.push(`${label} come from standard input, which this hook cannot read`);
   }

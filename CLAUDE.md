@@ -2228,6 +2228,52 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   prose in a heredoc armed the gate and a reader resolved a repo file holding real values.
 >   Counting a correct fail-CLOSED refusal as cry-wolf would inflate that number in the
 >   direction that merely sounds self-critical. 763 guard tests.
+>   **I READ A HELP PAGE'S PROSE AND ITS FLAGS AND STOPPED BEFORE ITS EXAMPLES, THEN CALLED
+>   THE QUESTION UNANSWERABLE** [MEASURED 2027-01-02, gh 2.89.0, both filed by review 73].
+>   Asked whether the gist verb reads stdin with NO filename argument, I read the help's
+>   opening sentence -- *"pass `-` as filename to read from standard input"* -- took it as
+>   exclusive, recorded **NOT_CHECKED**, and said in a PR comment that settling it would mean
+>   publishing a real gist to the account. The help answers it eleven lines below where I cut
+>   the output: its last example is a pipe into the bare verb, and cli/cli's own validator
+>   returns nil for no args unless stdin is a TTY. **It needed more `head`, not a publish.**
+>   The tenth false claim this branch's own prose has carried, and the ninth caught by
+>   something other than me. *Read a help page's EXAMPLES before calling its prose
+>   exhaustive* -- "enumerate the tool, not the report" is recorded four times above and every
+>   one of those passes grepped flags and subcommands, never examples.
+>   **The second finding is the separator mistake again, and `shellWord` already had the
+>   rule.** bash splits at an operator glued to a flag, so `--json;cat` reaches gh as a bare
+>   `--json` (printf prints it), while this tokenizer splits on whitespace alone and the
+>   lookahead met `;`. `shellWord().cut` cuts at the first BARE delimiter and keeps a QUOTED
+>   `;` inside the value, so `"--json;x"` stays the single argument bash makes of it -- that
+>   control is what decides the fix, because widening the lookahead to accept an operator
+>   character outright would refuse it. PRE-EXISTING; main fails it too.
+>   **THE HALVES ARE STRICTLY DISJOINT, AND ONLY ONE SHIPPED.** Glued alone 7/12, the
+>   bare-gist refusal alone 9/12, together 12/12 with 0 fail-opens and 0 false blocks -- 3 and
+>   5, no overlap, the fourth time that answer has come up here. **The bare-gist half is
+>   RECORDED AS AN OPEN GAP rather than landed**, because the existing suite caught it
+>   breaking four assertions, one of them a genuine FALSE BLOCK: `gh gist list new` publishes
+>   nothing, yet `ghSubcommands` records that trailing word as a create candidate and there is
+>   no competing `list` entry to outrank it, since that walk records only PUBLISHING verbs.
+>   The other three flip documented behaviour -- a dash-named positional KNOWN LIMIT 4 says is
+>   skipped, and two expansion-verb rows. **Over-detecting is free at the GATE and is not free
+>   in a reader that acts on it**, which is this file's own rule met from the acting side for
+>   the first time: every earlier instance was a reader that did too little. Closing it means
+>   teaching the gate to tell a real verb from a word that merely spells one, which is a
+>   change to `ghSubcommands` and its four callers, not to this reader -- the owner's call,
+>   not a quiet edit to the four assertions standing in its way (rule 9).
+>   **The first attempt located the verb with a literal scan and broke TEN assertions in their
+>   CLEAN direction**, because a verb supplied by an expansion matches no literal, leaving the
+>   loop unrun and `positional` false. Re-keying it on `verbAt`, the index the gate already
+>   computed, took it to four. Both readings came from the regression suite rather than from
+>   any probe of mine -- *the test written for a past round is the only instrument that
+>   measures a fix you did not think to probe*, for the second time on this file.
+>   **The recorded gap is pinned as exit 0 and labelled a GAP, not a pass**, so if a row ever
+>   returns 2 the block becomes the refusal assertions it stands in for. An unpinned gap is how
+>   this file has twice lost coverage quietly.
+>   Red-first **3 of 10** new assertions, matching the probe's three glued shapes exactly; the
+>   other 7 are controls and gap pins, a count taken rather than assumed. The guard refused its
+>   own author twice more, both the prose class -- `gh gist create` written in a probe armed the
+>   gate and a reader resolved a repo file holding real values. 773 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If
