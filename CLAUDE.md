@@ -2336,6 +2336,31 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   Red-first **5 of 7** new assertions by name -- the four shapes and the cost, which moved in
 >   one direction and so discriminates; the gap pin and the control stay green. The guard
 >   refused its own author a **fourteenth** time, prose again. 786 guard tests.
+>   **AN EXPANSION IS NOT A DELIMITER, AND THE CUT STOPPED AT DELIMITERS** [MEASURED
+>   2027-01-02, filed by review 75 against the commit that added the cut]. bash joins a
+>   word's runs, so an EMPTY expansion glued to a stdin flag yields exactly the flag --
+>   `printf` prints it for the bare, braced, substituted, backticked and PID spellings alike
+>   -- while a NON-empty one yields a word that is not the flag at all. The value decides,
+>   and no scanner that declines to run the command can read it, so this is an EXPANSION and
+>   not a spelling: the documented direction is fail CLOSED, as it already is for a content
+>   path holding one. 3/8 before, main 1/8, 8/8 after.
+>   **THE HOUSE DEFECT IN THE FIX FOR ITS OWN PREVIOUS INSTANCE, FOR THE SEVENTH TIME, AND
+>   TWO COMMITS RUNNING.** The commit before taught this reader that a bare OPERATOR ends the
+>   flag; an expansion is not a delimiter, so `cut` never reached it. The round before that
+>   was the same shape one reader along. *A rule about what ends a word is not a rule about
+>   what a word CONTAINS* -- and the reviewer filed it against the very lines that fix added.
+>   **The SHORT spelling already behaved correctly, and that is coverage by accident.** It
+>   anchors at the token's start, so what follows the letter never mattered -- the same
+>   reason this file records for an earlier round, and the same reason it is labelled a
+>   control rather than counted. A guard whose two spellings differ for no stated reason is
+>   one change away from losing the accidental half.
+>   **KNOWN COST pinned, not implied:** a NON-empty glued expansion is refused too, though
+>   the CLI would receive an unknown flag and read nothing from standard input, so that
+>   command publishes nothing. Telling it from the empty case means evaluating the
+>   expansion, which this hook never does. A literal suffix with no expansion stays allowed,
+>   and a control pins that, so the fix cannot decay into a blanket prefix match.
+>   Red-first **6 of 8** new assertions by name -- the five shapes and the cost; both
+>   controls green. 794 guard tests.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

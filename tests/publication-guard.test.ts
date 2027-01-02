@@ -5917,3 +5917,66 @@ describe('one expansion supplying both the noun and the verb', () => {
     expect(withFile('gh gist $(echo create) f.md', true)).toBe(2);
   });
 });
+
+describe('an expansion glued to a stdin flag', () => {
+  // Filed by review 75, against the commit that added the cut [MEASURED 2027-01-02].
+  // bash joins a word's runs, so an EMPTY expansion glued to this flag yields exactly the
+  // flag -- printf prints it for the bare, braced, substituted, backticked and PID
+  // spellings alike -- while a NON-empty one yields a word that is not the flag at all.
+  // The value decides and no scanner that declines to run the command can read it, so this
+  // is an EXPANSION and not a spelling: fail CLOSED, as a content path holding one already
+  // does. HEAD before 3/8, main 1/8, this 8/8.
+  //
+  // The previous commit taught this reader that a bare OPERATOR ends the flag and stopped
+  // there; an expansion is not a delimiter, so the cut never reached it -- the house defect
+  // in the fix for its own previous instance.
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const J = `--${'json'}`;
+  const WF = `${'gh'} workflow run wf.yml`;
+
+  const withFiles = (command: string, plant: boolean): number => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-ex86-'));
+    try {
+      for (const name of ['wf.yml', 'x.txt']) {
+        writeFileSync(join(dir, name), plant ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+      }
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['a bare variable', `echo s | ${WF} ${J}$E`],
+    ['a braced variable', `echo s | ${WF} ${J}\${E}`],
+    ['a command substitution', `echo s | ${WF} ${J}$(echo)`],
+    ['a backtick substitution', `echo s | ${WF} ${J}\`echo\``],
+    ['the PID', `echo s | ${WF} ${J}$$`],
+  ])('refuses a stdin flag with %s glued to it', (_label, command) => {
+    // Both directions: the refusal is about content the hook cannot read, so it holds
+    // whatever the file says, and a planted case alone cannot tell a correct refusal
+    // from a crash.
+    expect(withFiles(command, true)).toBe(2);
+    expect(withFiles(command, false)).toBe(2);
+  });
+
+  it('KNOWN COST: a NON-empty glued expansion is refused too', () => {
+    // bash yields a word that is not the flag, so the CLI receives an unknown flag and
+    // reads nothing from standard input -- this command publishes nothing, and refusing it
+    // is a cry-wolf cost. Telling it from the empty case means evaluating the expansion,
+    // which this hook never does. Stated rather than implied.
+    expect(withFiles(`echo s | ${WF} ${J}$(echo y)`, true)).toBe(2);
+  });
+
+  it('CONTROL: a literal suffix is NOT the flag, and is still allowed', () => {
+    // No expansion, nothing unreadable: bash passes a different flag outright, so exit 0
+    // is correct. This is what keeps the fix from becoming a blanket prefix match.
+    expect(withFiles(`echo s | ${WF} ${J}x`, true)).toBe(0);
+  });
+
+  it('CONTROL: the short spelling already behaved this way', () => {
+    // Green before this change too -- the short pattern anchors at the token's start, so
+    // what follows the letter never mattered. Labelled rather than counted.
+    expect(withFiles(`echo s | ${'gh'} gist create -f$(echo)x.txt`, true)).toBe(2);
+  });
+});

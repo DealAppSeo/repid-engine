@@ -2636,7 +2636,26 @@ function gatherText(cmd) {
     ['gist', 'create', 'filename', 'gist file'],
   ]) {
     if (!named.some((c) => c.noun === noun && c.verb === verb)) continue;
-    const long = new RegExp(`(?<=^|[\\s"'])--${flag}(?=$|[=\\s"'])`);
+    // AN EXPANSION GLUED TO THE FLAG ENDS IT TOO, AND ITS VALUE DECIDES [MEASURED
+    // 2027-01-02, filed by review 75 against the commit that added the cut]. bash joins a
+    // word's runs, so an EMPTY expansion glued to this flag yields exactly the flag --
+    // printf prints it for the bare, braced and substituted spellings alike -- while a
+    // non-empty one yields a word that is not the flag at all. The value decides, and no
+    // scanner that declines to run the command can read it, so this is an EXPANSION and not
+    // a spelling: the documented direction is fail CLOSED, as it already is for a content
+    // path holding one.
+    //
+    // The previous commit taught this reader that a bare OPERATOR ends the flag and stopped
+    // there; an expansion is not a delimiter, so the cut never reached it -- this file's
+    // house defect, in the fix for its own previous instance, measured at 5 fail-opens.
+    // PRE-EXISTING in the same shape on main, which fails 7 of these 8.
+    //
+    // KNOWN COST, stated rather than implied: a NON-empty glued expansion is refused too,
+    // though the CLI would receive an unknown flag and read nothing from standard input.
+    // Telling the two apart means evaluating the expansion, which this hook never does.
+    // The SHORT spelling already behaved this way -- it anchors at the token's start, so
+    // what follows the letter never mattered -- and a control pins that it still does.
+    const long = new RegExp(`(?<=^|[\\s"'])--${flag}(?=$|[=\\s"'$\`])`);
     // THE DECODED WORD, NOT THE RAW ONE. `toks` and `rawTokens` are both tokenize(cmd) here,
     // so the first version of this loop read the raw array twice and never saw `unqToks`,
     // built two lines above -- this file's house defect, in the reader added to fix the last
