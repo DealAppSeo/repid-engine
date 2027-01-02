@@ -2028,6 +2028,52 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   and a temp-directory name, and this round's probe confirmed present in the before-file.
 >   Red-first 4 of 10 new assertions, by name; the other 6 are controls and pins. 696 guard
 >   tests.
+>   **A FLAG CAN MEAN "THE CONTENT IS ON STDIN", AND THE PATH-SHAPED NAMES DO NOT COVER IT**
+>   [MEASURED 2027-01-02, gh 2.89.0; one row filed by review 68, two found by enumerating the
+>   CLI]. `STDIN_NAMES` holds `-`, `/dev/stdin` and siblings -- names that arrive where a PATH
+>   is expected. `gh workflow run --json` reads its inputs from STDIN (gh's own help, and its
+>   own example pipes into it) and `gh gist create -f` exists only to NAME stdin content, so
+>   neither reached that refusal: the gate armed, no reader found a name, and the hook exited
+>   0 on content it cannot see -- **the same unscannable content refused as `-` and allowed as
+>   `--json`**. PRE-EXISTING, main identical, 8/16 before and 16/16 after.
+>   **THE ENUMERATION FOUND TWO SHAPES NO REVIEW HAS NAMED, AND THIS TIME THE QUESTION IS
+>   WRITTEN DOWN.** Three earlier enumerations here recorded a conclusion and not their
+>   question, and each was narrower than it read; the question asked was "across every gh noun
+>   and verb, which FLAGS read their value from standard input?", matched on the help text
+>   saying STDIN on a flag line, with `gh workflow run --json` as the positive control. It
+>   returned `gh agent-task create -F, --from-file`, whose NOUN was absent from the publishing
+>   table entirely -- so the gate never armed and no reader ran, and the INLINE spelling is the
+>   proof, since text on the command line is scanned the moment it arms. `secret set -b`,
+>   `variable set -b` and `auth login --with-token` are deliberately excluded and pinned.
+>   **THE PARTS DECOMPOSE A FOURTH WAY.** The noun alone scores 10/16; the content-flag entry
+>   alone is a **PURE NO-OP** at 8/16, because no reader runs until the noun is known; the two
+>   together 12/16; and the stdin refusal is independent at 12/16 alone. So one part depends on
+>   another AND a third is strictly disjoint, in one change -- *run each half* has now returned
+>   both, neither, one-depends-on-the-other, strictly disjoint (three times), one half pure
+>   surface area, and now a mixture of the last two at once.
+>   **AND THE FIRST ATTEMPT CRASHED, WHICH READS EXACTLY LIKE A BLOCK.** It named `raw`, which
+>   in that function is `rawTokens`, so the guard's own fail-CLOSED handler refused every
+>   command whose noun reached the new loop -- scoring **14/16 with the four planted cases
+>   "blocking"**. Only the two CLEAN controls told the difference, for the third time on this
+>   file: pair every planted case with a clean one.
+>   **A CLAIM I WROTE IN THE FIX'S OWN COMMENT WAS FALSE, IN THE FLATTERING DIRECTION.** It
+>   said unscoping the refusal "turns these three red and nothing else", naming the `--json`
+>   read controls. Measured by deleting the scope: **16** tests go red and those three are NOT
+>   among them -- `gh pr list` never arms the gate, so they exit 0 before this function runs
+>   and pass with the scope or without it. They pin the GATE, and are now labelled as that
+>   rather than left reading as evidence for a scope they never exercise; what the scope
+>   actually protects is the `gh api` field and method-value suite. **A claim about what a
+>   control measures is a claim like any other**, and this one was wrong in the direction that
+>   survives unchecked.
+>   **The noun pin went red for the FOURTH time and was updated the same way**, with the reason
+>   beside it -- and it turned out to exist TWICE under one name, a duplicate that survived the
+>   merge of main #1670. Both copies are updated and neither deleted, because removing an
+>   assertion is the one move this file's history warns against; the duplication is reported
+>   rather than resolved silently.
+>   Sweep: 86 probes before and after, whole outputs diffed entire, only this round's rows plus
+>   an older probe's `workflow run --json` line flipping from allow to refuse -- coverage
+>   reaching past its own case list. Red-first 8 of 16 new assertions, by name; the other 8 are
+>   controls. 712 guard tests, full suite 15,409 passed and 0 failures.
 >
 > The code is Apache-2.0 (`LICENSE`, `package.json`): neither private by access nor proprietary by
 > licence. This line said "proprietary by licence" until 2026-10-23; `LICENSE` contradicted it. If

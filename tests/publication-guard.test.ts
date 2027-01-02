@@ -2213,7 +2213,15 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
       // takes `-d, --description`, and `gh workflow run` takes `-F` respecting @file --
       // so the merged table is nine and this pin is updated deliberately, with the reason,
       // rather than relaxed.
+      // 2027-01-02, RED FOR THE FOURTH TIME AND UPDATED THE SAME WAY: `agent-task` was
+      // added after enumerating every gh noun and verb for flags that read standard input.
+      // `gh agent-task create [<task description>] -F, --from-file file` publishes a task
+      // description and the noun was absent, so the gate never armed and no reader ran --
+      // measured, with the INLINE spelling as the proof, since text on the command line is
+      // scanned the moment the gate arms. Verified against `gh agent-task create --help` at
+      // gh 2.89.0, which is the question this pin exists to force.
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
+        'agent-task',
         'api',
         'gist',
         'issue',
@@ -2310,7 +2318,15 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
       // subcommand says its short field flag respects @ syntax, and workflow inputs are
       // shown on the run, so a dispatch publishes. This pin went red on purpose: a pin
       // going red says the structure MOVED, so it is updated with the reason beside it.
+      // 2027-01-02, RED FOR THE FOURTH TIME AND UPDATED THE SAME WAY: `agent-task` was
+      // added after enumerating every gh noun and verb for flags that read standard input.
+      // `gh agent-task create [<task description>] -F, --from-file file` publishes a task
+      // description and the noun was absent, so the gate never armed and no reader ran --
+      // measured, with the INLINE spelling as the proof, since text on the command line is
+      // scanned the moment the gate arms. Verified against `gh agent-task create --help` at
+      // gh 2.89.0, which is the question this pin exists to force.
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
+        'agent-task',
         'api',
         'gist',
         'issue',
@@ -5295,5 +5311,129 @@ describe('an operator inside a spaced arithmetic expansion', () => {
     const cmd = `gh pr create --title t ${BODY_FILE} a9].md`;
     expect(withFile('a9].md', true, cmd)).toBe(2);
     expect(withFile('a9].md', false, cmd)).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// A FLAG CAN MEAN "THE CONTENT IS ON STDIN", AND A NOUN THE GATE NEVER KNEW [MEASURED
+// 2027-01-02, gh 2.89.0; the `workflow run --json` row filed by review 68, the other two
+// found by enumerating the CLI].
+//
+// THE QUESTION ASKED, written down, because three earlier enumerations here recorded a
+// conclusion and not their question and each was narrower than it read:
+//   "Across every gh noun and verb, which FLAGS read their value from standard input?"
+// matched on the help text saying STDIN or "standard input" on a flag line, never on a
+// flag-name guess, with `gh workflow run --json` as the positive control. It returned:
+//
+//   workflow run --json        inputs read as JSON via STDIN, shown on the run   (reported)
+//   agent-task create -F       "Read task description from file" -- and the NOUN was absent
+//                              from the publishing table, so the gate never armed
+//   gist create -f/--filename  names the stdin content being published
+//   secret set -b / variable set -b   deliberately excluded and pinned below
+//   auth login --with-token    a credential INPUT, not a publication
+//
+// STDIN_NAMES holds PATH-shaped names, so a FLAG that reads stdin reached no refusal: the
+// same unscannable content refused as `-` and allowed as `--json`. 8/16 before, on main
+// identically -- PRE-EXISTING -- and 16/16 after.
+//
+// THE PARTS DO NOT DECOMPOSE THE WAY THE EARLIER ROUNDS DID: the noun alone scores 10/16,
+// the flag alone is a PURE NO-OP at 8/16 (no reader runs until the noun is known), the two
+// together 12/16, and the stdin refusal is independent at 12/16 alone. So one part depends
+// on another AND a third is strictly disjoint, in one change.
+//
+// AND THE FIRST ATTEMPT CRASHED, WHICH READS EXACTLY LIKE A BLOCK: it named `raw`, which in
+// this function is `rawTokens`, so the guard's own fail-CLOSED handler refused every command
+// whose noun reached the new loop -- scoring 14/16 with the four planted cases "blocking".
+// Only the two CLEAN controls below told the difference. Third time on this file.
+// ---------------------------------------------------------------------------
+describe('a flag that means the content is on standard input', () => {
+  const PLANTED = `sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+  const FROM_FILE = `--from${'-'}file`;
+  const BODY_FILE = `--body${'-'}file`;
+
+  const withFile = (name: string, planted: boolean, command: string) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pg-stdinflag-'));
+    writeFileSync(join(dir, name), planted ? `x\n\n${PLANTED}\n` : 'nothing of interest\n');
+    try {
+      return runIn(dir, command).code;
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  it.each([
+    ['workflow inputs piped in', `echo x | gh workflow run wf.yml --json`],
+    ['the flag before the file', `gh workflow run --json wf.yml`],
+    ['a gist named for stdin, short', `cat x | gh gist create -f n.md`],
+    ['a gist named for stdin, long', `gh gist create --filename n.md`],
+  ])('refuses %s rather than publishing content it cannot read', (_label, command) => {
+    // Fail-CLOSED in BOTH directions: the content is on stdin either way, so the clean
+    // file is refused too. The clean assertion is also what distinguishes a real refusal
+    // from the guard crashing, which the first attempt at this fix did.
+    expect(withFile('s.md', true, command)).toBe(2);
+    expect(withFile('s.md', false, command)).toBe(2);
+  });
+
+  it.each([
+    ['the long spelling', `gh agent-task create ${FROM_FILE} t1.md`, 't1.md'],
+    ['the short spelling', `gh agent-task create -F t2.md`, 't2.md'],
+  ])('reads an agent-task description from a file, %s', (_label, command, name) => {
+    expect(withFile(name, true, command)).toBe(2);
+    expect(withFile(name, false, command)).toBe(0);
+  });
+
+  it('scans an inline agent-task description, which proves the gap was the gate', () => {
+    // Inline text is in the command, which is scanned the moment the gate arms -- so exit 0
+    // before this fix meant the gate never armed at all, the widest failure available here.
+    expect(withFile('t3.md', false, `gh agent-task create "see ${PLANTED}"`)).toBe(2);
+  });
+
+  it('refuses an agent-task description read from standard input', () => {
+    expect(withFile('t4.md', true, `gh agent-task create ${FROM_FILE} -`)).toBe(2);
+  });
+
+  it.each([
+    ['pr list', `gh pr list --json number`],
+    ['issue list', `gh issue list --json title,body`],
+    ['run list', `gh run list --json conclusion`],
+  ])('CONTROL: --json on %s is an output format, not stdin content', (_label, command) => {
+    // gh documents `--json fields` as "Output JSON with the specified fields" on every
+    // other verb -- the same trap as `-a` being `--assignee` on `gh pr create`.
+    //
+    // THESE THREE DO NOT MEASURE THE SCOPE, AND A COMMENT HERE CLAIMED THEY DID [CORRECTED
+    // 2027-01-02 by running it]. `gh pr list` is not a publishing command, so the GATE
+    // already exits 0 before `gatherText` is reached: these pass with the refusal scoped or
+    // unscoped. They pin the gate, which is worth pinning, and they are labelled as that
+    // rather than left reading as evidence for a scope they never exercise.
+    //
+    // What the scope actually protects, measured by deleting it: 16 tests go red, chiefly
+    // the `gh api` field and method-value suite and `gist edit`, because those commands DO
+    // arm the gate and carry `-f`/`-F`/`--json`-shaped tokens. So the scope is load-bearing
+    // for far more than this comment first claimed -- wrong in the flattering direction,
+    // which is the one that survives unchecked.
+    expect(withFile('r.md', false, command)).toBe(0);
+  });
+
+  it.each([
+    ['a secret', `gh secret set NAME -b v`],
+    ['a variable', `gh variable set NAME -b v`],
+  ])('CONTROL: %s reading stdin is still not a publication', (_label, command) => {
+    // Both read stdin when -b is absent, and both are deliberately excluded: refusing a
+    // secret write would block the correct remedy for a leaked key.
+    expect(withFile('k.md', false, command)).toBe(0);
+  });
+
+  it.each([
+    ['a gist with a real positional', `gh gist create g1.md`, 'g1.md'],
+    ['a pr with a body file', `gh pr create --title t ${BODY_FILE} g2.md`, 'g2.md'],
+  ])('CONTROL: %s is still scanned, not refused', (_label, command, name) => {
+    // These two are what caught the crash: both reach the new loop's noun check, so a guard
+    // that throws there refuses them while every planted case still looks like a block.
+    expect(withFile(name, true, command)).toBe(2);
+    expect(withFile(name, false, command)).toBe(0);
+  });
+
+  it('CONTROL: a workflow run with no stdin flag publishes only what is on the line', () => {
+    expect(withFile('w.md', false, `gh workflow run wf.yml -f k=v`)).toBe(0);
   });
 });

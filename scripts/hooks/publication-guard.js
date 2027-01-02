@@ -654,6 +654,13 @@ const PUBLISHING_SUBCOMMANDS = {
   // here and this branch failed BOTH open. The union matrix is what found it -- the other
   // direction of the same check showed main failing 19 of this branch's 66 probes.
   workflow: ['run'],
+  // ENUMERATED FROM gh 2.89.0, NOT FROM A REPORT [MEASURED 2027-01-02]. Asking every noun
+  // and verb which FLAGS read standard input turned this up, and no review has named it:
+  // `gh agent-task create [<task description>]` publishes a description, and takes it from
+  // a file with `-F, --from-file`. The noun was absent here, so the gate never armed and NO
+  // reader ran -- and the INLINE spelling proves the gap was the gate, since text on the
+  // command line is scanned the moment it arms. PRE-EXISTING: main is identical.
+  'agent-task': ['create'],
   api: [],
 };
 
@@ -1436,7 +1443,7 @@ function resolveCandidate(raw) {
  * deliberately a list of flags rather than "any argument ending in .md", which would
  * read files the command never publishes.
  */
-const BODY_FILE_FLAGS = ['--body-file', '--notes-file'];
+const BODY_FILE_FLAGS = ['--body-file', '--notes-file', '--from-file'];
 
 /**
  * WHICH NAME THE SHELL ACTUALLY HANDED TO `gh`, for a token that may carry its own quotes.
@@ -2551,6 +2558,39 @@ function gatherText(cmd) {
   // different meaning elsewhere. Clustered and attached forms come free: the pattern is
   // the one the field reader already uses, lookbehind boundary included, so a quoted
   // flag still reaches the quoted-run filter.
+  // A FLAG CAN MEAN "THE CONTENT IS ON STDIN", AND THE PATH-SHAPED NAMES DO NOT COVER IT
+  // [MEASURED 2027-01-02, gh 2.89.0, filed by review 68 for the first row and found by
+  // enumeration for the second]. STDIN_NAMES holds `-`, `/dev/stdin` and its siblings: names
+  // that arrive where a PATH is expected. These two are FLAGS, so nothing reached that
+  // refusal -- the gate armed, no reader found a name, and the hook exited 0 on content it
+  // cannot see, while the `-` spelling of the same unscannable content refuses. The same
+  // content refused in one spelling and allowed in another is the fail-open direction.
+  //
+  //   gh workflow run <file> --json   "Read workflow inputs as JSON via STDIN" (gh's help,
+  //                                    and its own example pipes into it); inputs are shown
+  //                                    on the run, which is why `workflow run` publishes.
+  //   gh gist create -f, --filename   "a filename to be used when reading from standard
+  //                                    input" -- the flag exists only to name stdin content.
+  //
+  // SCOPED PER VERB, and that is the assertion that decides the design rather than a
+  // preference: `--json` on every other verb is `Output JSON with the specified fields`, so
+  // an unscoped refusal reaches every command that DOES arm the gate: deleting the scope
+  // turns 16 tests red, chiefly the `gh api` field and method-value suite and `gist edit`.
+  // Not `gh pr list --json number`, which a first comment here named and which the GATE
+  // already allows before this function runs -- measured, because a claim about what a
+  // control measures is a claim like any other.
+  for (const [noun, verb, flag, label] of [
+    ['workflow', 'run', 'json', 'workflow inputs'],
+    ['gist', 'create', 'filename', 'gist file'],
+  ]) {
+    if (!named.some((c) => c.noun === noun && c.verb === verb)) continue;
+    const long = new RegExp(`(?<=^|[\\s"'])--${flag}(?=$|[=\\s"'])`);
+    const short = flag === 'filename' ? /(?<=^|[\s"'])-[A-Za-z]*?f(?=$|[=\s"'])/ : null;
+    const hit = toks.some((t, i) => long.test(t) || long.test(rawTokens[i] ?? t)
+      || (short !== null && (short.test(t) || short.test(rawTokens[i] ?? t))));
+    if (hit) notes.push(`${label} come from standard input, which this hook cannot read`);
+  }
+
   if (named.some((c) => c.noun === 'gist' && c.verb === 'edit')) {
     readFlagValue(`(?<=^|[\\s"'])-[A-Za-z]*?a`, 'gist file', '[=\\s]*');
     // pflag gives a cluster's value to the FIRST value-taking flag and consumes a
