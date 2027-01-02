@@ -899,9 +899,20 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
 
   // LIMIT 3 — isApi is decided over the whole command. Splitting on && ; | would itself
   // be shell parsing, which is LIMIT 2 again one level down.
-  it('LIMIT 3: an unquoted chained gh api still mutes the -F reader', () => {
-    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(0);
-    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(0);
+  it('LIMIT 3: a chained gh api mutes the -F reader only when it comes FIRST', () => {
+    // NARROWED 2027-01-02. Both halves are asserted on purpose: the first draft of the
+    // header said this limit had closed, when in fact it had halved, and only probing
+    // both orders showed which half. If the publish-first rows start passing again the
+    // narrowing has been undone; if the api-first rows start blocking, the header is
+    // stale and must lose this limit.
+    expect(run(`gh pr create --title x -F ${secret} && gh api repos/o/r`).code).toBe(2);
+    expect(run(`gh pr create --title x -F ${secret} ; gh api repos/o/r`).code).toBe(2);
+    expect(run(`gh api repos/o/r && gh pr create --title x -F ${secret}`).code).toBe(0);
+    expect(run(`gh api repos/o/r ; gh pr create --title x -F ${secret}`).code).toBe(0);
+    // A leading `gh workflow` does it too — including `gh workflow list`, which publishes
+    // nothing. The header named only `gh api` until this was measured.
+    expect(run(`gh workflow run ci.yml && gh pr create --title x -F ${secret}`).code).toBe(0);
+    expect(run(`gh workflow list ; gh pr create --title x -F ${secret}`).code).toBe(0);
   });
 
   // LIMIT 4 — the one deliberate trade rather than a defeat. A bare token may be a
@@ -916,6 +927,29 @@ describe('KNOWN LIMITS — these pin the HEADER, not the behaviour', () => {
   // The header and this suite must stay in step in BOTH directions: a limit removed
   // from the code without being removed from the header leaves a reader trusting the
   // wrong control, which is the failure this whole section exists to prevent.
+  it.each([
+    ['a backslash escape', String.raw`gh api repos/o/r/issues -X P\\OST -F body=@PLANTED`],
+    ['ANSI-C quoting', String.raw`gh api repos/o/r/issues --method=$'POST' -F body=@PLANTED`],
+    ['adjacent quoted runs', String.raw`gh api repos/o/r/issues "--method"="POST" -F body=@PLANTED`],
+  ])('limit 2 still covers %s in a method value', (_label, template) => {
+    // These assert the HEADER is accurate, not that the behaviour is right. A red here
+    // means a limit CLOSED and the header is now wrong - correct the header, never this
+    // assertion. All three reach gh as a plain POST; the guard exits 0.
+    const planted = join(dir, 'limit2-body.md');
+    writeFileSync(planted, `x\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    expect(run(template.replace('PLANTED', planted)).code).toBe(0);
+  });
+
+  it('and the ORDINARY spellings of those same flags are closed', () => {
+    // The control that makes the rows above a scope statement rather than an excuse.
+    const planted = join(dir, 'limit2-control.md');
+    writeFileSync(planted, `x\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    const AT = '=@';
+    expect(run(`gh api repos/o/r/issues -X POST -F body${AT}${planted}`).code).toBe(2);
+    expect(run(`gh api repos/o/r/issues --method="POST" -F body${AT}${planted}`).code).toBe(2);
+    expect(run(`gh api repos/o/r/issues -Fbody${AT}${planted}`).code).toBe(2);
+  });
+
   it('the header documents exactly these four limits', () => {
     const src = readFileSync(GUARD, 'utf8');
     // The header is a wrapped block comment, so match on the prose with the comment
@@ -1195,14 +1229,388 @@ describe('the ENTRY GATE recognises a command, not a spelling of one', () => {
     });
 
     it('the table is a table, so a new subcommand is a row and not a regex', () => {
+      // Pinned as an EXACT set on purpose, the same argument as this repo's other
+      // ratchets: adding a noun should be a deliberate act with a measurement behind it,
+      // not something that drifts in. When this goes red, the question to answer is
+      // "was that row verified against gh's help?", and then update the list.
       expect(Object.keys(guard.PUBLISHING_SUBCOMMANDS).sort()).toEqual([
         'api',
         'gist',
         'issue',
         'pr',
+        'project',
         'release',
+        'repo',
+        'workflow',
       ]);
       expect(guard.PUBLISHING_SUBCOMMANDS['api']).toEqual([]);
     });
+  });
+});
+
+describe('the gate asks what the command DOES, not how it is spelt', () => {
+  // Added 2027-01-01 after a reviewer probed this very surface and the probe found gaps
+  // in the FIX above, not only in the code it replaced. Each case was ALLOWED by the
+  // first version of the subcommand table.
+  let body: string;
+  beforeAll(() => {
+    body = join(dir, 'gate2-body.md');
+    writeFileSync(body, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+  describe('gh api writes when parameters are added, with no method flag at all', () => {
+    // gh's own help: "The default HTTP request method is GET normally and POST if any
+    // parameters were added", and its worked example is `--input file.json` with no
+    // method. Measured with GH_DEBUG=api, which prints the request line before sending:
+    // no parameters prints `> GET`, `-f note=x` and `--input file` each print `> POST`.
+    it('--input with no method is a publish', () => {
+      expect(run(`gh api repos/o/r/issues --input ${body}`).code).toBe(2);
+    });
+
+    it('a field file with no method is a publish', () => {
+      expect(run(`gh api repos/o/r/issues -F body=@${body}`).code).toBe(2);
+      expect(run(`gh api repos/o/r/issues --field body=@${body}`).code).toBe(2);
+    });
+
+    it('an EXPLICIT read method beats the inference', () => {
+      // `-X GET -f a=b` sends the parameters as a query string. Naming GET is a
+      // statement about the request; inference only applies when nothing was named.
+      expect(guard.apiPublishes('gh api r -X GET -f a=b'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api r --method GET --input f'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api r --method HEAD -f a=b'.split(' '))).toBe(false);
+    });
+
+    it('no parameters and no method is a read', () => {
+      expect(guard.apiPublishes('gh api repos/o/r/pulls'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api repos/o/r/pulls -q .title'.split(' '))).toBe(false);
+      expect(guard.apiPublishes('gh api repos/o/r/pulls -H accept:x'.split(' '))).toBe(false);
+    });
+  });
+
+  describe('gh named by path rather than bare', () => {
+    // Ordinary on a machine where gh is not on PATH; both were ALLOWED before.
+    it.each([
+      ['absolute', `/usr/bin/gh pr create --title x --body-file `],
+      ['relative', `./gh pr create --title x --body-file `],
+    ])('%s path still reaches the gate', (_l, prefix) => {
+      expect(run(`${prefix}${body}`).code).toBe(2);
+    });
+
+    it('a word merely ENDING in gh is not the cli', () => {
+      expect(guard.ghSubcommands('ugh pr create'.split(' '))).toEqual([]);
+      expect(guard.ghSubcommands('highlight pr create'.split(' '))).toEqual([]);
+    });
+  });
+
+  describe('subcommands verified against gh\u2019s own help', () => {
+    it('gh pr merge carries a body into permanent history, and takes a FILE', () => {
+      expect(run(`gh pr merge 1 --squash --body-file ${body}`).code).toBe(2);
+    });
+
+    it.each([
+      ['gh pr close --comment', 'gh pr close 1 --comment'],
+      ['gh issue close --comment', 'gh issue close 1 --comment'],
+      ['gh repo edit --description', 'gh repo edit o/r --description'],
+      ['gh project item-create --body', 'gh project item-create 1 --body'],
+      ['gh pr merge --body', 'gh pr merge 1 --squash --body'],
+    ])('%s publishes its inline text', (_label, prefix) => {
+      const planted = `key sb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}`;
+      expect(run(`${prefix} "${planted}"`).code).toBe(2);
+    });
+
+    it('gh workflow run is a publish; whether its file is READ is pinned below', () => {
+      // This assertion's NAME used to claim the file was read. It was not: the refusal
+      // came from failing closed on `notes=@<path>`, which is not a path. Same exit code,
+      // different evidence. The honest version of that claim, which discriminates on WHY
+      // the guard refused, lives in "a refusal that SCANNED is not the same evidence as
+      // one that failed closed" - and it went red against this commit's parent.
+      expect(run(`gh workflow run ci.yml -F notes=@${body}`).code).toBe(2);
+    });
+
+    it('the same subcommands stay allowed with nothing secret in them', () => {
+      expect(run('gh pr merge 1 --squash').code).toBe(0);
+      expect(run("gh issue close 1 --comment 'fixed in main'").code).toBe(0);
+      expect(run("gh repo edit o/r --description 'a scoring engine'").code).toBe(0);
+      expect(run('gh workflow run ci.yml -f env=staging').code).toBe(0);
+    });
+
+    it('a subcommand verified to take NO body is deliberately absent', () => {
+      // `gh gist rename` and `gh release delete` were checked the same way and carry no
+      // body, notes, comment or description. The table grows on evidence, not on family
+      // resemblance — so these assert the ABSENCE is intentional, not an oversight.
+      expect(guard.PUBLISHING_SUBCOMMANDS['gist']).not.toContain('rename');
+      expect(guard.PUBLISHING_SUBCOMMANDS['release']).not.toContain('delete');
+    });
+
+    it('gh secret set is not a publish, and must not become one', () => {
+      // It sends a value to GitHub ENCRYPTED, which is the opposite of publishing it.
+      // Blocking it would train the operator to bypass the hook, which costs more than
+      // it saves.
+      expect(guard.PUBLISHING_SUBCOMMANDS['secret']).toBeUndefined();
+      expect(guard.isPublishing('gh secret set MY_KEY')).toBe(false);
+    });
+  });
+});
+
+describe('shell quoting inside an attached method value', () => {
+  // From a reviewer's LOW finding on the merged commit that added `--method` support,
+  // measured here before it was acted on: the three reported spellings were ALLOWED while
+  // their unquoted forms were BLOCKED. PRE-EXISTING rather than a regression - the guard
+  // as it stood before the subcommand table allowed `-X"POST"` too.
+  let qbody: string;
+  beforeAll(() => {
+    qbody = join(dir, 'quoted-body.md');
+    writeFileSync(qbody, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+  it.each([
+    ['--method="POST"', '--method="POST"'],
+    ["--method='POST'", "--method='POST'"],
+    ['-X"POST"', '-X"POST"'],
+    ["-X='PATCH'", "-X='PATCH'"],
+    // The shell CONCATENATES, so this really does reach gh as --method=POST. Stripping
+    // only the edge quotes would have left this one open, which is why every quote goes.
+    ['--method=P"OS"T', '--method=P"OS"T'],
+  ])('%s is a publish', (_label, flag) => {
+    expect(run(`gh api repos/o/r/issues ${flag} -F ${'body=@'}${qbody}`).code).toBe(2);
+  });
+
+  it('an explicit QUOTED read method is still a read', () => {
+    // The quote must not turn a GET into a write either: naming GET is a statement about
+    // the request, and it beats the parameter inference whatever quoting it carries.
+    expect(guard.apiPublishes(['gh', 'api', 'r', '--method="GET"', '-f', 'a=b'])).toBe(false);
+    expect(guard.apiPublishes(['gh', 'api', 'r', "-X'GET'", '--input', 'f'])).toBe(false);
+  });
+
+  it('methodValue removes quoting wherever it sits, not only at the edges', () => {
+    expect(guard.methodValue('"POST')).toBe('POST');
+    expect(guard.methodValue("'POST'")).toBe('POST');
+    expect(guard.methodValue('P"OS"T')).toBe('POST');
+    expect(guard.methodValue('POST')).toBe('POST');
+  });
+});
+
+describe('an ATTACHED gh api field flag still names a parameter', () => {
+  // The fourth time the attached-shorthand shape has cost this file something, after
+  // `-dF notes.md` and `-iX POST`. Found while a reviewer probed this same surface, and
+  // measured: gh sends POST for all three (GH_DEBUG=api), so these are ordinary usage.
+  //
+  // The defect was not the spellings. gatherText's `-F` reader already spelt this with an
+  // optional separator and would have read them; the GATE required the token to end at
+  // the letter, so the reader never ran. Two places deciding separately what command they
+  // were looking at - the same disagreement `ghSubcommands` exists to end, one layer down.
+  let abody: string;
+  const AT = '=@';
+  beforeAll(() => {
+    abody = join(dir, 'attached-body.md');
+    writeFileSync(abody, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+  });
+
+  it.each([
+    ['-Fbody=@file', '-Fbody'],
+    ['-fbody=@file', '-fbody'],
+    ['-iFbody=@file (clustered)', '-iFbody'],
+  ])('%s is a publish', (_label, flag) => {
+    expect(run(`gh api repos/o/r/issues ${flag}${AT}${abody}`).code).toBe(2);
+  });
+
+  it.each([
+    ['-F body=@file', `-F body${AT}`],
+    ['--field body=@file', `--field body${AT}`],
+  ])('%s stays a publish', (_label, prefix) => {
+    expect(run(`gh api repos/o/r/issues ${prefix}${abody}`).code).toBe(2);
+  });
+
+  it('the gate and the reader agree on what spells a parameter flag', () => {
+    // Asserted on the shared constant rather than on behaviour alone, because the bug was
+    // precisely that the two spellings had drifted apart while both looked reasonable.
+    for (const tok of ['-F', '-f', '-F=x', '-Fbody=@f', '-fbody=@f', '-iFbody=@f', '-iF']) {
+      expect(guard.API_PARAM_SHORT.test(tok)).toBe(true);
+    }
+    for (const tok of ['--foo', '-q', '-X', '-H', 'gh', 'api', 'repos/o/r']) {
+      expect(guard.API_PARAM_SHORT.test(tok)).toBe(false);
+    }
+  });
+
+  it('a read is still a read, attached flags and all', () => {
+    // An explicit read method beats the inference whatever spelling carries the params.
+    expect(guard.apiPublishes(['gh', 'api', 'r', '-X', 'GET', '-fa=b'])).toBe(false);
+    expect(guard.apiPublishes(['gh', 'api', 'r'])).toBe(false);
+    expect(guard.apiPublishes(['gh', 'api', 'r', '-q', '.title'])).toBe(false);
+  });
+});
+
+describe('a refusal that SCANNED is not the same evidence as one that failed closed', () => {
+  // From a reviewer's finding aimed at a TEST rather than at the code, and it landed.
+  // `gh workflow run -F notes=@file` asserted exit 2 under a name claiming the file was
+  // read. It was not: the flag reader took `notes=@<path>` for a path, could not resolve
+  // it, and failed closed. Same exit code, entirely different evidence - LESSONS rule 5
+  // inside a change whose whole subject is instruments that cannot return the other answer.
+  //
+  // These helpers exist so the two can never again be interchangeable in an assertion.
+  const scanned = (r: { code: number; stderr: string }) =>
+    r.code === 2 && /forbidden value\(s\)/.test(r.stderr);
+  const failedClosed = (r: { code: number; stderr: string }) =>
+    r.code === 2 && /could not be read/.test(r.stderr);
+
+  let dirty: string;
+  let clean: string;
+  const AT = '=@';
+  beforeAll(() => {
+    dirty = join(dir, 'r5-dirty.md');
+    clean = join(dir, 'r5-clean.md');
+    writeFileSync(dirty, `notes\n\nsb_secret_${'Ab3Cd4Ef5Gh6Ij7Kl8Mn9Op0Qr1St2Uv3Wx4Yz5A'}\n`);
+    writeFileSync(clean, 'release notes\n\nnothing secret here\n');
+  });
+
+  it('the two helpers describe different refusals, or they prove nothing', () => {
+    // The instrument's own control: a missing file fails closed, a real one is scanned.
+    expect(failedClosed(run(`gh pr create --title x --body-file ${join(dir, 'nope.md')}`))).toBe(true);
+    expect(scanned(run(`gh pr create --title x --body-file ${dirty}`))).toBe(true);
+  });
+
+  describe('workflow field files are READ, not merely refused', () => {
+    it.each([
+      ['-F notes=@file', `-F notes${AT}`],
+      ['--field notes=@file', `--field notes${AT}`],
+      [`--field=notes=@file`, `--field${AT.slice(0, 1)}notes${AT}`],
+    ])('%s is scanned', (_label, flag) => {
+      expect(scanned(run(`gh workflow run ci.yml ${flag}${dirty}`))).toBe(true);
+    });
+
+    it('and CLEAN workflow field files are not refused at all', () => {
+      // The commit that added the `workflow: ['run']` row introduced a FALSE refusal
+      // here: `-F notes=@clean.md` was read as a path, unresolvable, and blocked. A guard
+      // that cries wolf on clean content gets switched off, which costs more than the
+      // gap it closed.
+      expect(run(`gh workflow run ci.yml -F notes${AT}${clean}`).code).toBe(0);
+      expect(run(`gh workflow run ci.yml --field notes${AT}${clean}`).code).toBe(0);
+      expect(run(`gh api repos/o/r/issues -F body${AT}${clean}`).code).toBe(0);
+    });
+  });
+
+  describe('-F is read as the flag the SUBCOMMAND says it is', () => {
+    it('on pr/issue/release it is --body-file, so the value is a path', () => {
+      expect(scanned(run(`gh pr merge 1 --squash -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --title x -F ${dirty}`))).toBe(true);
+      expect(run(`gh pr merge 1 --squash -F ${clean}`).code).toBe(0);
+    });
+
+    it('on api and workflow it is --field, so the value is key=value', () => {
+      // Asserted through behaviour rather than on a flag, because the defect was that
+      // ONE of the two cases was missing while the other looked correct.
+      expect(scanned(run(`gh api repos/o/r/issues -F body${AT}${dirty}`))).toBe(true);
+      expect(scanned(run(`gh workflow run ci.yml -F notes${AT}${dirty}`))).toBe(true);
+    });
+  });
+
+  describe('a flag VALUE spelled like a subcommand must not mute the reader', () => {
+    // A REGRESSION THIS PR INTRODUCED, found by review 3 and measured here. The `-F`
+    // disambiguation above asked the GATE's own `ghSubcommands(...).some(...)`, which
+    // returns EVERY candidate pair on purpose. For the gate that breadth is the safe
+    // direction; for THIS question it fails OPEN, because one more pair can only make the
+    // guard more likely to stop reading a file. So an ordinary `--title workflow` matched
+    // `workflow` as a noun and the body file went unopened. `main` blocks that command.
+    //
+    // Pinned through behaviour AND through the two readers, because behaviour agreeing
+    // today is exactly what the broken version looked like from the outside.
+    it('an ordinary title or base that happens to name a subcommand is still scanned', () => {
+      expect(scanned(run(`gh pr create --title workflow -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --title api -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --base api -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh pr create --title gist -F ${dirty}`))).toBe(true);
+    });
+
+    it('and the same command with CLEAN content is still allowed', () => {
+      // The other half: the fix must not buy its coverage back with a false refusal.
+      expect(run(`gh pr create --title workflow -F ${clean}`).code).toBe(0);
+      expect(run(`gh pr create --base api -F ${clean}`).code).toBe(0);
+    });
+
+    it('the gate keeps breadth while the dispatch reader narrows - they must differ', () => {
+      // If these ever agree, one of the two consumers has taken the other's fail-safe
+      // direction, which is the defect. `gh pr create --title workflow` dispatches `pr`.
+      const toks = 'gh pr create --title workflow -F body.md'.split(' ');
+      expect(guard.ghSubcommands(toks).map((c: { noun: string }) => c.noun)).toEqual(['pr', 'workflow']);
+      expect(guard.ghDispatched(toks)?.noun).toBe('pr');
+      // And a real `gh api` is still read as api, or the d11e050f fix is undone.
+      expect(guard.ghDispatched('gh api repos/o/r/issues -F body=@f'.split(' '))?.noun).toBe('api');
+      expect(guard.ghDispatched('gh workflow run ci.yml -F notes=@f'.split(' '))?.noun).toBe('workflow');
+    });
+
+    it('a redirection operand named like a subcommand is still scanned', () => {
+      // The SECOND regression this resolver produced, found by review 4. A redirect
+      // operand is a filename the shell consumes before gh runs, so a file called `api`
+      // or `workflow` sitting between `gh` and the real verb is not the subcommand.
+      // main scans all of these.
+      expect(scanned(run(`gh < api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh > workflow pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh 2> api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh >> workflow pr create --title x -F ${dirty}`))).toBe(true);
+    });
+
+    it('every redirect SPELLING is covered, not the six that were enumerated first', () => {
+      // The first fix listed six and missed these four; main scanned all of them.
+      expect(scanned(run(`gh &> api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh &>> api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh >| api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh <> api pr create --title x -F ${dirty}`))).toBe(true);
+    });
+
+    it('the redirect rule is a character rule, and rejects words in BOTH directions', () => {
+      // A rule that only said yes would pass while swallowing `api` itself. The second
+      // half is the half that can fail: it asserts ordinary words are NOT redirects.
+      for (const op of ['<', '>', '>>', '<<', '<<<', '2>', '&>', '&>>', '>|', '<>', '2>&1', '1>&2']) {
+        expect(guard.isRedirectOperator(op)).toBe(true);
+      }
+      for (const word of ['api', 'workflow', 'pr', '2', '&&', '|', 'o/r', 'ci.yml', '--title', '-F', '']) {
+        expect(guard.isRedirectOperator(word)).toBe(false);
+      }
+    });
+
+    it('a TRAILING redirect was never the defect, and is the control that shows it', () => {
+      // My own first probe of that finding used a trailing redirect, which `pr` already
+      // shadows, and so reported "not reproduced". These rows pass on BOTH sides: they
+      // are here to stop the next reader re-testing the easy placement and clearing the
+      // shape instead of the defect.
+      expect(scanned(run(`gh pr create --title x -F ${dirty} > api`))).toBe(true);
+      expect(scanned(run(`gh pr create --title x -F ${dirty} 2> workflow`))).toBe(true);
+    });
+
+    it('an =-joined flag does not consume the next token, so the real verb still wins', () => {
+      // `--repo=o/r` is ONE token carrying its own value, so `pr` after it is the genuine
+      // verb. Treating it as consuming disqualified `pr` and let a chained gh api or gh
+      // workflow later in the line be picked instead, muting the -F reader. The workflow
+      // row is a regression against main; the api row main never blocked either.
+      expect(scanned(run(`gh --hostname=github.com pr create --title x -F ${dirty} ; gh workflow list`))).toBe(true);
+      expect(scanned(run(`gh --repo=o/r pr create --title x -F ${dirty} && gh api repos/o/r`))).toBe(true);
+      expect(scanned(run(`gh --repo=o/r pr create --title x -F ${dirty}`))).toBe(true);
+      expect(guard.ghDispatched('gh --repo=o/r pr create -F f'.split(' '))?.noun).toBe('pr');
+    });
+
+    it('but a SPACE-separated flag still consumes its value, which is the earlier fix', () => {
+      // The two rules must not collapse into one: `--title workflow` consumes `workflow`,
+      // `--title=workflow` does not exist as a separate token at all.
+      expect(guard.ghDispatched('gh pr create --title workflow -F f'.split(' '))?.noun).toBe('pr');
+      expect(scanned(run(`gh pr create --title workflow -F ${dirty}`))).toBe(true);
+      expect(run(`gh --repo=o/r pr create --title x -F ${clean} && gh api repos/o/r`).code).toBe(0);
+    });
+
+    it('a repo name before the verb still cannot hide the verb from the GATE', () => {
+      // The reason ghSubcommands reads every pair. Narrowing the dispatch reader must not
+      // narrow this: the gate still sees `pr create` behind `--repo gist`.
+      expect(guard.isPublishing('gh --repo gist pr create --title x --body y')).toBe(true);
+    });
+  });
+
+  it('AT_FILE_FLAG covers the @-expanding flags and excludes the raw ones', () => {
+    // gh expands `@file` for --field/-F and NOT for --raw-field/-f. Pinned on the shared
+    // constant, so the reader and this claim cannot drift apart.
+    for (const tok of [' --field', ' -F', ' -iF', ' -Fbody', ' --field=k']) {
+      expect(guard.AT_FILE_FLAG.test(tok)).toBe(true);
+    }
+    for (const tok of [' --raw-field', ' -f', ' -q', ' --input']) {
+      expect(guard.AT_FILE_FLAG.test(tok)).toBe(false);
+    }
   });
 });

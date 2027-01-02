@@ -151,6 +151,22 @@ generalise an existing one. Narratives stay in `reports/<date>/`.
 >   only controls if the path you are reading passes through the mechanism you are
 >   testing**; `gh -Q x/y pr create` answering "unknown shorthand flag" is what settled
 >   it.
+>   **Then probing the FIX found twelve more, making twenty-eight [MEASURED the same
+>   day].** Three `gh api` shapes with parameters and NO method flag — gh defaults to
+>   POST there, which its own help states and its own worked example uses, so the new
+>   gate missed the commonest write shape by keying on the method FLAG; two where gh is
+>   named by path (`/usr/bin/gh`, `./gh`); and seven subcommands carrying a body,
+>   comment or description, among them `gh pr merge`, which takes a FILE and writes into
+>   permanent history. **A structural fix is not a finished fix** — replacing the regexes
+>   with a table is what made these one-line rows instead of twelve more regexes, but
+>   writing the better structure is the moment you are least inclined to look again, and
+>   the worst of the twelve was the same mistake committed *inside* the fix for it.
+>   The table grows on EVIDENCE: every row was checked against gh's help for a body flag,
+>   and `gh gist rename`, `gh release delete` and `gh secret set` are deliberately absent
+>   with tests asserting the absence, so it reads as a decision. **And the first probe
+>   mis-labelled four of its own rows** as bypasses by feeding them clean text — with
+>   nothing secret there is nothing to block, so exit 0 was right. A crude probe label
+>   invents findings as readily as it hides them.
 >   **What it does NOT see is now four measured, pinned limits, not a vague caveat.**
 >   The old wording here — "content named nowhere in the command, which is the shape of
 >   the hook, not a to-do" — was true and far too comfortable: it implied the only gap

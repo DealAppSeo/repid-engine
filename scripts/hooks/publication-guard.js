@@ -163,8 +163,30 @@
  * them, and it was the widest of the three: when it says no, the hook exits 0 having
  * scanned nothing — no pattern, no source, no note, no trace that a publish went by.
  *
- * SIXTEEN ordinary spellings were allowed through [MEASURED 2027-01-01, each against
- * four positive controls that stayed blocked on both sides of the change]:
+ * THIRTY-SIX ordinary spellings were allowed through [MEASURED 2027-01-01, each against
+ * positive controls that stayed blocked on both sides of the change], in FOUR rounds:
+ * sixteen found first; twelve more found by probing that fix; five more from a
+ * reviewer's finding on the merged result, where shell quoting inside an attached method
+ * value (--method="POST") left the value unmatched; and three more found by probing
+ * alongside the next review, where an attached FIELD flag (-Fbody=@file) named a
+ * parameter the gate did not recognise. All four rounds are recorded below, and all
+ * thirty-six have tests.
+ *
+ * TWO OF THE FOUR ROUNDS CAME FROM PROBING A FIX RATHER THAN THE CODE IT REPLACED, and
+ * the last two were found by running a reviewer's stated line of enquiry here instead of
+ * waiting for its verdict. That is the cheapest habit in this file's history: the
+ * reviewer says which surface it is probing, and probing the same surface immediately
+ * costs one script and finds what a verdict would have reported hours later, or not at
+ * all -- round two's worst item was never reported by anyone.
+ *
+ * The number is what was measured, NOT a ceiling. This file has a recorded habit of
+ * reporting a smaller surface than the one that is there — four corrections running now,
+ * and the fourth arrived after the sentence here claimed the counts were "pinned by
+ * tests". THEY ARE NOT, and the claim is removed rather than left to be believed: what
+ * the tests pin is the four KNOWN LIMITS, in both directions. A count is a dated
+ * measurement, so re-probe rather than trust it — every probe is reproducible from what
+ * this header records. Claiming a pin that does not exist is this file's own defect one
+ * level up, written by the person fixing it:
  *
  *   4  method spellings   `--method POST`, `--method=POST`, `-X=POST`, `-iX POST`
  *   6  a flag before the subcommand, across pr / issue / release / gist
@@ -198,8 +220,53 @@
  *    actually passes through the mechanism you are testing.
  *
  * What this does NOT do is widen what counts as publishing beyond gh: the gate is still
- * anchored to a `gh` token, so `npm run release create` is not a publish. Nine clean
- * publishing commands were re-measured for false blocks: zero, unchanged.
+ * anchored to a token whose BASENAME is gh, so `npm run release create` is not a publish.
+ * Nine clean publishing commands were re-measured for false blocks: zero, unchanged.
+ *
+ * ── SECOND ROUND, same day: TWELVE MORE, and they were in the FIX ───────────────
+ *
+ * The paragraphs above were written, measured and pushed. Then a reviewer's progress
+ * line said it was "probing publication-guard.js for publishing commands that bypass the
+ * entry gate" — so the same probe was run here rather than waiting for the verdict, and
+ * it found twelve more [MEASURED 2027-01-01]. Three classes:
+ *
+ *   3  `gh api` with PARAMETERS and NO method flag — gh then defaults to POST, which
+ *      its own help states and its own worked example uses. The new api arm keyed on the
+ *      method FLAG, so it missed the commonest write shape there is. This one is not a
+ *      leftover from the regexes: it is the same mistake, committed again, inside the
+ *      fix for it. See API_PARAM_FLAGS.
+ *   2  gh named by path — `/usr/bin/gh`, `./gh`. `indexOf('gh')` wanted a bare token.
+ *   7  subcommands carrying a body, comment or description: `pr merge` (which takes a
+ *      FILE and writes into permanent history), `pr close`, `issue close`, `repo edit`,
+ *      `project item-create`, `workflow run` (its `-F` respects `@file`, and inputs show
+ *      on the run).
+ *
+ * THREE THINGS THIS SECOND ROUND TAUGHT, none of them about gh.
+ *
+ * a. A STRUCTURAL fix is not a FINISHED fix. Replacing five regexes with a table was
+ *    right and is what made these twelve one-line additions rather than twelve more
+ *    regexes — but "I fixed the structure" is not "I fixed the instances", and writing
+ *    the better structure is the moment you are least inclined to go looking again.
+ *
+ * b. The table grows on EVIDENCE, not on family resemblance. Every row above was checked
+ *    against gh's own help for a body/notes/comment/description flag. `gh gist rename`
+ *    and `gh release delete` were checked the same way, carry no body, and are therefore
+ *    deliberately absent; `tests/publication-guard.test.ts` asserts those absences so
+ *    they read as decisions rather than oversights. `gh secret set` is absent on purpose
+ *    too: it sends a value to GitHub ENCRYPTED, the opposite of publishing it, and
+ *    blocking it would teach the operator to bypass the hook.
+ *
+ * c. THE FIRST PROBE OF THIS MIS-LABELLED ITS OWN ROWS. Four commands came back
+ *    "ALLOWED — reaches publish unscanned" because the probe fed them CLEAN text: with
+ *    nothing secret in the command there is nothing to block, so exit 0 was correct and
+ *    the rows were the probe's fault. Re-run with the value actually present, all four
+ *    blocked. A crude label on a probe is how a green run starts meaning nothing — and
+ *    it cuts the other way too, inventing findings that are not there.
+ *
+ * The api arm now reads: an explicit writing method publishes; an explicit GET or HEAD
+ * does not, whatever parameters follow; and with NO method named, any parameter does,
+ * because that is what gh sends. Confirmed with `GH_DEBUG=api`, which prints the request
+ * line before it is sent, so nothing had to be written to find out.
  *
  * ════════════════════════════════════════════════════════════════════════════════
  * FAIL-CLOSED ON A SOURCE IT RECOGNISES — WHICH IS NOT THE SAME AS FAIL-CLOSED
@@ -276,10 +343,34 @@
  *    `gh pr create --title a\" --body-file - < secret --body "z" --label $((1<<2))`
  *    exits 0. A second regex over the first regex's output loses the same argument.
  *
- * 3. CHAINED `gh api`. `isApi` is decided over the whole command with quoted runs
- *    blanked, so an UNQUOTED `gh api` beside a publishing command — `gh pr create
- *    --title x -F secret.md && gh api repos/o/r` — still mutes the `-F` reader.
- *    Splitting on `&&`/`;`/`|` is itself shell parsing, which is limit 2 again.
+ *    SCOPED 2027-01-02, after a reviewer reported three more spellings and each was
+ *    measured: a backslash escape (-X P\\OST), ANSI-C quoting (--method=$'POST'), and
+ *    adjacent quoted runs the tokenizer splits ("--method"="POST"). All three reach
+ *    gh as a plain POST, and all three exit 0 here. They are THIS limit, not a fifth
+ *    one: methodValue strips quote CHARACTERS, which is not shell unquoting, and the
+ *    tokenizer splits words, which is not shell word-splitting. Closing them means
+ *    implementing the shell's grammar inside a hook the shell has already run.
+ *    Left open on the stated claim: nobody writes -X P\\OST by ACCIDENT. The ordinary
+ *    spellings of those same flags — attached, clustered, quoted whole — are all
+ *    closed, and that is the line this control draws.
+ *
+ * 3. CHAINED `gh api`, NARROWED 2027-01-02 — and the narrowing is why this pin exists.
+ *    The `-F` disambiguation used to be decided over every candidate pair in the whole
+ *    command, so an unquoted `gh api` ANYWHERE beside a publishing command muted the
+ *    `-F` reader. It now asks `ghDispatched`, the FIRST pair, so the commoner order is
+ *    read: `gh pr create --title x -F secret.md && gh api repos/o/r` is now SCANNED
+ *    [MEASURED]. What remains is the reverse order — a leading `gh api` OR `gh workflow`
+ *    followed by the publishing command — where the first dispatched pair belongs to that
+ *    leading command and `-F` is therefore read as `--field`. Splitting on `&&`/`;`/`|`
+ *    to see two commands is itself shell parsing, which is limit 2 again.
+ *
+ *    THE FIRST DRAFT OF THIS LINE SAID THE LIMIT HAD CLOSED. It had not; it had halved,
+ *    and only probing BOTH orders showed which half. THE SECOND DRAFT THEN NAMED ONLY
+ *    `gh api`, and that was wrong too: a leading `gh workflow` does it as well, including
+ *    `gh workflow list`, which publishes nothing at all [MEASURED 2027-01-02, prompted by
+ *    a reviewer status line rather than a filed finding]. Two wrong drafts of one caveat
+ *    in twenty minutes is the argument for pinning caveats rather than writing them
+ *    carefully. The pinned test asserts every row named here.
  *
  * 4. UNRESOLVABLE POSITIONALS. A `gh gist create` or `gh release create` positional
  *    the hook cannot resolve (`~/x`, `$HOME/x`, a glob, a `cd`-relative path) is
@@ -332,8 +423,23 @@ const { tmpdir } = require('node:os');
  * `api` carries no verbs: its mutation lives in the method flag, see MUTATING_METHOD.
  */
 const PUBLISHING_SUBCOMMANDS = {
-  pr: ['create', 'edit', 'comment', 'review'],
-  issue: ['create', 'edit', 'comment'],
+  // `merge` carries the MERGE COMMIT's body into the repository's permanent history, and
+  // it is the only one of these with a FILE flag (`-F, --body-file`); `close` posts a
+  // comment. Both verified against gh's own help on 2027-01-01, which is the test for a
+  // row here: does this subcommand take a body, notes, comment or description?
+  pr: ['create', 'edit', 'comment', 'review', 'merge', 'close'],
+  issue: ['create', 'edit', 'comment', 'close'],
+  // A repository DESCRIPTION is public text, and a project item's body is published to
+  // GitHub whatever the project's visibility. `gh gist rename` and `gh release delete`
+  // were checked the same way and take no body at all, so they are deliberately absent:
+  // the table grows on evidence, not on family resemblance.
+  repo: ['edit'],
+  project: ['item-create', 'item-edit'],
+  // Workflow INPUTS are shown on the run, so on a public repository they are published.
+  // gh's help for `-F, --field` says it respects @ syntax "(see gh help api)", so
+  // `-F notes=@file` reads that file — measured ALLOWED before this row [2027-01-01].
+  // `-f, --raw-field` does not expand @, but the row covers the subcommand either way.
+  workflow: ['run'],
   // `edit` rewrites the notes of a PUBLISHED release; `upload` adds asset FILES to one.
   // Both were absent while `create` was present — the same sibling-shaped hole this
   // file's header already records twice (release assets unopened beside release notes
@@ -346,6 +452,69 @@ const PUBLISHING_SUBCOMMANDS = {
 
 /** The HTTP methods that write. GET and HEAD publish nothing. */
 const MUTATING_METHOD = /^(POST|PATCH|PUT)$/i;
+
+/**
+ * `gh api` flags that add a PARAMETER, which is what makes the request a POST.
+ *
+ * ADDED 2027-01-01, and this one was a hole in the fix above rather than in the code it
+ * replaced — found while a reviewer probed this very surface. gh's own help says it
+ * plainly: "The default HTTP request method is GET normally and POST if any parameters
+ * were added", and its own worked example is
+ * `gh api repos/{owner}/{repo}/rulesets --input file.json` — a POST carrying a file, with
+ * no method flag anywhere. Keying the api arm on the METHOD FLAG was therefore the same
+ * mistake one level in: a spelling, where the question is what the command DOES.
+ *
+ * Measured with `GH_DEBUG=api`, which prints the request line before it is sent, so no
+ * write was attempted to find out [2027-01-01]: no parameters prints `> GET`; `-f note=x`
+ * and `--input file` each print `> POST`, matching the `-X POST` control. An earlier probe
+ * of this used the response status instead and returned 404 for all three INCLUDING the
+ * control — an instrument that cannot return the other answer, which measured nothing.
+ */
+const API_PARAM_FLAGS = ['--field', '--raw-field', '--input'];
+
+/**
+ * A token naming the SHORT parameter flag, in every spelling gh accepts for it.
+ *
+ * WIDENED 2027-01-01 while a reviewer probed this exact surface, and the FOURTH time the
+ * attached-shorthand shape has cost this file something, after `-dF notes.md` and
+ * `-iX POST`. Measured: `-Fbody=@f`, `-fbody=@f` and `-iFbody=@f` were ALLOWED while
+ * their separated forms were BLOCKED, and `GH_DEBUG=api` shows gh sending POST for all
+ * three. No evasion, no unusual shell.
+ *
+ * THE POINT IS NOT THE THREE SPELLINGS, IT IS THAT THE GATE AND THE READER DISAGREED.
+ * gatherText's own `-F` reader has always spelt this `-[A-Za-z]*F[=\s]*`, whose `*`
+ * matches an EMPTY separator, so it reads the attached form perfectly well. The gate
+ * required the token to END at the letter or be followed by `=`, so it never let that
+ * reader run. One layer down, this is the same disagreement `ghSubcommands` exists to
+ * end: two places deciding separately what command they are looking at. They now share
+ * this constant, and the reader's regex is built from the same idea.
+ *
+ * No `$`, and no required `=`: the value may be attached (`-Fbody=@f`), separated
+ * (`-F body=@f`), joined (`-F=body=@f`), or carried on a cluster whose LAST letter takes
+ * it (`-iFbody=@f`) — which is how pflag reads shorthand, measured rather than assumed.
+ */
+const API_PARAM_SHORT = /^-[A-Za-z]*[fF]/;
+
+/**
+ * The flags that expand `@file`: `--field` and `-F`, in any spelling. `-f` and
+ * `--raw-field` deliberately do NOT, because gh does not expand `@` for them.
+ *
+ * ADDED 2027-01-02, from a reviewer's finding, and it is the sharpest one this file has
+ * had because it was aimed at a TEST rather than at the code. `gh workflow run` became a
+ * publishing subcommand, and its own help sends you to `gh help api` for `-F`, so it
+ * carries files the same way. But the `=@` reader below sat behind `isApi`, so for
+ * `gh workflow run` NOTHING read the value: `--field notes=@file` was ALLOWED outright,
+ * and `-F notes=@file` blocked only because `notes=@<path>` is not a readable path and
+ * the flag reader fails closed on it.
+ *
+ * THE TEST ASSERTED EXIT 2 AND PASSED FOR THE WRONG REASON, under a name that claimed
+ * the file was read. It was not. That is this repo's LESSONS rule 5 in the one place it
+ * is least welcome — inside a change whose whole subject is instruments that cannot
+ * return the other answer. The test now discriminates on WHY the guard refused: a
+ * genuine match names the pattern it found, a fail-closed refusal says it could not
+ * read the source, and the two are no longer interchangeable evidence.
+ */
+const AT_FILE_FLAG = /(?:^|\s)(?:--field|-[A-Za-z]*F)/;
 
 /**
  * High-signal only. Every pattern here has a real instance behind it; none is
@@ -446,7 +615,11 @@ const unquote = (s) => s.replace(/^['"]|['"]$/g, '');
  */
 function ghSubcommands(toks) {
   const out = [];
-  const ghAt = toks.indexOf('gh');
+  // A token whose BASENAME is gh, not only a bare `gh`: `/usr/bin/gh` and `./gh` are
+  // ordinary ways to name it on a machine where it is not on PATH, and both were ALLOWED
+  // through until 2027-01-01 [MEASURED]. `$(echo gh)` is NOT covered and is not meant to
+  // be — the shell produces that token, which is documented KNOWN LIMIT 1.
+  const ghAt = toks.findIndex((t) => t === 'gh' || /(^|\/)gh$/.test(t));
   if (ghAt === -1) return out;
   for (let i = ghAt + 1; i < toks.length; i += 1) {
     if (!Object.prototype.hasOwnProperty.call(PUBLISHING_SUBCOMMANDS, toks[i])) continue;
@@ -454,6 +627,81 @@ function ghSubcommands(toks) {
     out.push({ noun: toks[i], verb: verb ?? null, nounAt: i });
   }
   return out;
+}
+
+/**
+ * The subcommand gh will ACTUALLY dispatch: the first candidate whose noun is not sitting
+ * in a flag's value position. `ghSubcommands` deliberately returns EVERY candidate pair,
+ * because for the GATE breadth is the safe direction — one more pair can only make a
+ * command MORE likely to be treated as publishing, and `gh --repo gist pr create` must not
+ * let a repository name hide the verb.
+ *
+ * ONE READER, TWO CONSUMERS, OPPOSITE FAIL-SAFE DIRECTIONS — and that is the defect this
+ * function exists to fix [MEASURED 2027-01-02, found by Strix on review 3]. The comment
+ * further down congratulated itself for making the `-F` disambiguation call the same
+ * reader as the gate, which WAS right about tokenization and wrong about selection: for
+ * that question breadth fails OPEN, because one more pair can only make the guard MORE
+ * likely to stop reading a file. So `gh pr create --title workflow -F body.md` — an
+ * ordinary command, in a repository where "workflow" is an everyday word — matched
+ * `workflow` as a noun, muted the body-file reader and exited 0 with the file unopened.
+ * `main` blocks that command; the commit that added the shared-reader fix did not. A fix
+ * is the moment you are least inclined to look again, and this is the second time in this
+ * PR that the worst defect was introduced INSIDE the fix for its predecessor.
+ *
+ * The cure is not to stop sharing — it is to share the token WALK and let each consumer
+ * choose its own pair, so the two still cannot disagree about what the tokens are.
+ */
+/**
+ * Is this token a shell REDIRECTION operator rather than a word? Written as a character
+ * rule because the enumeration it replaced missed four ordinary spellings; see the note
+ * inside `ghDispatched`. Requires a `<` or `>` so that `2`, `&&` and `|` are words or
+ * separators, not redirects.
+ */
+function isRedirectOperator(tok) {
+  return typeof tok === 'string' && /^[0-9&]*[<>][<>&|0-9-]*$/.test(tok);
+}
+
+function ghDispatched(toks) {
+  const cands = ghSubcommands(toks);
+  return (
+    cands.find((c) => {
+      const prev = c.nounAt > 0 ? toks[c.nounAt - 1] : '';
+      if (typeof prev !== 'string') return true;
+      // A bare `-flag value` consumes the next token, so a noun-shaped value there is a
+      // value, not the subcommand: `--title workflow`, `--base api`, `-R api`. An
+      // `=`-joined flag (`--title=workflow`) is one token and never reaches here.
+      // ...but ONLY a flag that takes its value as the NEXT token. An `=`-joined flag is
+      // one token that carries its own value (`--repo=o/r`, `--title=workflow`,
+      // `-Fbody=@f`), so the token after it is a real candidate. Treating it as
+      // consuming disqualified the GENUINE verb and let a chained `gh api`/`gh workflow`
+      // later in the line be picked instead, muting the `-F` body-file reader
+      // [MEASURED 2027-01-02, found by review 6]:
+      //   gh --hostname=h pr create -F <dirty> ; gh workflow list   main SCANNED, this 0
+      //   gh --repo=o/r   pr create -F <dirty> && gh api repos/o/r  main 0, this 0
+      // The first row is a regression against main; the second main never blocked. Both
+      // are closed by asking what the flag actually consumes rather than how it starts.
+      if (prev.startsWith('-') && !prev.includes('=')) return false;
+      // A REDIRECTION operand is a filename the shell consumes before gh ever runs, so a
+      // file called `api` or `workflow` is not a subcommand either. `gh < api pr create
+      // --title x -F secret.md` was ALLOWED by the first draft of this resolver and is
+      // SCANNED on main [MEASURED 2027-01-02] — a regression, and the second one this
+      // resolver has produced. Found by a reviewer; my own first probe of the same
+      // finding used a TRAILING redirect, which `pr` already shadows, and so reported
+      // "not reproduced". A probe that tests the easy placement of a shape clears the
+      // shape, not the defect.
+      //
+      // THE FIRST FIX LISTED SIX SPELLINGS AND MISSED FOUR: `&>`, `&>>`, `>|` and `<>`
+      // were ALLOWED while main scanned them [MEASURED 2027-01-02, by probing my own fix
+      // rather than waiting for the reviewer to probe it]. That is the FOURTH time in
+      // this one file that an instance was added where a rule was needed — the header
+      // says so about the subcommand table, and I did it again one commit later, inside
+      // the fix for a finding whose own lesson was about not stopping at the first
+      // shape. So this is a CHARACTER rule, not a list: a token built only of redirect
+      // punctuation, which must contain `<` or `>` so that a bare `2` or `&&` is not
+      // swept up. It covers every spelling above and `2>&1`, `1>&2`, `2>&-`.
+      return !isRedirectOperator(prev);
+    }) ?? null
+  );
 }
 
 /**
@@ -466,23 +714,78 @@ function ghSubcommands(toks) {
  * in this file, after `-dF notes.md`. Matching a trailing `X` in a cluster is the rule;
  * listing `-iX` would have been the instance.
  */
+/**
+ * A method value with shell quoting removed.
+ *
+ * ADDED 2027-01-01, from a reviewer's LOW finding on the commit that added `--method`
+ * support, MEASURED and confirmed here: `--method="POST"`, `--method='POST'` and
+ * `-X"POST"` were ALLOWED while their unquoted spellings were BLOCKED. `unquote` runs on
+ * whole TOKENS and strips one quote at each END, but an attached value carries its
+ * opening quote INSIDE the token, so the capture was `"POST` and an anchored
+ * /^(POST|...)$/ could not match it. The separate-token form was never affected, because
+ * there the value IS the token.
+ *
+ * Every quote is stripped, not only the edges, and that is the broader fix on purpose:
+ * the shell concatenates, so `--method=P"OS"T` really does reach gh as `--method=POST`.
+ * Edge-stripping would have closed the three reported spellings and left that one open —
+ * the same "fix the instance, not the rule" shape this file keeps paying for.
+ *
+ * PRE-EXISTING, not a regression [MEASURED against the guard as it was before the
+ * subcommand table]: `-X"POST"` was allowed there too, and `--method` in any spelling was
+ * not recognised at all. Stated because "the fix introduced it" would have been the
+ * convenient reading, and it is not what the measurement says.
+ *
+ * It does NOT see a method assembled by the shell from a variable or a substitution:
+ * documented KNOWN LIMIT 1, unchanged.
+ */
+const methodValue = (s) => s.replace(/['"]/g, '');
+
 function hasMutatingMethod(toks) {
   for (let i = 0; i < toks.length; i += 1) {
     const t = toks[i];
     const joined = /^(?:--method|-[A-Za-z]*X)[=]?(.+)$/.exec(t);
-    if (joined && MUTATING_METHOD.test(joined[1])) return true;
-    if ((t === '--method' || /^-[A-Za-z]*X$/.test(t)) && MUTATING_METHOD.test(toks[i + 1] ?? '')) {
+    if (joined && MUTATING_METHOD.test(methodValue(joined[1]))) return true;
+    if (
+      (t === '--method' || /^-[A-Za-z]*X$/.test(t)) &&
+      MUTATING_METHOD.test(methodValue(toks[i + 1] ?? ''))
+    ) {
       return true;
     }
   }
   return false;
 }
 
+/** Whether a method was named at all, whatever it was. An explicit GET beats inference. */
+function hasExplicitMethod(toks) {
+  return toks.some(
+    (t, i) =>
+      /^(?:--method|-[A-Za-z]*X)=/.test(t) ||
+      /^-[A-Za-z]*X.+$/.test(t) ||
+      ((t === '--method' || /^-[A-Za-z]*X$/.test(t)) && i + 1 < toks.length),
+  );
+}
+
+/** Whether any parameter is added, which is what turns a `gh api` call into a POST. */
+function hasApiParam(toks) {
+  return toks.some(
+    (t) => API_PARAM_FLAGS.includes(t.split('=')[0]) || API_PARAM_SHORT.test(t),
+  );
+}
+
+/**
+ * Whether a `gh api` call writes: an explicit writing method, or — with no method named
+ * at all — any parameter, because gh then defaults to POST.
+ */
+function apiPublishes(toks) {
+  if (hasExplicitMethod(toks)) return hasMutatingMethod(toks);
+  return hasApiParam(toks);
+}
+
 function isPublishing(cmd) {
   const toks = tokenize(cmd).map(unquote);
   for (const { noun, verb } of ghSubcommands(toks)) {
     if (noun === 'api') {
-      if (hasMutatingMethod(toks)) return true;
+      if (apiPublishes(toks)) return true;
       continue;
     }
     if (verb && PUBLISHING_SUBCOMMANDS[noun].includes(verb)) return true;
@@ -649,7 +952,9 @@ function gatherText(cmd) {
   // An UNQUOTED `gh api` chained beside a `gh pr create -F` in one string would still
   // misfire. Recorded, not fixed: modelling shell chaining is the structural question
   // this file keeps running into, and it is not settled by another regex.
-  const isApi = /\bgh\s+api\b/.test(cmd.replace(/'[^']*'|"[^"]*"/g, '""'));
+  const blanked = cmd.replace(/'[^']*'|"[^"]*"/g, '""');
+  const isApi = /\bgh\s+api\b/.test(blanked);
+
 
   for (const flag of BODY_FILE_FLAGS) {
     const re = new RegExp(`${flag}[=\\s]+("[^"]+"|'[^']+'|\\S+)`, 'g');
@@ -681,7 +986,26 @@ function gatherText(cmd) {
   // `F` must end the bundle because pflag gives the value to the FINAL shorthand only.
   // A bundle with it elsewhere (`-Fd`) hands pflag `d` as the value; this reads `d` as
   // a path, fails to resolve it and refuses — the same answer gh's own parse implies.
-  if (!isApi) {
+  //
+  // AND WHICH FLAG `-F` IS depends on the SUBCOMMAND, not on whether the command is
+  // `gh api` [CORRECTED 2027-01-02]. On `pr`/`issue`/`release` it is `--body-file` and
+  // its value is a path; on `api` and `workflow run` it is `--field` and its value is
+  // `key=value`. This used to test `!isApi`, which is the same rule with one of its two
+  // cases missing — so when `workflow run` became a publishing subcommand, a perfectly
+  // clean `gh workflow run ci.yml -F notes=@notes.md` was REFUSED: this reader took
+  // `notes=@notes.md` for a path, could not resolve it, and failed closed [MEASURED].
+  // A false refusal on clean content is the failure this file can least afford — the
+  // header's own argument is that a guard which cries wolf gets switched off — and it
+  // was introduced by the commit that added the row, not inherited.
+  //
+  // The subcommand comes from `ghDispatched`, which shares the GATE's token walk, so the
+  // two cannot disagree about what the tokens ARE. They deliberately differ about which
+  // candidate pair to act on, because their safe directions are opposite — see the comment
+  // on `ghDispatched`. Asking the GATE's own `.some(...)` this question was a REGRESSION
+  // [MEASURED 2027-01-02]: a flag value spelled `workflow` or `api` muted this reader.
+  const dispatched = ghDispatched(tokenize(cmd).map(unquote));
+  const fDashIsField = dispatched !== null && (dispatched.noun === 'api' || dispatched.noun === 'workflow');
+  if (!fDashIsField) {
     for (const m of cmd.matchAll(/(?:^|\s)-[A-Za-z]*F[=\s]*("[^"]+"|'[^']+'|[^\s]+)/g)) {
       readInto('-F', unquote(m[1]));
     }
@@ -795,7 +1119,7 @@ function gatherText(cmd) {
   // header that described a guard reading one source. Matching the `=@` marker alone
   // covers every spelling gh accepts — spaced, attached, equals, long and raw-field —
   // with no list to go stale.
-  if (isApi) {
+  if (isApi || AT_FILE_FLAG.test(blanked)) {
     // WIDENED 2027-01-01: the `["']?` is the whole fix. `-F body="@notes.md"` is
     // ORDINARY shell quoting, not an evasion, and the marker it looks for sits one
     // character further in than this pattern assumed, so the file was never opened.
@@ -804,8 +1128,12 @@ function gatherText(cmd) {
     for (const m of cmd.matchAll(/=["']?@([^\s'"]+)/g)) {
       readInto('gh api field =@', m[1]);
     }
-    for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
-      readInto('--input', unquote(m[1]));
+    if (isApi) {
+      // `--input` is `gh api`'s own flag; `gh workflow run` takes stdin via `--json`,
+      // which this hook cannot see either way (documented KNOWN LIMIT 1).
+      for (const m of cmd.matchAll(/--input[=\s]+("[^"]+"|'[^']+'|\S+)/g)) {
+        readInto('--input', unquote(m[1]));
+      }
     }
   }
 
@@ -934,7 +1262,13 @@ module.exports = {
   ADVISORY,
   PUBLISHING_SUBCOMMANDS,
   ghSubcommands,
+  ghDispatched,
+  isRedirectOperator,
   hasMutatingMethod,
+  apiPublishes,
+  methodValue,
+  API_PARAM_SHORT,
+  AT_FILE_FLAG,
 };
 
 /**
