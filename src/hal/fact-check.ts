@@ -237,6 +237,8 @@ export interface ProviderVerdict {
   latency_ms: number;
   counted?: boolean;
   late?: boolean;
+  /** An ERROR for a host that was left alone (HAL_FREE_FIRST), not called. A missing voter, but no failed call. */
+  not_asked?: boolean;
 }
 
 export type HalDecision = 'vetoed' | 'flagged' | 'clean' | 'abstain';
@@ -1179,7 +1181,7 @@ export async function factCheck(
   /** One host, unless it is resting: then it is not called, and its seat moves on with the reason on record. */
   const askOne = async (p: FactCheckProviderCfg, signal?: AbortSignal, late?: ProviderVerdict): Promise<ProviderVerdict> => {
     if (freeFirst && isResting(p)) {
-      return { provider: p.name, model: p.model, verdict: 'ERROR', confidence: 0, error: 'not asked: it refused recently and is left alone for now', latency_ms: 0 };
+      return { provider: p.name, model: p.model, verdict: 'ERROR', confidence: 0, error: 'not asked: it refused recently and is left alone for now', latency_ms: 0, not_asked: true };
     }
     const v = await queryProvider(p, deliverable, maxTokens, quorumId, opts.agentId, signal, late);
     if (freeFirst) noteResult(p, v.verdict === 'ERROR' ? v.error : undefined);
@@ -1416,7 +1418,9 @@ export async function factCheck(
 
   // S-CACHE Phase 5 — record real-time provider health from the quorum (no-op without REDIS_URL).
   for (const v of verdicts) {
-    if (v.late === true) continue;
+    // A resting host (HAL_FREE_FIRST) was not called, so it is no failed call. It stays in `failed` and in the detector
+    // snapshot below: that voter is missing, and dropping it there would show a partial quorum as a full one.
+    if (v.late === true || v.not_asked === true) continue;
     void recordProviderCall(v.provider, v.verdict !== 'ERROR', v.latency_ms);
   }
 
