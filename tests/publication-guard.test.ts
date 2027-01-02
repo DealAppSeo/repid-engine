@@ -1549,6 +1549,25 @@ describe('a refusal that SCANNED is not the same evidence as one that failed clo
       expect(scanned(run(`gh >> workflow pr create --title x -F ${dirty}`))).toBe(true);
     });
 
+    it('every redirect SPELLING is covered, not the six that were enumerated first', () => {
+      // The first fix listed six and missed these four; main scanned all of them.
+      expect(scanned(run(`gh &> api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh &>> api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh >| api pr create --title x -F ${dirty}`))).toBe(true);
+      expect(scanned(run(`gh <> api pr create --title x -F ${dirty}`))).toBe(true);
+    });
+
+    it('the redirect rule is a character rule, and rejects words in BOTH directions', () => {
+      // A rule that only said yes would pass while swallowing `api` itself. The second
+      // half is the half that can fail: it asserts ordinary words are NOT redirects.
+      for (const op of ['<', '>', '>>', '<<', '<<<', '2>', '&>', '&>>', '>|', '<>', '2>&1', '1>&2']) {
+        expect(guard.isRedirectOperator(op)).toBe(true);
+      }
+      for (const word of ['api', 'workflow', 'pr', '2', '&&', '|', 'o/r', 'ci.yml', '--title', '-F', '']) {
+        expect(guard.isRedirectOperator(word)).toBe(false);
+      }
+    });
+
     it('a TRAILING redirect was never the defect, and is the control that shows it', () => {
       // My own first probe of that finding used a trailing redirect, which `pr` already
       // shadows, and so reported "not reproduced". These rows pass on BOTH sides: they

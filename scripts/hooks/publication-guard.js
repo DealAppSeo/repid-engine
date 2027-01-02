@@ -651,6 +651,16 @@ function ghSubcommands(toks) {
  * The cure is not to stop sharing — it is to share the token WALK and let each consumer
  * choose its own pair, so the two still cannot disagree about what the tokens are.
  */
+/**
+ * Is this token a shell REDIRECTION operator rather than a word? Written as a character
+ * rule because the enumeration it replaced missed four ordinary spellings; see the note
+ * inside `ghDispatched`. Requires a `<` or `>` so that `2`, `&&` and `|` are words or
+ * separators, not redirects.
+ */
+function isRedirectOperator(tok) {
+  return typeof tok === 'string' && /^[0-9&]*[<>][<>&|0-9-]*$/.test(tok);
+}
+
 function ghDispatched(toks) {
   const cands = ghSubcommands(toks);
   return (
@@ -669,7 +679,17 @@ function ghDispatched(toks) {
       // finding used a TRAILING redirect, which `pr` already shadows, and so reported
       // "not reproduced". A probe that tests the easy placement of a shape clears the
       // shape, not the defect.
-      return !/^\d*(?:<|>|>>|<<|<<<)&?$/.test(prev);
+      //
+      // THE FIRST FIX LISTED SIX SPELLINGS AND MISSED FOUR: `&>`, `&>>`, `>|` and `<>`
+      // were ALLOWED while main scanned them [MEASURED 2027-01-02, by probing my own fix
+      // rather than waiting for the reviewer to probe it]. That is the FOURTH time in
+      // this one file that an instance was added where a rule was needed — the header
+      // says so about the subcommand table, and I did it again one commit later, inside
+      // the fix for a finding whose own lesson was about not stopping at the first
+      // shape. So this is a CHARACTER rule, not a list: a token built only of redirect
+      // punctuation, which must contain `<` or `>` so that a bare `2` or `&&` is not
+      // swept up. It covers every spelling above and `2>&1`, `1>&2`, `2>&-`.
+      return !isRedirectOperator(prev);
     }) ?? null
   );
 }
@@ -1233,6 +1253,7 @@ module.exports = {
   PUBLISHING_SUBCOMMANDS,
   ghSubcommands,
   ghDispatched,
+  isRedirectOperator,
   hasMutatingMethod,
   apiPublishes,
   methodValue,
